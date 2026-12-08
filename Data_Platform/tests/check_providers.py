@@ -3,7 +3,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 from app.db import database
-from app.providers import ManualInput, ProviderUnavailable, budget_status, import_manual, reserve, settle
+from app.providers import ManualInput, ProviderUnavailable, budget_status, configure_limits, import_manual, reserve, settle
 
 
 class RollbackSample(Exception):
@@ -22,6 +22,10 @@ try:
     with database() as cursor:
         item = ManualInput(platform="x", source_ref="local-example", body_text="Original test",
                            retention_basis="Operator-owned test text")
+        assert configure_limits(cursor, "provider", "manual-x", 1000, Decimal("0"), False)["enabled"] is False
+        expect_unavailable(cursor, "manual-x")
+        configure_limits(cursor, "provider", "manual-x", 1000, Decimal("0"), True)
+        configure_limits(cursor, "platform", "x", 1000, Decimal("0"), None)
         attempt = uuid4()
         assert import_manual(cursor, item, attempt) == "staged"
         assert import_manual(cursor, item, attempt) == "replayed"

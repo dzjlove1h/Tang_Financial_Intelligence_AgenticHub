@@ -105,6 +105,26 @@ def import_manual(cursor, item: ManualInput, attempt_id: UUID) -> str:
     return "staged"
 
 
+def configure_limits(cursor, kind: str, name: str, calls: int, budget: Decimal, enabled: bool | None) -> dict:
+    """Apply operating limits to an already registered capability inside one transaction."""
+    if calls < 0 or calls > 2147483647 or not budget.is_finite() or not 0 <= budget < 10_000_000_000:
+        raise ValueError("Supply non-negative daily calls and a finite monthly budget")
+    if budget != budget.quantize(Decimal("0.000001")):
+        raise ValueError("Budget supports up to six decimal places")
+    if kind == "platform" and enabled is None:
+        cursor.execute("""UPDATE data.platform_limits SET daily_calls=%s, monthly_budget=%s WHERE platform=%s
+                          RETURNING platform, daily_calls, monthly_budget, currency""", (calls, budget, name))
+    elif kind == "provider":
+        cursor.execute("""UPDATE data.providers SET daily_calls=%s, monthly_budget=%s, enabled=coalesce(%s,enabled)
+                          WHERE id=%s RETURNING id, daily_calls, monthly_budget, enabled""", (calls, budget, enabled, name))
+    else:
+        raise ValueError("Only a provider can be enabled or disabled")
+    result = cursor.fetchone()
+    if not result:
+        raise ValueError("Unknown provider or platform")
+    return dict(result)
+
+
 def budget_status(spent: Decimal, budget: Decimal) -> str:
     if budget and spent >= budget:
         return "exhausted"

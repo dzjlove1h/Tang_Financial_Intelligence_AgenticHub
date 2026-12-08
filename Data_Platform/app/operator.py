@@ -2,10 +2,11 @@
 import argparse
 import json
 import sys
+from decimal import Decimal
 from uuid import UUID
 
 from .db import database
-from .providers import ManualInput, budget_status, import_manual
+from .providers import ManualInput, budget_status, configure_limits, import_manual
 
 
 def main() -> None:
@@ -14,11 +15,22 @@ def main() -> None:
     command = commands.add_parser("import", help="Stage one authorized JSON document from stdin")
     command.add_argument("--id", type=UUID, required=True, help="Stable import operation UUID")
     commands.add_parser("usage", help="Show provider and platform monthly budgets in UTC")
+    limits = commands.add_parser("limits", help="Set limits for an existing local provider or platform")
+    limits.add_argument("kind", choices=("provider", "platform"))
+    limits.add_argument("name")
+    limits.add_argument("--daily-calls", type=int, required=True)
+    limits.add_argument("--monthly-budget", type=Decimal, required=True)
+    limits.add_argument("--enabled", action=argparse.BooleanOptionalAction)
     args = parser.parse_args()
     with database() as cursor:
         if args.command == "import":
             item = ManualInput.model_validate_json(sys.stdin.read())
             result = {"id": str(args.id), "status": import_manual(cursor, item, args.id)}
+        elif args.command == "limits":
+            try:
+                result = configure_limits(cursor, args.kind, args.name, args.daily_calls, args.monthly_budget, args.enabled)
+            except ValueError as error:
+                parser.error(str(error))
         else:
             cursor.execute(
                 """WITH usage AS (

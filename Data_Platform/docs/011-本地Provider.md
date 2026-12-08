@@ -19,3 +19,14 @@ Get-Content -Raw -Encoding utf8 tests/check_providers.py | docker compose exec -
 从本机 /docs 打开 POST /v1/sources/{source_id}/imports/x-timeline。提交 operation_id、retention_basis 和 page。page 包含 data 数组及 includes.users；数据中台用 author_id 找到用户名，再与已配置来源的 handle 比对。每页最多 100 条，同一次导入重试复用 operation_id。成功后调用来源的 sync，即可查询正文和版本。实际费用归入本地人工导入。[X 时间线响应格式](https://docs.x.com/x-api/users/get-posts)
 
 2026-12-08，tests/check-export.ps1 使用两条自有样例，验证整页作者不匹配时回滚、重放、分页同步及私有来源隔离。外部调用、远端游标和供应商切换仍待准入后验证。
+
+### 设置调用配额
+
+本机运维入口可对已登记的平台和 Provider 调整每日调用数和每月金额。金额单位见 usage 的 currency。下面将人工 X 来源的日配额设置为 1000、月预算为零，并启用本地入口。
+
+```powershell
+docker compose exec -T api python -m app.operator limits provider manual-x --daily-calls 1000 --monthly-budget 0 --enabled
+docker compose exec -T api python -m app.operator limits platform x --daily-calls 1000 --monthly-budget 0
+```
+
+使用 --no-enabled 暂停该 Provider；省略启停参数时只改配额。2026-12-08 在回滚事务内验证暂停后拒绝新调用、恢复后正常导入和双层预算；现有配置与账单保留。
