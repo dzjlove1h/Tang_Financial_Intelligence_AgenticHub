@@ -28,4 +28,8 @@ if ($v1.body_text -ne '版本一' -or $v2.body_text -ne '版本二') { throw 'Re
 $null = Request GET "contents/$($changed.id)" $other $null 404
 $manager = @(Request GET sources $owner)[0]
 if ($manager.content_count -ne 2 -or $manager.last_run_status -ne 'succeeded' -or -not $manager.last_success_at) { throw 'Source statistics incorrect' }
+$monitor = Request GET monitoring $owner
+if ($monitor.quality.content_count -ne 2 -or [decimal]$monitor.quality.detail_success_ratio -ne 1 -or $monitor.costs[0].calls -ne 3) { throw "Owner monitoring mismatch" }
+$isolated = Request GET monitoring $other
+if ($isolated.quality.content_count -ne 0 -or $isolated.costs.Count -ne 0) { throw "Private metrics leaked" }
 Write-Output "PASS local paging, replay, empty incremental, versions, ACL and source stats; run=$($initial.id)"
