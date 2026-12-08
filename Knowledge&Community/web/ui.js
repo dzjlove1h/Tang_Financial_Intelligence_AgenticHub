@@ -16,6 +16,7 @@ const paths = {
   plaza: "M3 21h18 M5 20V7l8-4v18 M13 9h6v11 M8 9h1m-1 4h1m-1 4h1",
   users:
     "M3 20v-2a5 5 0 0 1 10 0v2 M15 14q6 0 6 6 M12 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M15 4a4 4 0 0 1 0 7",
+  user: "M20 21v-2a8 8 0 0 0-16 0v2 M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10",
   layers: "M2 8l10-5 10 5-10 5z M2 12l10 5 10-5 M2 16l10 5 10-5",
   db: "M3 6a9 3 0 1 0 18 0 9 3 0 1 0-18 0 M3 6v12a9 3 0 0 0 18 0V6 M3 12a9 3 0 0 0 18 0",
   down: "M12 3v12m-5-5 5 5 5-5 M3 17v4h18v-4",
@@ -92,6 +93,7 @@ export const labels = {
   groups: "群组",
   group: "群组详情",
   activity: "群组引用",
+  profile: "我的",
   ...Object.fromEntries(Object.entries(services).map(([k, v]) => [k, v[0]])),
 };
 export const brand =
@@ -125,7 +127,7 @@ export function navLinks(page) {
       )
       .join("") +
     '<div class="govern">' +
-    item(["governance", "平台治理", "gear"]) +
+    item(["profile", "我的", "user"]) +
     "</div>"
   );
 }

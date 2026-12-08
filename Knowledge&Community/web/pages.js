@@ -432,6 +432,35 @@ function postCard(post, detail) {
     "</div></article>"
   );
 }
+export function profile() {
+  const tab = mine().profileTab || "关注";
+  const posts = state.posts.filter(post => post.author === state.identity);
+  const medium = mine().profileMedium || "";
+  const followed = Object.values(articles).filter(article =>
+    article.followed && (!medium || article.source === medium)
+  );
+  const mediaOptions = mediaSources.map(({ name }) =>
+    '<option value="' + esc(name) + '"' + (name === medium ? ' selected' : '') + '>' + esc(name) + '</option>'
+  ).join("");
+  const tabs = [["关注", "我的关注"], ["发布", "我的发布"]].map(([value, label]) =>
+    button("profileTab", label, "profile-tab", value, 'aria-pressed="' + (tab === value) + '"')
+  ).join("");
+  const content = tab === "关注"
+    ? followed.map(article => link("article/" + article.id,
+      '<span><strong>' + esc(article.author || article.desk) + '</strong><small>' + platformLabel(article.source) + ' · 最新内容：' + esc(article.title) + '</small></span>' + icon("arrow"),
+      "profile-item")).join("") || empty(medium ? "该媒体暂无关注内容" : "暂无关注内容",
+        medium ? button("clearProfileMedium", "查看全部媒体", "textbtn") : link("content", "浏览内容中心", "textbtn"))
+    : posts.map(post => link("post/" + post.id,
+      '<span><strong>' + esc(post.opinion || post.quote?.title || "引用分享") + '</strong><small>' + esc(post.time) + ' · 企业内部 · ' + post.likes.length + ' 次点赞</small></span>' + icon("arrow"),
+      "profile-item")).join("") || empty("暂无发布", link("plaza", "前往企业广场", "textbtn"));
+  return '<div class="profile-page"><div class="profile-heading"><div><h1>我的</h1><p>关注内容、发布记录与个人数据</p></div><span class="profile-identity">' +
+    '<span class="avatar">' + esc(employees[state.identity][0]) + '</span><span><strong>' + esc(employees[state.identity]) + '</strong><small>企业内部</small></span></span></div>' +
+    '<section class="profile-analytics"><div class="profile-section-head"><h2>个人数据</h2><small>演示数据</small></div>' +
+    '<div class="profile-metrics"><div><span>观阅量</span><strong>7,920</strong><small>我的内容被观阅</small></div><div><span>阅读量</span><strong>128</strong><small>我阅读的内容</small></div><div><span>点赞量</span><strong>530</strong><small>我的内容获得的点赞</small></div><div><span>关注量</span><strong>2,335</strong><small>各平台关注者合计</small></div></div></section>' +
+    '<section class="profile-activity"><div class="profile-tabs" aria-label="个人内容">' + tabs + '</div>' +
+    (tab === "关注" ? '<div class="profile-follow-controls"><p class="profile-list-caption">示例关注来源</p><label class="media-picker">媒体 <select data-profile-medium aria-label="筛选关注媒体"><option value="">全部媒体</option>' + mediaOptions + '</select></label></div>' : '') +
+    '<div class="profile-list">' + content + '</div></section></div>';
+}
 export function plaza() {
   return (
     '<div class="reader"><div class="section-head"><h1>企业广场</h1>' +
