@@ -8,6 +8,7 @@ import {
   home,
   library,
   plaza,
+  profile,
   postPage,
   quoteCard,
   servicePage,
@@ -105,6 +106,9 @@ function render() {
       break;
     case "plaza":
       body = plaza();
+      break;
+    case "profile":
+      body = profile();
       break;
     case "post":
       body = postPage(id);
@@ -400,6 +404,12 @@ function handleAction(action, v) {
     case "library":
       m.library = v;
       break;
+    case "profileTab":
+      m.profileTab = v;
+      break;
+    case "clearProfileMedium":
+      m.profileMedium = "";
+      break;
     case "favorite":
       toggle(m.favorites, v);
       notify(m.favorites.includes(v) ? "已加入我的知识库" : "已取消收藏");
@@ -473,6 +483,12 @@ document.addEventListener("click", (e) => {
 });
 document.addEventListener("change", (e) => {
   const input = e.target;
+  if (input.hasAttribute("data-profile-medium")) {
+    mine().profileMedium = input.value;
+    refresh();
+    app.querySelector("[data-profile-medium]")?.focus({ preventScroll: true });
+    return;
+  }
   if (input.hasAttribute("data-medium")) {
     mine().medium = input.value;
     refresh();
