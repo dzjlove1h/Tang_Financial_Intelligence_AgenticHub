@@ -106,10 +106,18 @@ def create_source(item: SourceInput, actor: CurrentActor) -> dict:
 
 
 @router.get("/sources")
-def list_sources(actor: CurrentActor) -> list[dict]:
+def list_sources(actor: CurrentActor, include_latest: bool = False) -> list[dict]:
+    """List visible sources, optionally including their latest active content metadata."""
+    latest = ""
+    if include_latest:
+        latest = """(SELECT jsonb_build_object('id',c.id,'title',c.title,'source_url',c.source_url)
+                 FROM data.source_contents sc JOIN data.contents c ON c.id=sc.content_id
+                 WHERE sc.source_id=s.id AND c.status='active'
+                 ORDER BY coalesce(c.published_at,c.collected_at) DESC,c.id DESC LIMIT 1)
+                 AS latest_content,"""
     with database() as cursor:
         cursor.execute(
-            """SELECT s.*,a.platform,a.handle,coalesce(s.display_label,a.display_name) AS display_name,a.home_url,c.provider_id,c.enabled,
+            f"""SELECT {latest} s.*,a.platform,a.handle,coalesce(s.display_label,a.display_name) AS display_name,a.home_url,c.provider_id,c.enabled,
                       ss.last_success_at,lr.status AS last_run_status,lr.id AS last_run_id,
                       (SELECT count(*) FROM data.source_contents sc WHERE sc.source_id=s.id) AS content_count,
                       EXISTS(SELECT 1 FROM data.source_subscriptions sub WHERE sub.source_id=s.id
