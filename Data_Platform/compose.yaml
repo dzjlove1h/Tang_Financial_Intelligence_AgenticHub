@@ -44,5 +44,16 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+  scheduler:
+    <<: *app
+    command: ["python", "-m", "app.scheduling"]
+    environment:
+      PGHOST: db
+      PGDATABASE: platform
+      PGUSER: dp_app
+      PGPASSWORD: ${APP_DB_PASSWORD}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
 volumes:
   database:

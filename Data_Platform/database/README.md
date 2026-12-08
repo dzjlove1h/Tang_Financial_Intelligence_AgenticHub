@@ -9,3 +9,4 @@
 | 003 | [组织与成员、账号、来源、订阅、配置、升级与操作记录](migrations/003_sources.sql) | 双用户 HTTP 验收 tests/check-sources.ps1 |
 | 004 | [来源级显示名称、分类及标签](migrations/004_source_management.sql) | 工作台按来源编辑及批量归类 |
 | 005 | [运行、同步进度、发现队列、统一内容、版本、授权关系和事件](migrations/005_content_ingestion.sql) | 本地分页、版本重放和 API 隔离 tests/check-ingestion.ps1 |
+| 006 | [人工输入的调度策略、认领租期、时间窗与对账记录](migrations/006_schedule.sql) | tests/check-schedule.ps1 |

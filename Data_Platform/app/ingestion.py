@@ -1,11 +1,12 @@
 """Local-source discovery and detail ingestion, each page in a durable transaction."""
 import hashlib
 import json
+from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
 from psycopg2.extras import Json
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from .auth import CurrentActor
 from .db import database
@@ -23,6 +24,17 @@ class ManualSubmission(BaseModel):
 class SyncInput(BaseModel):
     operation_id: UUID
     page_size: int = Field(default=50, ge=1, le=200)
+    range_start: datetime | None = None
+    range_end: datetime | None = None
+
+    @model_validator(mode="after")
+    def check_window(self):
+        if self.range_start is None and self.range_end is None:
+            return self
+        if (not self.range_start or not self.range_end or not self.range_start.tzinfo
+                or not self.range_end.tzinfo or self.range_start >= self.range_end):
+            raise ValueError("Supply two ordered timezone-aware dates")
+        return self
 
 
 def checksum(value: object) -> str:
@@ -92,10 +104,12 @@ def discover(cursor, source: dict, run: dict, size: int) -> int:
     cursor.execute(
         """SELECT i.id FROM data.manual_inputs i
             WHERE i.payload->>'source_ref'=%s AND i.payload->>'platform'=%s AND i.imported_at<=%s
+              AND i.imported_at>=coalesce(%s,'-infinity'::timestamptz)
+              AND i.imported_at<coalesce(%s,'infinity'::timestamptz)
               AND NOT EXISTS(SELECT 1 FROM data.discovered_contents d
                              WHERE d.config_id=%s AND d.input_id=i.id)
             ORDER BY i.imported_at,i.id LIMIT %s""",
-        (source["id"],source["platform"],run["started_at"],source["config_id"],size))
+        (source["id"],source["platform"],run["started_at"],run["range_start"],run["range_end"],source["config_id"],size))
     ids = [row["id"] for row in cursor.fetchall()]
     for key in ids:
         cursor.execute("INSERT INTO data.discovered_contents(config_id,input_id,first_run_id) VALUES (%s,%s,%s)",
@@ -109,8 +123,9 @@ def discover(cursor, source: dict, run: dict, size: int) -> int:
 def fetch_details(cursor, source: dict, run: dict, size: int) -> int:
     cursor.execute(
         """SELECT i.id,i.payload FROM data.discovered_contents d JOIN data.manual_inputs i ON i.id=d.input_id
-            WHERE d.config_id=%s AND d.state='pending' ORDER BY i.imported_at,i.id LIMIT %s""",
-        (source["config_id"],size))
+            WHERE d.config_id=%s AND d.state='pending' AND i.imported_at>=coalesce(%s,'-infinity'::timestamptz)
+              AND i.imported_at<coalesce(%s,'infinity'::timestamptz) ORDER BY i.imported_at,i.id LIMIT %s""",
+        (source["config_id"],run["range_start"],run["range_end"],size))
     items = cursor.fetchall()
     for item in items:
         save_detail(cursor,item,source)
@@ -138,9 +153,11 @@ def sync(source_id: UUID, request: SyncInput, actor: CurrentActor) -> dict:
             if cursor.fetchone():
                 raise HTTPException(409,"Another run is active; resume it using its operation_id")
             cursor.execute(
-                """INSERT INTO data.collection_runs(config_id,operation_id,mode)
-                   VALUES (%s,%s,CASE WHEN EXISTS(SELECT 1 FROM data.source_sync_states WHERE config_id=%s)
-                   THEN 'incremental' ELSE 'initial' END) RETURNING *""", (config,str(request.operation_id),config))
+                """INSERT INTO data.collection_runs(config_id,operation_id,range_start,range_end,mode)
+                   VALUES (%s,%s,%s,%s,CASE WHEN %s::timestamptz IS NOT NULL THEN 'reconcile'
+                   WHEN EXISTS(SELECT 1 FROM data.source_sync_states WHERE config_id=%s)
+                   THEN 'incremental' ELSE 'initial' END) RETURNING *""",
+                (config,str(request.operation_id),request.range_start,request.range_end,request.range_start,config))
             run = cursor.fetchone()
     while True:
         with database() as cursor:
