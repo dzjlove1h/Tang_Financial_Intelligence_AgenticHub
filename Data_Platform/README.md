@@ -66,6 +66,25 @@ docker compose up -d --wait
 
 API 仅监听本机，默认健康检查为 [GET /health](http://127.0.0.1:18761/health)。数据库仅在 Compose 网络内开放，密码在被 Git 忽略的本地 .env 中。使用 docker compose down 停止服务并保留命名卷。
 
+## 回填抖音历史作品文案
+
+从 `Data_Platform` 目录运行。需要正在运行的 Compose `api`、已应用迁移的 PostgreSQL，以及主机 Python 3.12 或 3.13。首次准备本地浏览器环境可执行以下命令。
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install playwright==1.65.3
+.\.venv\Scripts\python.exe -m playwright install chromium
+```
+
+采集程序只处理[初始关注清单](docs/初始关注文档.json)中已配置公开主页 ID 且在数据库中仍有有效关注的抖音作者。程序先检查作者主页「作品」栏，再打开每个候选作品的详情页，按作品 ID 和作者主页核对文案。主页异常时，仍可处理清单里的历史作品样本以及命令行补充的公开链接。
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.collect_douyin_history --resume
+.\.venv\Scripts\python.exe -m scripts.collect_douyin_history --handle "大锅饭评房记" --post-url https://www.douyin.com/video/7433839751947406611 --resume
+```
+
+`--resume` 跳过上次已核实的详情，继续处理新发现或读取失败的作品。省略它会重新核对已知作品。`--max-pages` 控制每个主页本轮向下浏览的批数，`--max-posts` 控制每个作者本轮读取的详情数。各账号按公开主页 ID 写入 `.local/douyin-history/`，结构为 `posts → 作品 ID → observations → douyin`。完整运行写 `summary.json`，指定账号写 `summary-selected.json`。文案取自作品发布页；口播逐字稿、媒体归档及企业内容库导入均有各自的数据要求。[004 实测范围](docs/004-接入可行性.md)
+
 ## 用代码回填 X 公开收录页
 
 从项目目录执行下面命令。运行前需应用数据库迁移。脚本从 PostgreSQL 读取仍在关注且状态正常的 X 用户名，在 XOutlier 和 OffMedian 发现帖子，随后逐条检查 Sotwe 的公开详情页。每条帖子独立提取正文、图片和视频，同一帖可以同时包含三者。识别后默认下载图片、视频和独立封面，并写入本机 RustFS；无需模型或 X API 凭据。运行前启动本机对象服务（`docker compose up -d objects`）。

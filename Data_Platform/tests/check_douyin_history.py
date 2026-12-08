@@ -1,0 +1,103 @@
+"""Incremental checks for Douyin attribution, discovery and durable checkpoints."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from playwright.sync_api import sync_playwright
+
+from scripts.collect_douyin_history import collect
+from scripts.douyin_public import BASE, profile_pages, read_work, work_url
+
+PROFILE = "MS4wSampleAuthor"
+POST = "7603568257806732585"
+URL = f"{BASE}/video/{POST}"
+
+
+class DouyinHistory(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.pw = sync_playwright().start()
+        cls.browser = cls.pw.chromium.launch()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.pw.stop()
+
+    def page_with(self, html):
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.route(
+            "**/*", lambda route: route.fulfill(content_type="text/html; charset=utf-8", body=html)
+        )
+        return page
+
+    def test_detail_requires_work_and_stable_author(self):
+        page = self.page_with(f"""
+            <div data-e2e="detail-video-info" data-e2e-aweme-id="{POST}">
+            <h1>作品说明<img alt="💡"><br>#标签</h1><span data-e2e="detail-video-publish-time">
+            发布时间：2025-10-10 20:52</span></div>
+            <div data-e2e="user-info"><a href="/user/{PROFILE}">作者</a></div>
+            <footer>推荐作品和评论</footer>""")
+        work = read_work(page, URL, PROFILE)
+        self.assertEqual(work["public_text"], "作品说明💡\n#标签")
+        self.assertEqual(work["published_at"], "2025-10-10T20:52:00+08:00")
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            read_work(page, URL, "MS4wOther")
+        for bad in (URL.replace("www.", "other."), f"{BASE}/video/foo"):
+            with self.assertRaisesRegex(ValueError, "invalid_work_url"):
+                work_url(bad)
+
+    def test_index_only_yields_links_inside_work_list(self):
+        page = self.page_with(f"""
+            <a href="/video/1111111111111111">推荐</a>
+            <div data-e2e="user-post-list"><a href="{URL}?src=share">作品</a>
+            <a href="{URL}">重复</a><p>没有更多</p></div>""")
+        self.assertEqual(list(profile_pages(page, PROFILE, 2)), [([URL], "list_end_reported")])
+        failed = self.page_with('<div data-e2e="user-post-list">服务异常</div>')
+        self.assertEqual(list(profile_pages(failed, PROFILE, 2)), [([], "list_unavailable")])
+
+    def test_second_batch_retains_only_new_work_ids(self):
+        second = f"{BASE}/video/7559575182231211299"
+        page = self.page_with(f"""
+            <div data-e2e="user-post-list"><a href="{URL}">第一条</a></div>
+            <script>window.addEventListener('wheel', () => {{
+              document.querySelector('[data-e2e="user-post-list"]').insertAdjacentHTML(
+                'beforeend','<a href="{second}">第二条</a>');
+            }}, {{once:true}});</script>""")
+        self.assertEqual(
+            list(profile_pages(page, PROFILE, 2)), [([URL], "more"), ([second], "page_limit")]
+        )
+
+    def test_resume_and_failed_refresh_preserve_verified_work(self):
+        account = {"博主名称": "作者", "公开主页ID": PROFILE, "历史作品样本ID": [POST]}
+        args = SimpleNamespace(post_url=[URL], max_pages=1, max_posts=1, resume=True)
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch(
+                "scripts.collect_douyin_history.profile_pages",
+                return_value=[([], "list_unavailable")],
+            ),
+            patch(
+                "scripts.collect_douyin_history.read_work", return_value={"public_text": "原文"}
+            ) as read,
+        ):
+            path = Path(folder)
+            for _ in range(2):
+                result = collect(None, account, path, args)
+                self.assertEqual(result["distinct_post_ids"], 1)
+                self.assertFalse(result["full_history_verified"])
+            read.assert_called_once()
+            args.resume = False
+            read.side_effect = ValueError("author_or_work_mismatch")
+            self.assertEqual(collect(None, account, path, args)["failed_last_read"], 1)
+            state = json.loads((path / f"{PROFILE}.json").read_text(encoding="utf-8"))
+            self.assertEqual(state["posts"][POST]["observations"]["douyin"]["public_text"], "原文")
+
+
+if __name__ == "__main__":
+    unittest.main()
