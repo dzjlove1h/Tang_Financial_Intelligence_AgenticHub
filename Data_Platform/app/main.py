@@ -2,8 +2,10 @@ import psycopg2
 from fastapi import FastAPI, HTTPException
 
 from .db import database
+from .sources import router as sources_router
 
 app = FastAPI(title="Tang Data Platform", version="0.1")
+app.include_router(sources_router)
 
 
 @app.get("/health")
