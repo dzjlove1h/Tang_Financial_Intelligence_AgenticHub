@@ -68,13 +68,13 @@ API 仅监听本机，默认健康检查为 [GET /health](http://127.0.0.1:18761
 
 ## 用代码回填 X 公开收录页
 
-从项目目录执行下面命令。脚本从初始关注文档读取 X 用户名，在 XOutlier 和 OffMedian 发现帖子，随后逐条检查 Sotwe 的公开详情页。每条帖子独立提取正文、图片和视频，同一帖可以同时包含三者。识别后默认下载图片、视频和独立封面，并写入本机 RustFS；无需模型或 X API 凭据。运行前启动本机对象服务（`docker compose up -d objects`）。
+从项目目录执行下面命令。运行前需应用数据库迁移。脚本从 PostgreSQL 读取仍在关注且状态正常的 X 用户名，在 XOutlier 和 OffMedian 发现帖子，随后逐条检查 Sotwe 的公开详情页。每条帖子独立提取正文、图片和视频，同一帖可以同时包含三者。识别后默认下载图片、视频和独立封面，并写入本机 RustFS；无需模型或 X API 凭据。运行前启动本机对象服务（`docker compose up -d objects`）。
 
 ```powershell
 docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api python scripts/collect_x_history.py
 ```
 
-结果保存在 `.local/x-history/<用户名>.json`，全清单汇总在 `.local/x-history/summary.json`。可在命令末尾加 `--handle openAI` 单独更新账号，或加 `--resume` 续跑失败或中断的页面。每个账号按原帖 ID 合并观测并保留各收录页的链接和文本，文本可能是节选。脚本只跟随同一账号页面公开标注的下一页。收录范围和停止原因见[004 接入可行性](docs/004-接入可行性.md)。结果保存在本地文件，生产内容库继续使用获准导入流程。
+结果保存在 `.local/x-history/<用户名>.json`，全清单汇总在 `.local/x-history/summary.json`。在信息源工作台添加 X 来源或重新关注后，可在命令末尾加 `--handle openAI` 单独更新账号。取消关注后下次采集跳过该来源，同一账号仍有其他有效关注时继续采集。使用 `--resume` 续跑中断的页面，发现新帖子应正常运行而不加 `--resume`。每个账号按原帖 ID 合并观测并保留各收录页的链接和文本，文本可能是节选。脚本只跟随同一账号页面公开标注的下一页。收录范围和停止原因见[004 接入可行性](docs/004-接入可行性.md)。结果保存在本地文件，生产内容库继续使用获准导入流程。
 
 已有本地索引时，下面的命令直接复用帖子 ID，跳过索引抓取。默认复用按当前规则核对成功的详情，按帖保存进度。加 `--refresh` 可重新读取已核对的详情；只复查无索引文字的帖子可加 `--no-index-text`。只需更新索引时，在前一条索引命令末尾加 `--index-only`。
 

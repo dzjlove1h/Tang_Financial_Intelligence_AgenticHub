@@ -88,7 +88,7 @@ def add_source(cursor, actor: Actor, item: SourceInput) -> str:
     source_id = ensure_source(cursor, actor, cursor.fetchone()["id"], item.scope, item.platform)
     cursor.execute(
         "INSERT INTO data.source_subscriptions(org_id,user_id,source_id) VALUES (%s,%s,%s) "
-        "ON CONFLICT DO NOTHING",
+        "ON CONFLICT (user_id,source_id) DO UPDATE SET is_following=true",
         (actor.org_id, actor.user_id, source_id),
     )
     cursor.execute(
@@ -113,7 +113,7 @@ def list_sources(actor: CurrentActor) -> list[dict]:
                       ss.last_success_at,lr.status AS last_run_status,lr.id AS last_run_id,
                       (SELECT count(*) FROM data.source_contents sc WHERE sc.source_id=s.id) AS content_count,
                       EXISTS(SELECT 1 FROM data.source_subscriptions sub WHERE sub.source_id=s.id
-                             AND sub.user_id=%s) AS subscribed
+                             AND sub.user_id=%s AND sub.is_following) AS subscribed
                  FROM data.sources s JOIN data.source_accounts a ON a.id=s.account_id
                  JOIN data.collection_configs c ON c.source_id=s.id
                  LEFT JOIN data.source_sync_states ss ON ss.config_id=c.id
@@ -139,12 +139,12 @@ def act(
         if action == "subscribe":
             cursor.execute(
                 "INSERT INTO data.source_subscriptions(org_id,user_id,source_id) VALUES (%s,%s,%s) "
-                "ON CONFLICT DO NOTHING",
+                "ON CONFLICT (user_id,source_id) DO UPDATE SET is_following=true",
                 (actor.org_id, actor.user_id, sid),
             )
         elif action == "unsubscribe":
             cursor.execute(
-                "DELETE FROM data.source_subscriptions WHERE source_id=%s AND user_id=%s",
+                "UPDATE data.source_subscriptions SET is_following=false WHERE source_id=%s AND user_id=%s",
                 (sid, actor.user_id),
             )
         elif action != "request-delete":

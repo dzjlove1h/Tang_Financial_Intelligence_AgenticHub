@@ -14,7 +14,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from app import object_store
 from app.x_archive import ARCHIVE_BUCKET, archive_file, valid_url
-from scripts.x_public_io import ROOT, write_json
+from scripts.x_public_io import ROOT, followed_x_handles, write_json
 
 
 def attachments(row):
@@ -131,7 +131,8 @@ def main():
     parser.parse_args()
     folder = ROOT / ".local/x-history"
     rows = json.loads((folder / "media-all.json").read_text(encoding="utf-8"))
-    records = archive_report(folder, rows)
+    followed = set(followed_x_handles())
+    records = archive_report(folder, [row for row in rows if row["handle"].lower() in followed])
     if any(r["status"] != "ready" for r in records):
         raise SystemExit(1)
 

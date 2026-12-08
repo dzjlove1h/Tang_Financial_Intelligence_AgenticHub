@@ -12,10 +12,10 @@ from urllib.error import HTTPError
 
 if __package__:
     from .x_post_media import BASE, PostMediaPage
-    from .x_public_io import ROOT, PublicIndex, write_json
+    from .x_public_io import ROOT, PublicIndex, followed_x_handles, write_json
 else:
     from x_post_media import BASE, PostMediaPage
-    from x_public_io import ROOT, PublicIndex, write_json
+    from x_public_io import ROOT, PublicIndex, followed_x_handles, write_json
 
 
 def inspect(client, post_id, handle):
@@ -141,8 +141,7 @@ def main():
     parser.add_argument("--references-only", action="store_true", help="skip file downloads")
     args = parser.parse_args()
     folder = ROOT / ".local/x-history"
-    watchlist = json.loads((ROOT / "docs/初始关注文档.json").read_text(encoding="utf-8"))
-    handles = [account["用户名"] for account in watchlist["平台"]["X"]["账号"]]
+    handles = followed_x_handles()
     if not any((folder / f"{handle.lower()}.json").is_file() for handle in handles):
         parser.error("Run collect_x_history.py first to create the local post index.")
     report = scan_media(folder, handles, no_index_text=args.no_index_text, refresh=args.refresh)

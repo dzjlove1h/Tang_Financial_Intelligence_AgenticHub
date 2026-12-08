@@ -111,3 +111,24 @@ def write_json(path, value):
         json.dump(value, file, ensure_ascii=False, indent=2)
         file.write("\n")
     Path(file.name).replace(path)
+
+
+def followed_x_handles():
+    """Return distinct active X accounts followed by at least one member."""
+    import psycopg2
+
+    with psycopg2.connect(connect_timeout=4) as connection, connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT DISTINCT lower(a.handle)
+              FROM data.source_accounts a
+              JOIN data.sources s ON s.account_id = a.id
+              JOIN data.source_subscriptions sub ON sub.source_id = s.id
+             WHERE a.platform = 'x'
+               AND a.handle ~ '^[A-Za-z0-9_]{1,15}$'
+               AND s.business_status = 'active'
+               AND sub.is_following
+             ORDER BY lower(a.handle)
+            """
+        )
+        return [row[0] for row in cursor.fetchall()]

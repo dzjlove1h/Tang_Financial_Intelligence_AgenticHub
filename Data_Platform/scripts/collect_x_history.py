@@ -12,10 +12,10 @@ from urllib.parse import urljoin
 
 if __package__:
     from .collect_x_media import archive_results, scan_media
-    from .x_public_io import ROOT, PublicIndex, same_account, write_json
+    from .x_public_io import ROOT, PublicIndex, followed_x_handles, same_account, write_json
 else:  # Preserve the original python scripts/collect_x_history.py command.
     from collect_x_media import archive_results, scan_media
-    from x_public_io import ROOT, PublicIndex, same_account, write_json
+    from x_public_io import ROOT, PublicIndex, followed_x_handles, same_account, write_json
 
 INDEXES = {
     "xoutlier": "https://xoutlier.com/u/",
@@ -132,7 +132,7 @@ def collect(handle, index, client, path, state, max_pages):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--handle", action="append", help="limit to a handle in the watchlist")
+    parser.add_argument("--handle", action="append", help="limit to a followed X handle")
     parser.add_argument("--output", type=Path, default=ROOT / ".local/x-history")
     parser.add_argument("--max-pages", type=int, default=100)
     parser.add_argument(
@@ -147,19 +147,18 @@ def main():
     args = parser.parse_args()
     if args.max_pages < 1:
         parser.error("--max-pages must be positive")
-    watchlist = json.loads((ROOT / "docs/初始关注文档.json").read_text(encoding="utf-8"))
-    handles = [item["用户名"] for item in watchlist["平台"]["X"]["账号"]]
+    handles = followed_x_handles()
     selected = {item.lower() for item in args.handle or handles}
     if selected - {handle.lower() for handle in handles}:
-        parser.error("unknown handle")
+        parser.error("handle is not actively followed")
     args.output.mkdir(parents=True, exist_ok=True)
     clients = {index: PublicIndex(base) for index, base in INDEXES.items()}
     summary = []
     for handle in handles:
-        if handle.lower() not in selected:
+        if handle.lower() not in selected or handle.lower() not in followed_x_handles():
             continue
         if not re.fullmatch(r"[a-zA-Z0-9_]{1,15}", handle):
-            raise ValueError(f"Invalid watchlist handle: {handle!r}")
+            raise ValueError(f"Invalid database handle: {handle!r}")
         path = args.output / f"{handle.lower()}.json"
         state = (
             json.loads(path.read_text(encoding="utf-8"))
@@ -190,8 +189,11 @@ def main():
     if complete_list:
         write_json(args.output / "summary.json", summary)
     if not args.index_only:
+        active = set(followed_x_handles())
         report = scan_media(
-            args.output, [row["handle"] for row in summary], complete_list=complete_list
+            args.output,
+            [row["handle"] for row in summary if row["handle"].lower() in active],
+            complete_list=complete_list,
         )
         if not args.references_only:
             archive_results(
