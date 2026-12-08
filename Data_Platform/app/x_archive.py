@@ -1,4 +1,4 @@
-"""Download public X media to local files and verify the bytes stored in local RustFS."""
+"""Download X media temporarily and verify the bytes stored in RustFS."""
 
 import hashlib
 import re
@@ -106,6 +106,18 @@ def archive_file(folder, job, store_error=None):
         store_error = str(e)
     checksum = remote["Metadata"].get("sha256") if remote else None
     receipt = path.with_suffix(path.suffix + ".sha256")
+    if not path.is_file() and checksum and not store_error:
+        try:
+            if object_hash(s3, key) == checksum:
+                receipt.unlink(missing_ok=True)
+                return {
+                    "bytes": remote["ContentLength"],
+                    "sha256": checksum,
+                    "object_key": key,
+                    "status": "ready",
+                }
+        except (BotoCoreError, ClientError, OSError, ValueError) as error:
+            return {"status": "failed", "reason": str(error)}
     local_hash = file_hash(path) if path.is_file() else None
     known = receipt.read_text().strip() if receipt.exists() else ""
     expected = known if re.fullmatch(r"[a-f0-9]{64}", known) else checksum
@@ -136,7 +148,9 @@ def archive_file(folder, job, store_error=None):
         verify_object(s3, key, path, kind, local_hash, remote)
     except (BotoCoreError, ClientError, S3UploadFailedError, OSError, ValueError) as error:
         return {**record, "status": "local_only", "reason": str(error)}
-    return {**record, "object_key": key, "status": "ready"}
+    path.unlink()
+    receipt.unlink(missing_ok=True)
+    return {"bytes": record["bytes"], "sha256": local_hash, "object_key": key, "status": "ready"}
 
 
 def verify_object(s3, key, path, kind, local_hash, remote):

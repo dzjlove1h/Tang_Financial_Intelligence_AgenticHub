@@ -48,7 +48,7 @@ class ArchiveTests(unittest.TestCase):
             self.assertEqual((Path(folder) / row["file"]).read_bytes(), payload)
             self.assertNotIn("object_key", row)
 
-    def test_two_copies_replay_and_local_recovery(self):
+    def test_upload_deletes_local_file_and_replay_uses_rustfs(self):
         payload = b"\xff\xd8\xff" + b"media bytes"
         digest = hashlib.sha256(payload).hexdigest()
         job = {
@@ -77,13 +77,9 @@ class ArchiveTests(unittest.TestCase):
             opener.return_value.open.return_value = Download(payload)
             folder = Path(tmp)
             first = archive_file(folder, job)
-            path = folder / first["file"]
-            self.assertEqual(path.read_bytes(), payload)
+            self.assertFalse(list((folder / "files").rglob("*.jpg")))
             self.assertEqual(first["sha256"], digest)
             self.assertEqual(first, archive_file(folder, job))
-            path.unlink()
-            self.assertEqual(first, archive_file(folder, job))
-            self.assertEqual(path.read_bytes(), payload)
             opener.return_value.open.assert_called_once()
             store.upload_file.assert_called_once()
 

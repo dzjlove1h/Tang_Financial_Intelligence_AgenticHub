@@ -84,9 +84,9 @@ docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api py
 
 默认报告在 `.local/x-history/media-all.json`。其中 `index_text` 是索引文字，`detail_text` 是匹配到同一作者和帖子 ID 后读到的详情文字，两者都可能是节选。`content_parts` 列出识别到的正文、图片、视频；仅含链接的文字保留原值，单独的链接不计作正文。未在详情页看到附件、作者不匹配和读取失败分开记录。附件包含图片地址、视频播放地址和可用封面。
 
-已下载的文件可以直接从 `.local/x-history/files/<账号>/<帖子ID>/` 打开。RustFS 的本地桶 `tang-x-media-local` 使用相同的相对路径。下载清单 `.local/x-history/archive.json` 按原帖列出文件路径、字节数、SHA-256 和对象键。下载与回读校验期间可查看 `archive-progress.json`。仅需识别时加 `--references-only`。
+媒体保存在本机 RustFS 的 `tang-x-media-local` 桶。下载清单 `.local/x-history/archive.json` 按原帖列出字节数、SHA-256 和对象键。上传并回读校验成功后删除本地下载副本。下载与回读校验期间可查看 `archive-progress.json`。仅需识别时加 `--references-only`。
 
-只补下载或恢复文件可直接运行下面命令。程序检查本地文件、校验值与对象副本，已有文件从本机复用。RustFS 暂不可用时会记录 `local_only`，服务恢复后重跑即可补传。图片、视频和封面分开计数。此本地下载目录和专用桶独立于企业内容库，企业内容版本、授权导出和保留期仍通过[对象存储流程](docs/018-分层存储验收.md)管理。
+补传或校验媒体可直接运行下面命令。程序回读校验已有 RustFS 对象。RustFS 暂不可用时会记录 `local_only`，服务恢复后重跑即可补传。图片、视频和封面分开计数。此专用桶独立于企业内容库，企业内容版本、授权导出和保留期仍通过[对象存储流程](docs/018-分层存储验收.md)管理。
 
 ```powershell
 docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api python -m scripts.archive_x_media
