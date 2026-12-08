@@ -1,0 +1,110 @@
+"use strict";
+const $ = id => document.getElementById(id);
+const platforms = { xiaohongshu:"小红书", wechat:"微信公众号", x:"X", douyin:"抖音" };
+const states = { active:"正常使用", paused:"暂停", archived:"归档", unverified:"身份待核实",
+  validated:"Provider 已验证", restricted:"访问受限", unavailable:"不可用", failed:"同步异常" };
+let token = "", sources = [], pending = null;
+for (const select of [document.querySelector("#add [name=platform]"),$("platform")]) {
+  for (const [value,name] of Object.entries(platforms)) select.add(new Option(name,value));
+}
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+async function api(path, method="GET", body) {
+  const response = await fetch("/v1/" + path,{method,headers:{Authorization:"Bearer "+token,
+    "Content-Type":"application/json"},body:body === undefined ? undefined : JSON.stringify(body)});
+  const result = await response.json();
+  if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "请检查输入字段");
+  return result;
+}
+function handle(fn) {
+  return async event => {
+    event.preventDefault();
+    try { await fn(event); } catch (error) { $("notice").textContent = error.message; }
+  };
+}
+async function refresh() {
+  sources = await api("sources");
+  $("summary").textContent = "共 " + sources.length + " 个来源 · 企业公共 " +
+    sources.filter(s=>s.scope==="organization").length + " · 个人 " + sources.filter(s=>s.scope==="personal").length;
+  render();
+}
+function render() {
+  const list = $("list");
+  list.replaceChildren();
+  const query = $("search").value.toLowerCase();
+  for (const row of sources) {
+    if ($("platform").value && row.platform !== $("platform").value) continue;
+    if ($("state").value && ![row.business_status,row.access_status].includes($("state").value)) continue;
+    if ($("category").value && !row.category.includes($("category").value)) continue;
+    if (![row.display_name,row.handle,...row.tags].join(" ").toLowerCase().includes(query)) continue;
+    const article = element("article"), box = element("input"), content = element("div"), actions = element("div",undefined,"actions");
+    box.type = "checkbox"; box.value = row.id; box.setAttribute("aria-label","选择 "+row.display_name);
+    content.append(element("h3",row.display_name),element("p",[platforms[row.platform],row.scope==="personal"?"个人":"企业公共",
+      row.category,states[row.business_status],states[row.access_status] || row.access_status].join(" · "),"meta"));
+    content.append(element("p","创建人 "+row.created_by+" · "+row.provider_id+" · "+(row.enabled?"调度开启":"调度关闭"),"meta"));
+    const action = (title, fn) => {
+      const b = element("button",title,"secondary");
+      b.onclick = handle(async()=>{await fn(); await refresh();});
+      actions.append(b);
+    };
+    const call = verb => api("sources/"+row.id+"/actions/"+verb,"POST");
+    action(row.subscribed?"取消关注":"关注",()=>call(row.subscribed?"unsubscribe":"subscribe"));
+    if (row.business_status !== "archived") {
+      action(row.business_status==="paused"?"恢复":"暂停",()=>call(row.business_status==="paused"?"resume":"pause"));
+      action("归档",()=>call("archive"));
+    }
+    action("编辑",async()=>{
+      const display_name = prompt("显示名称", row.display_name);
+      if (!display_name) return;
+      const tags = prompt("标签（用竖线分隔）",row.tags.join("|"));
+      if (tags!==null) await api("sources/"+row.id,"PATCH",{display_name,tags:tags.split("|").filter(Boolean)});
+    });
+    if (row.scope==="personal") action("申请转公共",async()=>{
+      const r = await api("sources/"+row.id+"/promotions","POST");
+      $("notice").textContent = "已登记申请 "+r.id;
+    });
+    article.append(box,content,actions); list.append(article);
+  }
+  if (!list.children.length) list.append(element("p","没有符合条件的来源。可以更改筛选条件、添加来源或导入清单。"));
+}
+$("login").onsubmit = handle(async()=>{
+  token=$("key").value.trim(); await refresh(); $("workspace").hidden=false; $("login").hidden=true; $("key").value="";
+  $("notice").textContent="";
+});
+$("logout").onclick = ()=>location.reload();
+$("add").onsubmit = handle(async event=>{
+  const data = Object.fromEntries(new FormData(event.target));
+  for (const k of ["handle","home_url"]) if (!data[k]) delete data[k];
+  await api("sources","POST",data); event.target.reset(); await refresh(); $("notice").textContent="已保存来源";
+});
+function previewRows(result) {
+  const labels = {new:"待导入",imported:"已导入",existing:"已有来源",duplicate:"重复标识",invalid:"字段需核对"};
+  const box = $("preview"); box.replaceChildren();
+  for (const r of result.rows) box.append(element("div",r.row+" · "+(r.name || "空名称")+" · "+labels[r.action]+(r.reason?" · "+r.reason:""),"preview-row"));
+}
+$("batch").onchange = ()=>{pending=null; $("confirm").hidden=true; $("preview").replaceChildren();};
+$("batch").onsubmit = handle(async event=>{
+  const data = new FormData(event.target), file = data.get("file");
+  if (file.size>2200000) throw new Error("请选择小于 2.2 MB 的文件");
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const base64_data = btoa(Array.from(bytes, b=>String.fromCharCode(b)).join(""));
+  const payload = {filename:file.name,scope:data.get("scope"),base64_data};
+  const result = await api("source-imports/preview","POST",payload);
+  previewRows(result); pending=payload; $("confirm").hidden=false;
+});
+$("confirm").onclick = handle(async()=>{
+  if (!pending) return;
+  previewRows(await api("source-imports/confirm","POST",pending));
+  pending=null; $("confirm").hidden=true; await refresh(); $("notice").textContent="已处理导入文件";
+});
+$("categorize").onclick = handle(async()=>{
+  const ids = Array.from(document.querySelectorAll("#list input:checked"),b=>b.value);
+  if (!ids.length) throw new Error("请先选择要修改的来源");
+  const category = prompt("新分类"); if (!category) return;
+  await api("source-categories/batch","POST",{ids,category}); await refresh();
+});
+for (const id of ["platform","search","category","state"]) $(id).oninput=render;

@@ -3,9 +3,13 @@ from fastapi import FastAPI, HTTPException
 
 from .db import database
 from .sources import router as sources_router
+from .source_imports import router as imports_router
+from fastapi.staticfiles import StaticFiles
+from pathlib import Path
 
 app = FastAPI(title="Tang Data Platform", version="0.1")
 app.include_router(sources_router)
+app.include_router(imports_router)
 
 
 @app.get("/health")
@@ -19,3 +23,6 @@ def health() -> dict[str, str]:
     except psycopg2.Error as error:
         raise HTTPException(503, "Database unavailable") from error
     return {"status": "ready"}
+
+
+app.mount("/ui", StaticFiles(directory=Path(__file__).parent / "web", html=True), name="ui")

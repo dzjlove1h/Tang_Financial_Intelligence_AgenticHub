@@ -55,15 +55,20 @@ def ensure_source(cursor, actor: Actor, account_id: str, scope: Scope, platform:
     return source_id
 
 
-def add_source(cursor, actor: Actor, item: SourceInput) -> str:
-    if item.scope == "organization" and actor.role != "admin":
-        raise HTTPException(403, "Administrator required")
+def candidate_key(actor: Actor, item: SourceInput) -> str:
     if item.handle:
         key = "handle:" + (item.handle.casefold() if item.platform == "x" else item.handle)
     elif item.home_url:
         key = "url:" + str(item.home_url)
     else:
         key = f"candidate:{actor.org_id}:{actor.user_id}:{item.import_key or uuid4()}"
+    return key
+
+
+def add_source(cursor, actor: Actor, item: SourceInput) -> str:
+    if item.scope == "organization" and actor.role != "admin":
+        raise HTTPException(403, "Administrator required")
+    key = candidate_key(actor, item)
     cursor.execute(
         """INSERT INTO data.source_accounts(platform,candidate_key,display_name,handle,home_url)
            VALUES (%s,%s,%s,%s,%s) ON CONFLICT(platform,candidate_key)
@@ -73,6 +78,8 @@ def add_source(cursor, actor: Actor, item: SourceInput) -> str:
     source_id = ensure_source(cursor, actor, cursor.fetchone()["id"], item.scope, item.platform)
     cursor.execute("INSERT INTO data.source_subscriptions(org_id,user_id,source_id) VALUES (%s,%s,%s) "
                    "ON CONFLICT DO NOTHING", (actor.org_id, actor.user_id, source_id))
+    cursor.execute("UPDATE data.sources SET display_label=coalesce(display_label,%s) WHERE id=%s",
+                   (item.display_name,source_id))
     record(cursor, actor, source_id, "add")
     return source_id
 
@@ -87,7 +94,7 @@ def create_source(item: SourceInput, actor: CurrentActor) -> dict:
 def list_sources(actor: CurrentActor) -> list[dict]:
     with database() as cursor:
         cursor.execute(
-            """SELECT s.*,a.platform,a.handle,a.display_name,a.home_url,c.provider_id,c.enabled,
+            """SELECT s.*,a.platform,a.handle,coalesce(s.display_label,a.display_name) AS display_name,a.home_url,c.provider_id,c.enabled,
                       EXISTS(SELECT 1 FROM data.source_subscriptions sub WHERE sub.source_id=s.id
                              AND sub.user_id=%s) AS subscribed
                  FROM data.sources s JOIN data.source_accounts a ON a.id=s.account_id
