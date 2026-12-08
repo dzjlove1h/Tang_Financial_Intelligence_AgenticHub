@@ -114,7 +114,10 @@ def export_object(source_id: UUID, object_id: UUID, actor: CurrentActor) -> Resp
             """SELECT o.*,p.basis FROM data.content_objects o JOIN data.contents c ON c.id=o.content_id
                JOIN data.retention_policies p ON p.source_id=c.source_id AND p.kind=o.kind
                WHERE o.id=%s AND c.source_id=%s AND c.status='active' AND o.status='ready'
-               AND p.storage_allowed AND p.export_allowed AND (o.expires_at IS NULL OR o.expires_at>now())""",
+               AND p.storage_allowed AND p.export_allowed AND (o.expires_at IS NULL OR o.expires_at>now())
+               AND NOT EXISTS (SELECT 1 FROM data.speech_assets s JOIN data.content_versions v
+                   ON v.content_id=s.content_id AND v.version=s.version WHERE s.object_id=o.id AND
+                   (v.body_erased_at IS NOT NULL OR NOT data.body_visible(c.source_id,c.id,s.version)))""",
             (str(object_id),str(source_id)))
         row=cursor.fetchone()
         if not row:
@@ -177,6 +180,9 @@ def collect_one() -> bool:
         cursor.execute(
             """SELECT o.*,c.source_id FROM data.content_objects o JOIN data.contents c ON c.id=o.content_id
                WHERE o.status='deleting' OR (o.status IN ('ready','reference') AND o.expires_at<=now())
+               OR (o.status='ready' AND EXISTS (SELECT 1 FROM data.speech_assets s JOIN data.content_versions v
+                   ON v.content_id=s.content_id AND v.version=s.version WHERE s.object_id=o.id AND
+                   (v.body_erased_at IS NOT NULL OR NOT data.body_visible(c.source_id,c.id,s.version))))
                OR (o.status='pending' AND o.created_at<now()-interval '1 hour')
                ORDER BY o.created_at LIMIT 1 FOR UPDATE OF o SKIP LOCKED""")
         row=cursor.fetchone()
