@@ -11,10 +11,10 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin
 
 if __package__:
-    from .collect_x_media import scan_media
+    from .collect_x_media import archive_results, scan_media
     from .x_public_io import ROOT, PublicIndex, same_account, write_json
 else:  # Preserve the original python scripts/collect_x_history.py command.
-    from collect_x_media import scan_media
+    from collect_x_media import archive_results, scan_media
     from x_public_io import ROOT, PublicIndex, same_account, write_json
 
 INDEXES = {
@@ -143,6 +143,7 @@ def main():
     parser.add_argument(
         "--index-only", action="store_true", help="skip detail and attachment checks"
     )
+    parser.add_argument("--references-only", action="store_true", help="skip file downloads")
     args = parser.parse_args()
     if args.max_pages < 1:
         parser.error("--max-pages must be positive")
@@ -189,7 +190,13 @@ def main():
     if complete_list:
         write_json(args.output / "summary.json", summary)
     if not args.index_only:
-        scan_media(args.output, [row["handle"] for row in summary], complete_list=complete_list)
+        report = scan_media(
+            args.output, [row["handle"] for row in summary], complete_list=complete_list
+        )
+        if not args.references_only:
+            archive_results(
+                args.output, report, "archive.json" if complete_list else "archive-selected.json"
+            )
 
 
 if __name__ == "__main__":

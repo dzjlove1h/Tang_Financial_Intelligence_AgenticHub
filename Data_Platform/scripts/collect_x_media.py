@@ -3,6 +3,7 @@
 import argparse
 import json
 import re
+import sys
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -118,6 +119,17 @@ def scan_media(folder, handles, *, no_index_text=False, refresh=False, complete_
     return report
 
 
+def archive_results(folder, report, name="archive.json"):
+    if not __package__ and str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from scripts.archive_x_media import archive_report
+
+    results = archive_report(folder, report, name)
+    if any(r["status"] != "ready" for r in results):
+        raise SystemExit(f"Some media files could not be archived. See {folder / name}.")
+    return results
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     scope = parser.add_mutually_exclusive_group()
@@ -126,13 +138,18 @@ def main():
         "--no-index-text", action="store_true", help="only inspect posts without index text"
     )
     parser.add_argument("--refresh", action="store_true", help="recheck verified posts")
+    parser.add_argument("--references-only", action="store_true", help="skip file downloads")
     args = parser.parse_args()
     folder = ROOT / ".local/x-history"
     watchlist = json.loads((ROOT / "docs/初始关注文档.json").read_text(encoding="utf-8"))
     handles = [account["用户名"] for account in watchlist["平台"]["X"]["账号"]]
     if not any((folder / f"{handle.lower()}.json").is_file() for handle in handles):
         parser.error("Run collect_x_history.py first to create the local post index.")
-    scan_media(folder, handles, no_index_text=args.no_index_text, refresh=args.refresh)
+    report = scan_media(folder, handles, no_index_text=args.no_index_text, refresh=args.refresh)
+    if not args.references_only:
+        archive_results(
+            folder, report, "archive-no-text.json" if args.no_index_text else "archive.json"
+        )
 
 
 if __name__ == "__main__":

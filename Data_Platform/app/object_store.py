@@ -26,15 +26,15 @@ def client():
     )
 
 
-def ensure_bucket() -> None:
+def ensure_bucket(bucket: str = BUCKET) -> None:
     s3 = client()
     try:
-        s3.head_bucket(Bucket=BUCKET)
+        s3.head_bucket(Bucket=bucket)
     except ClientError as exc:
         if exc.response["ResponseMetadata"]["HTTPStatusCode"] != 404:
             raise
         try:
-            s3.create_bucket(Bucket=BUCKET)
+            s3.create_bucket(Bucket=bucket)
         except ClientError as failure:
             if failure.response["Error"]["Code"] not in (
                 "BucketAlreadyOwnedByYou",

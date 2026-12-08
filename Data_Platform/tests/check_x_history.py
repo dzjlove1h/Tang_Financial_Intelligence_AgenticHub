@@ -23,9 +23,14 @@ class PublicHistoryTests(unittest.TestCase):
             }
             (folder / "openai.json").write_text(json.dumps(account))
             argv = ["collect_x_history.py", "--handle", "openAI", "--output", output, "--resume"]
-            with patch("sys.argv", argv), patch("scripts.collect_x_history.scan_media") as scan:
+            with (
+                patch("sys.argv", argv),
+                patch("scripts.collect_x_history.scan_media") as scan,
+                patch("scripts.collect_x_history.archive_results") as archive,
+            ):
                 collect_history()
                 scan.assert_called_once_with(folder, ["openAI"], complete_list=False)
+                archive.assert_called_once_with(folder, scan.return_value, "archive-selected.json")
 
     def test_default_checks_posts_with_index_text_and_reuses_verified_detail(self):
         class Details:

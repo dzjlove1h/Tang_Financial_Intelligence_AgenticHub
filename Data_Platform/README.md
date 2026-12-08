@@ -68,7 +68,7 @@ API 仅监听本机，默认健康检查为 [GET /health](http://127.0.0.1:18761
 
 ## 用代码回填 X 公开收录页
 
-从项目目录执行下面命令。脚本从初始关注文档读取 X 用户名，在 XOutlier 和 OffMedian 发现帖子，随后逐条检查 Sotwe 的公开详情页。每条帖子独立提取正文、图片和视频，同一帖可以同时包含三者。整个过程使用 Python 标准库，无需模型、令牌或 X API。
+从项目目录执行下面命令。脚本从初始关注文档读取 X 用户名，在 XOutlier 和 OffMedian 发现帖子，随后逐条检查 Sotwe 的公开详情页。每条帖子独立提取正文、图片和视频，同一帖可以同时包含三者。识别后默认下载图片、视频和独立封面，并写入本机 RustFS；无需模型或 X API 凭据。运行前启动本机对象服务（`docker compose up -d objects`）。
 
 ```powershell
 docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api python scripts/collect_x_history.py
@@ -82,7 +82,15 @@ docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api py
 docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api python -m scripts.collect_x_media
 ```
 
-默认报告在 `.local/x-history/media-all.json`。其中 `index_text` 是索引文字，`detail_text` 是匹配到同一作者和帖子 ID 后读到的详情文字，两者都可能是节选。`content_parts` 列出识别到的正文、图片、视频；仅含链接的文字保留原值，单独的链接不计作正文。未在详情页看到附件、作者不匹配和读取失败分开记录。附件包含图片地址、视频播放地址和可用封面。归档文件时，先将帖子作为有权留存的内容导入，在相应来源和版本下通过[对象存储流程](docs/018-分层存储验收.md)登记附件。PostgreSQL 保存内容与对象的关联，RustFS 保存获准上传的文件。
+默认报告在 `.local/x-history/media-all.json`。其中 `index_text` 是索引文字，`detail_text` 是匹配到同一作者和帖子 ID 后读到的详情文字，两者都可能是节选。`content_parts` 列出识别到的正文、图片、视频；仅含链接的文字保留原值，单独的链接不计作正文。未在详情页看到附件、作者不匹配和读取失败分开记录。附件包含图片地址、视频播放地址和可用封面。
+
+已下载的文件可以直接从 `.local/x-history/files/<账号>/<帖子ID>/` 打开。RustFS 的本地桶 `tang-x-media-local` 使用相同的相对路径。下载清单 `.local/x-history/archive.json` 按原帖列出文件路径、字节数、SHA-256 和对象键。下载与回读校验期间可查看 `archive-progress.json`。仅需识别时加 `--references-only`。
+
+只补下载或恢复文件可直接运行下面命令。程序检查本地文件、校验值与对象副本，已有文件从本机复用。RustFS 暂不可用时会记录 `local_only`，服务恢复后重跑即可补传。图片、视频和封面分开计数。此本地下载目录和专用桶独立于企业内容库，企业内容版本、授权导出和保留期仍通过[对象存储流程](docs/018-分层存储验收.md)管理。
+
+```powershell
+docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api python -m scripts.archive_x_media
+```
 
 ## 增量测试
 
