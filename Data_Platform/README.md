@@ -38,9 +38,13 @@ docker compose up -d --wait
 
 API 仅监听本机，默认健康检查为 [GET /health](http://127.0.0.1:18761/health)。数据库仅在 Compose 网络内开放，密码在被 Git 忽略的本地 .env 中。使用 docker compose down 停止服务并保留命名卷。
 
+## 增量测试
+
+按改动选择实施编号。例如预算调整用 `./scripts/check-local.ps1 -Feature 011 -Case budget`，划线定位用 `./scripts/check-local.ps1 -Feature 021`。添加 `-Preview` 可先查看用例。同一提交涉及多个功能时可指定多个相关编号。[用例选择与依赖](docs/026-本地验收与联调清单.md)
+
 ## 维护检查
 
-在开发用 Python 环境中安装 Ruff。PowerShell 7.4+ 从 Data_Platform 目录运行以下命令。字段索引检查需要本地数据库已启动并迁移。
+在开发用 Python 环境中安装 Ruff。规范检查默认只扫描本次新增或改动的 Python 文件，也可用 -PythonFile 指定受影响的文件。数据库迁移变更时再核对字段索引。
 
 ```powershell
 python -m pip install ruff==0.11.13

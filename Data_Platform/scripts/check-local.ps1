@@ -1,6 +1,35 @@
 #requires -Version 7.4
-param([switch]$WithModels, [switch]$Browser)
+param(
+    [int[]]$Feature,
+    [string[]]$Case,
+    [switch]$Browser,
+    [switch]$Preview
+)
 $ErrorActionPreference = 'Stop'
+$casesByFeature = @{
+    '003'='schema'; '010'='foundation'; '011'=@('budget','export')
+    '012'='sources'; '013'='management'; '014'='ingestion'; '015'='schedule'
+    '016'='recovery'; '017'='ingestion'; '018'='storage'; '020'=@('summary','media')
+    '021'='anchors'; '022'='speech'; '023'='references'; '025'='tools'
+}
+if (!$Feature) { throw 'Select the changed milestone with -Feature, e.g. -Feature 020 -Case media.' }
+$ids = @($Feature | ForEach-Object { '{0:D3}' -f $_ })
+foreach ($id in $ids) {
+    if (!$casesByFeature.ContainsKey($id)) { throw "No automated functional case for milestone $id." }
+}
+$selected = @($ids | ForEach-Object { $casesByFeature[$_] } | Select-Object -Unique)
+if ($Case) {
+    foreach ($name in $Case) {
+        if ($name -notin $selected) { throw "Case $name does not belong to the selected milestones." }
+    }
+    $selected = @($selected | Where-Object { $_ -in $Case })
+}
+if ($Browser -and 'speech' -notin $selected -and 'management' -notin $selected) {
+    throw 'Browser verification applies to management and speech.'
+}
+Write-Output ("Selected {0}: {1}" -f ($ids -join ','),($selected -join ', '))
+if ($Preview) { return }
+
 $root = Split-Path -Parent $PSScriptRoot
 $project = 'tang-acceptance-'+[guid]::NewGuid().ToString('N')
 $names = 'COMPOSE_PROJECT_NAME','DP_PORT','TEST_BASE_URL'
@@ -13,34 +42,35 @@ try {
     try { $env:DP_PORT = [string]$socket.LocalEndpoint.Port } finally { $socket.Stop() }
     $env:COMPOSE_PROJECT_NAME = $project
     $env:TEST_BASE_URL = "http://127.0.0.1:$env:DP_PORT"
-    $baseUrl = $env:TEST_BASE_URL
-    docker compose up -d --wait
-    if ($LASTEXITCODE) { throw 'Isolated stack failed to start' }
-    & ./scripts/check-foundation.ps1 -Port ([int]$env:DP_PORT)
-    & ./scripts/export-schema.ps1 -Check
-    foreach ($name in 'sources','ingestion','schedule','storage','anchors','speech','references','tools','export') {
-        if ($name -eq 'speech') {
-            & ./tests/check-speech.ps1 -BaseUrl $baseUrl -Browser:$Browser
-        } else {
-            & "./tests/check-$name.ps1" -BaseUrl $baseUrl
+    $services = @('api')
+    if ($selected | Where-Object { $_ -in 'schedule','recovery','references','storage' }) { $services += 'scheduler' }
+    if ($selected | Where-Object { $_ -in 'storage','speech','media' }) { $services += 'objects' }
+    if ('summary' -in $selected) { $services += 'model' }
+    if ('media' -in $selected) { $services += 'media' }
+    docker compose up -d --wait --build @services
+    if ($LASTEXITCODE) { throw 'Selected services failed to start' }
+    foreach ($name in $selected) {
+        switch ($name) {
+            'schema' { & ./scripts/export-schema.ps1 -Check }
+            'foundation' { & ./scripts/check-foundation.ps1 -Port ([int]$env:DP_PORT) }
+            'management' {
+                node tests/check-management.cjs
+                if ($LASTEXITCODE) { throw 'Management browser check failed' }
+            }
+            'budget' {
+                Get-Content -Raw -Encoding utf8 tests/check_providers.py | docker compose exec -T api python -
+                if ($LASTEXITCODE) { throw 'Budget check failed' }
+            }
+            { $_ -in 'recovery','summary' } {
+                $test = if ($name -eq 'summary') { 'check_enrichment.py' } else { 'check_recovery.py' }
+                Get-Content -Raw -Encoding utf8 "tests/$test" | docker compose run --rm --no-deps -T migrate python -
+                if ($LASTEXITCODE) { throw "Failed $name check" }
+            }
+            'speech' { & ./tests/check-speech.ps1 -BaseUrl $env:TEST_BASE_URL -Browser:$Browser }
+            default { & "./tests/check-$name.ps1" -BaseUrl $env:TEST_BASE_URL }
         }
     }
-    Get-Content -Raw -Encoding utf8 tests/check_providers.py | docker compose exec -T api python -
-    if ($LASTEXITCODE) { throw 'Provider budget regression failed' }
-    Get-Content -Raw -Encoding utf8 tests/check_recovery.py | docker compose run --rm --no-deps -T migrate python -
-    if ($LASTEXITCODE) { throw 'Run recovery regression failed' }
-    if ($WithModels) {
-        docker compose --profile ai --profile media up -d --wait model media
-        if ($LASTEXITCODE) { throw 'Local model services unavailable' }
-        Get-Content -Raw -Encoding utf8 tests/check_enrichment.py | docker compose run --rm --no-deps -T migrate python -
-        if ($LASTEXITCODE) { throw 'Model retry regression failed' }
-        & ./tests/check-media.ps1 -BaseUrl $baseUrl
-    }
-    if ($Browser) {
-        node tests/check-management.cjs
-        if ($LASTEXITCODE) { throw 'Browser regression failed' }
-    }
-    Write-Output "PASS isolated local acceptance (models=$WithModels, browser=$Browser)"
+    Write-Output ("PASS selected cases: "+($selected -join ', '))
 } finally {
     docker compose -p $project --profile ai --profile media down -v
     foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $old[$name]) }

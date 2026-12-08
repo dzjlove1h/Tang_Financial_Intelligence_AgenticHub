@@ -1,12 +1,21 @@
-param([string]$Ruff = 'ruff')
+param([string]$Ruff = 'ruff', [string[]]$PythonFile)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 try {
-    & $Ruff check app tests
-    if ($LASTEXITCODE) { throw 'Python lint failed' }
-    & $Ruff format --check app tests
-    if ($LASTEXITCODE) { throw 'Python formatting failed' }
+    if (!$PythonFile) {
+        $tracked = @(git -c core.quotepath=false diff --relative --name-only HEAD -- app tests)
+        if ($LASTEXITCODE) { throw 'Unable to determine modified files' }
+        $new = @(git -c core.quotepath=false ls-files --others --exclude-standard -- app tests)
+        if ($LASTEXITCODE) { throw 'Unable to determine new files' }
+        $PythonFile = @(($tracked + $new) | Where-Object { $_ -like '*.py' -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Sort-Object -Unique)
+    }
+    if ($PythonFile) {
+        & $Ruff check -- @PythonFile
+        if ($LASTEXITCODE) { throw 'Python lint failed' }
+        & $Ruff format --check -- @PythonFile
+        if ($LASTEXITCODE) { throw 'Python formatting failed' }
+    }
     $plan = Get-Content -Encoding utf8 -Raw 'docs/01-数据中台0.1实施计划与进度.md'
     $readme = Get-Content -Encoding utf8 -Raw 'README.md'
     $rows = [regex]::Matches($plan,'(?m)^\| (\d{3}) \| \*\*[^\r\n]+')
@@ -24,5 +33,5 @@ try {
         $name = $migrations[$i].Name
         if (!$name.StartsWith(('{0:D3}_' -f ($i+1))) -or !$dictionary.Contains($name)) {throw "Missing or unindexed migration: $name"}
     }
-    Write-Output "PASS $done/26 ($percent%), $($migrations.Count) indexed migrations and Python conventions"
+    Write-Output "PASS $done/26 ($percent%), $($migrations.Count) indexed migrations, $(@($PythonFile | Where-Object { $_ }).Count) Python files checked"
 } finally { Pop-Location }
