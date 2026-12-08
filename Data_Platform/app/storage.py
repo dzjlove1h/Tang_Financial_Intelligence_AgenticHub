@@ -173,6 +173,7 @@ def withdraw(source_id: UUID,object_id: UUID,actor: CurrentActor) -> dict:
 
 def collect_one() -> bool:
     with database() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock_shared(731019)")
         cursor.execute(
             """SELECT o.*,c.source_id FROM data.content_objects o JOIN data.contents c ON c.id=o.content_id
                WHERE o.status='deleting' OR (o.status IN ('ready','reference') AND o.expires_at<=now())
