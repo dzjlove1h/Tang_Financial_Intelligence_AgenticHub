@@ -123,6 +123,14 @@ docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api py
 
 文章和断点保存在 `.local/wechat-history/`。全量关注报告为 `summary.json`，指定账号时为 `summary-selected.json`。报告中的 `file` 指向该名称的文章文件。`distinct_articles` 表示本地已发现的微信文章标识数，`with_public_text` 统计非空文本。判断覆盖范围时请同时查看各索引的停止原因及原文链接中的公众号标识。每篇分别记录标题、微信原文链接、来源提供的发布时间、正文和摘要。扩展已核实的 RSS 地址时编辑[公众号订阅源映射](docs/wechat-feeds.json)。[004 实测范围与字段口径](docs/004-接入可行性.md)
 
+公众号采集默认从 RSS 和历史索引的文章 HTML 中提取正文配图、封面、视频和播放器。可下载的附件沿用 X 的归档流程，写入 RustFS 的 `tang-wechat-media-local` 桶后回读校验 SHA-256。播放器和直播预约保留引用。每篇文章的对象键、字节数、摘要和失败原因可在 `.local/wechat-history/media/<账号哈希>/<文章哈希>.json` 查阅。
+
+已有文章只需补查媒体时使用 `--media-only`。下例只核对引用；去掉 `--references-only` 即下载并校验，也可加 `--article-id` 仅处理该账号的一篇文章。
+
+```powershell
+docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api python -m scripts.collect_wechat_history --account "罗辑思维" --media-only --references-only
+```
+
 ## 增量测试
 
 按改动选择实施编号。例如预算调整用 `./scripts/check-local.ps1 -Feature 011 -Case budget`，划线定位用 `./scripts/check-local.ps1 -Feature 021`。添加 `-Preview` 可先查看用例。同一提交涉及多个功能时可指定多个相关编号。[用例选择与依赖](docs/026-本地验收与联调清单.md)

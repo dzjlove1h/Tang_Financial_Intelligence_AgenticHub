@@ -1,0 +1,95 @@
+"""Media regression checks using article-scoped RSS and archive observations."""
+
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, Mock, patch
+
+from botocore.exceptions import ClientError
+
+from scripts.archive_wechat_media import BUCKET, digest, process_media, restore_media
+from scripts.wechat_articles import rss_articles
+from scripts.wechat_media import article_media, downloadable
+
+
+class WechatMediaTests(unittest.TestCase):
+    def test_mp4_roundtrip_and_player_reference_are_separate(self):
+        from io import BytesIO
+
+        payload = b"\x00\x00\x00\x18ftypisom" + b"test-media"
+        response = BytesIO(payload)
+        response.status = 200
+        response.headers = {"Content-Length": str(len(payload))}
+        s3 = MagicMock()
+        s3.head_object.side_effect = ClientError(
+            {"ResponseMetadata": {"HTTPStatusCode": 404}, "Error": {"Code": "NoSuchKey"}},
+            "HeadObject",
+        )
+        s3.get_object.return_value["Body"].iter_chunks.return_value = [payload]
+        article = rss_articles(
+            """<rss><channel><title>A</title><item><title>One</title>
+            <link>https://mp.weixin.qq.com/s/first</link>
+            <description><![CDATA[<iframe src="https://v.qq.com/iframe?vid=abc"></iframe>]]></description>
+            <enclosure type="video/mp4" url="https://mpvideo.qpic.cn/clip.mp4"/>
+            </item></channel></rss>""",
+            "A",
+        )[0]
+        state = {"account": "A", "articles": {"first": {"observations": {"rss": article}}}}
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("app.object_store.client", return_value=s3),
+            patch("app.media_archive.build_opener") as opener,
+        ):
+            opener.return_value.open.return_value = response
+            folder = Path(tmp)
+            result = process_media(folder, state, False)
+            receipt = json.loads(
+                (folder / "media" / digest("A")[:24] / (digest("first") + ".json")).read_text()
+            )
+        self.assertEqual(result["verified_files"], 1)
+        self.assertEqual(receipt["bucket"], BUCKET)
+        self.assertEqual(receipt["objects"][0]["sha256"], hashlib.sha256(payload).hexdigest())
+        self.assertEqual(receipt["references"][0]["role"], "player")
+
+    def test_images_clips_and_posters_remain_distinct(self):
+        image = "https://mmbiz.qpic.cn/img/640?wx_fmt=png"
+        proxy = "https://wechat2rss.bestblogs.dev/img-proxy/?u=https%3A%2F%2Fmmbiz.qpic.cn%2Fimg%2F640%3Fwx_fmt%3Dpng"
+        body = f"""<img data-src="{image}#imgIndex=1"><img src="{proxy}">
+        <video poster="https://mmbiz.qpic.cn/poster"><source src="https://mpvideo.qpic.cn/movie.mp4"></video>
+        <mp-common-videosnap data-type="live" data-noticeid="notice-1"></mp-common-videosnap>
+        <iframe src="https://v.qq.com/txp/iframe/player.html?vid=clip"></iframe>"""
+        rows = article_media(body, "", [])
+        self.assertCountEqual(
+            [r["role"] for r in rows], ["image", "poster", "video", "live_notice", "player"]
+        )
+        self.assertEqual(next(r["url"] for r in rows if r["role"] == "image"), image)
+        self.assertCountEqual(
+            [r["role"] for r in rows if r["downloadable"]], ["image", "video", "poster"]
+        )
+        self.assertFalse(downloadable("https://mpvideo.qpic.cn.invalid/1.mp4", "video"))
+        self.assertFalse(downloadable("https://mpvideo.qpic.cn/list.m3u8", "video"))
+
+    def test_old_observation_recovers_only_its_own_media(self):
+        url = "https://example.org/feed"
+        xml = """<rss xmlns:media="http://search.yahoo.com/mrss/"><channel><title>A</title>
+        <item><link>https://mp.weixin.qq.com/s/first</link><title>One</title>
+        <media:thumbnail url="https://mmbiz.qpic.cn/cover"/></item>
+        <item><link>https://mp.weixin.qq.com/s/other</link><title>Two</title>
+        <enclosure type="video/mp4" url="https://mpvideo.qpic.cn/other.mp4"/></item></channel></rss>"""
+        obs = rss_articles(xml, "A")[0]
+        obs.pop("assets")
+        obs.pop("media_version")
+        obs["index_url"] = url
+        state = {"account": "A", "articles": {"first": {"observations": {"rss": obs}}}}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "state.json"
+            client = Mock()
+            client.fetch.return_value = xml
+            self.assertEqual(restore_media(state, path, {"https://example.org": client}, url), {})
+            saved = json.loads(path.read_text("utf-8"))
+            self.assertEqual(list(saved["articles"]), ["first"])
+            self.assertEqual([a["role"] for a in obs["assets"]], ["cover"])
+            restore_media(state, path, {"https://example.org": client}, url)
+            client.fetch.assert_called_once()

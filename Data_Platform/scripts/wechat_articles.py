@@ -9,7 +9,10 @@ from html.parser import HTMLParser
 from urllib.parse import parse_qs, urlsplit
 from xml.etree import ElementTree as ET
 
+from scripts.wechat_media import article_media
+
 CONTENT = "{http://purl.org/rss/1.0/modules/content/}encoded"
+MEDIA_VERSION = 2
 
 
 class ArticleText(HTMLParser):
@@ -56,7 +59,7 @@ def article_id(url: str) -> str | None:
     return None
 
 
-def normalize(name, url, title, body, summary, published):
+def normalize(name, url, title, body, summary, published, attachments=()):
     key = article_id(url)
     if not key or not title.strip():
         return None
@@ -67,6 +70,8 @@ def normalize(name, url, title, body, summary, published):
         "title": plain(title),
         "public_text": plain(body),
         "summary": plain(summary),
+        "assets": article_media(body, summary, attachments),
+        "media_version": MEDIA_VERSION,
         "published_at": published,
     }
 
@@ -84,6 +89,15 @@ def rss_articles(xml: str, name: str) -> list:
     articles = []
     for item in channel.findall("item"):
         date = item.findtext("pubDate")
+        attachments = []
+        for element in item.iter():
+            tag = element.tag.rsplit("}", 1)[-1]
+            url = element.get("url", "")
+            mime = element.get("type") or element.get("medium", "")
+            if tag == "thumbnail":
+                attachments.append(("cover", url))
+            elif tag in {"enclosure", "content"} and mime.startswith(("image", "video")):
+                attachments.append(("video" if mime.startswith("video") else "image", url))
         articles.append(
             normalize(
                 name,
@@ -92,6 +106,7 @@ def rss_articles(xml: str, name: str) -> list:
                 item.findtext(CONTENT, ""),
                 item.findtext("description", ""),
                 parsedate_to_datetime(date).astimezone(UTC).isoformat() if date else None,
+                attachments,
             )
         )
     return articles
@@ -119,6 +134,13 @@ def archive_page(raw: str, name: str, feed: str) -> tuple:
             if len(set(originals)) == 1:
                 links.append(unescape(originals[0]))
         url = next((link for link in links if link and article_id(link)), "")
+        attachments = [("cover", (item.get("visual") or {}).get("url", ""))]
+        for enc in item.get("enclosure") or []:
+            mime = enc.get("type", "")
+            if mime.startswith(("image/", "video/")):
+                attachments.append(
+                    ("video" if mime.startswith("video") else "image", enc.get("href", ""))
+                )
         articles.append(
             normalize(
                 name,
@@ -127,6 +149,7 @@ def archive_page(raw: str, name: str, feed: str) -> tuple:
                 body,
                 (item.get("summary") or {}).get("content", ""),
                 datetime.fromtimestamp(stamp / 1000, UTC).isoformat(),
+                attachments,
             )
         )
     return articles, times, page.get("continuation")

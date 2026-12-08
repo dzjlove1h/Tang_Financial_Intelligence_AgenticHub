@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 from xml.etree.ElementTree import ParseError
 
+from scripts.archive_wechat_media import account_lock, process_media, restore_media
 from scripts.wechat_articles import archive_page, rss_articles
 from scripts.x_public_io import ROOT, PublicIndex, write_json
 
@@ -159,29 +160,64 @@ def main():
     )
     parser.add_argument("--resume", action="store_true", help="skip previously completed windows")
     parser.add_argument("--from-start", action="store_true", help="recheck oldest archived page")
+    parser.add_argument(
+        "--media-only", action="store_true", help="process previously collected articles"
+    )
+    parser.add_argument(
+        "--references-only", action="store_true", help="record media without downloading"
+    )
+    parser.add_argument("--article-id", help="limit media archival to one existing article")
     args = parser.parse_args()
     accounts = followed_accounts()
     selected = set(args.account or accounts)
     if selected - set(accounts) or args.max_pages < 1:
         parser.error("select active followed accounts and a positive page limit")
+    if args.article_id and not (args.media_only and len(selected) == 1):
+        parser.error("--article-id requires --media-only and one account")
     registry = json.loads(REGISTRY.read_text("utf-8"))
     clients = {CLOUD: PublicIndex(CLOUD)}
     args.output.mkdir(parents=True, exist_ok=True)
     summary = []
     for name in accounts:
         if name in selected and name in followed_accounts():
-            row = collect(
-                name,
-                registry.get(name),
-                args.output,
-                clients,
-                args.resume,
-                args.max_pages,
-                args.from_start,
-            )
-            summary.append(row)
-            print(f"{name}: {row['distinct_articles']} articles ({row['discovery']})", flush=True)
-    write_json(args.output / ("summary-selected.json" if args.account else "summary.json"), summary)
+            lock_path = args.output / (hashlib.sha256(name.encode()).hexdigest()[:24] + ".lock")
+            with account_lock(lock_path):
+                if args.media_only:
+                    filename = hashlib.sha256(name.encode()).hexdigest()[:24] + ".json"
+                    row = {"account": name, "file": filename}
+                    if not (args.output / filename).exists():
+                        if args.article_id:
+                            parser.error("article not previously collected")
+                        continue
+                else:
+                    row = collect(
+                        name,
+                        registry.get(name),
+                        args.output,
+                        clients,
+                        args.resume,
+                        args.max_pages,
+                        args.from_start,
+                    )
+                path = args.output / row["file"]
+                state = json.loads(path.read_text("utf-8"))
+                if args.article_id and args.article_id not in state["articles"]:
+                    parser.error("article not previously collected")
+                row["media_page_errors"] = restore_media(
+                    state, path, clients, registry.get(name), args.article_id
+                )
+                row["media"] = process_media(
+                    args.output, state, args.references_only, args.article_id
+                )
+                summary.append(row)
+                count = 1 if args.article_id else len(state["articles"])
+                print(f"{name}: {count} articles; {row['media']}", flush=True)
+    report = "media" if args.media_only else "summary"
+    if args.article_id:
+        report = "media-article-" + hashlib.sha256(args.article_id.encode()).hexdigest()[:24]
+    write_json(args.output / (report + ("-selected.json" if args.account else ".json")), summary)
+    if any(row["media"]["unverified_files"] for row in summary):
+        raise SystemExit("Some media files remain unverified; see the per-article receipts.")
 
 
 if __name__ == "__main__":

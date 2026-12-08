@@ -41,7 +41,10 @@ class ArchiveTests(unittest.TestCase):
             "url": "https://video.twimg.com/ext_tw_video/42/clip.mp4",
         }
         payload = b"\x00\x00\x00\x18ftypisom" + b"local-only-test"
-        with tempfile.TemporaryDirectory() as folder, patch("app.x_archive.build_opener") as opener:
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch("app.media_archive.build_opener") as opener,
+        ):
             opener.return_value.open.return_value = Download(payload)
             row = archive_file(Path(folder), job, store_error="object store offline")
             self.assertEqual(row["status"], "local_only")
@@ -71,8 +74,8 @@ class ArchiveTests(unittest.TestCase):
         store.download_fileobj.side_effect = lambda bucket, key, file: file.write(payload)
         with (
             tempfile.TemporaryDirectory() as tmp,
-            patch("app.x_archive.object_store.client", return_value=store),
-            patch("app.x_archive.build_opener") as opener,
+            patch("app.media_archive.object_store.client", return_value=store),
+            patch("app.media_archive.build_opener") as opener,
         ):
             opener.return_value.open.return_value = Download(payload)
             folder = Path(tmp)
