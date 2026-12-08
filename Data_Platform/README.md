@@ -92,6 +92,18 @@ docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api py
 docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api python -m scripts.archive_x_media
 ```
 
+## 回填微信公众号历史文章
+
+从 Data_Platform 目录运行，依赖 Compose 的应用镜像和已迁移的 PostgreSQL。程序读取当前有效关注的公众号，按名称核对 RSS 频道和公开历史索引，保留微信文章链接。可以用 `--account` 指定账号，省略时检查全部有效关注。
+
+```powershell
+docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api python -m scripts.collect_wechat_history --account "慢雾科技" --max-pages 2
+```
+
+每次每个账号默认最多读取 5 页历史记录，每页请求 20 条。重复运行会从已保存的位置继续，加 `--resume` 可跳过已检查完的窗口。要从最早一页重新核对，加 `--from-start`。本机 Docker 需要使用系统代理时，可在 `-v` 前传 `-e https_proxy=http://host.docker.internal:端口`，端口取自本机代理设置。
+
+文章和断点保存在 `.local/wechat-history/`。全量关注报告为 `summary.json`，指定账号时为 `summary-selected.json`。报告中的 `file` 指向该账号的文章文件。每篇分别记录标题、微信原文链接、来源提供的发布时间、正文和摘要。扩展已核实的 RSS 地址时编辑[公众号订阅源映射](docs/wechat-feeds.json)。[004 实测范围与字段口径](docs/004-接入可行性.md)
+
 ## 增量测试
 
 按改动选择实施编号。例如预算调整用 `./scripts/check-local.ps1 -Feature 011 -Case budget`，划线定位用 `./scripts/check-local.ps1 -Feature 021`。添加 `-Preview` 可先查看用例。同一提交涉及多个功能时可指定多个相关编号。[用例选择与依赖](docs/026-本地验收与联调清单.md)

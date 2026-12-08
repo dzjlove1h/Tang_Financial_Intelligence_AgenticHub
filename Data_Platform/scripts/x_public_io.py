@@ -47,6 +47,13 @@ class PublicIndex:
                 if error.code != 404:
                     raise
                 rules.parse([])
+            # RobotFileParser uses the first match. Prefer the longest matching
+            # path, with Allow winning ties (RFC 9309 section 2.2.2).
+            for entry in [*rules.entries, rules.default_entry]:
+                if entry is not None:
+                    entry.rulelines.sort(
+                        key=lambda rule: (len(rule.path), rule.allowance), reverse=True
+                    )
             self.rules = rules
         if not self.rules.can_fetch(AGENT, url):
             raise ValueError("robots_disallowed")
