@@ -3,20 +3,20 @@
 import argparse
 import json
 import re
-import time
 from datetime import UTC, datetime
-from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from http.client import HTTPException
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from urllib.error import HTTPError, URLError
-from urllib.parse import urljoin, urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
-from urllib.robotparser import RobotFileParser
+from urllib.parse import urljoin
 
-ROOT = Path(__file__).resolve().parents[1]
-AGENT = "TangDataPlatform/1.0"
+if __package__:
+    from .collect_x_media import scan_media
+    from .x_public_io import ROOT, PublicIndex, same_account, write_json
+else:  # Preserve the original python scripts/collect_x_history.py command.
+    from collect_x_media import scan_media
+    from x_public_io import ROOT, PublicIndex, same_account, write_json
+
 INDEXES = {
     "xoutlier": "https://xoutlier.com/u/",
     "offmedian": "https://offmedian.com/kol/",
@@ -88,84 +88,6 @@ class IndexPage(HTMLParser):
             self.capture = None
 
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-class PublicIndex:
-    def __init__(self, base):
-        self.base = base
-        self.opener = build_opener(NoRedirect())
-        self.rules = None
-        self.last_request = 0
-        self.retry_at = 0
-
-    def read(self, url):
-        request = Request(url, headers={"User-Agent": AGENT, "Accept": "text/html, text/plain"})
-        with self.opener.open(request, timeout=15) as response:
-            data = response.read(8_000_001)
-            if len(data) > 8_000_000:
-                raise ValueError("response_size_limit")
-            return data.decode(response.headers.get_content_charset() or "utf-8", errors="replace")
-
-    def fetch(self, url):
-        if time.time() < self.retry_at:
-            raise ValueError("index_rate_limited")
-        if self.rules is None:
-            rules = RobotFileParser()
-            try:
-                rules.parse(self.read(urljoin(self.base, "/robots.txt")).splitlines())
-            except HTTPError as error:
-                if error.code != 404:
-                    raise
-                rules.parse([])
-            self.rules = rules
-        interval = max(self.rules.crawl_delay(AGENT) or 0, 1)
-        for _ in range(3):
-            if not self.rules.can_fetch(AGENT, url):
-                raise ValueError("robots_disallowed")
-            time.sleep(max(0, self.last_request + interval - time.monotonic()))
-            self.last_request = time.monotonic()
-            try:
-                return self.read(url)
-            except HTTPError as error:
-                if error.code in (429, 503):
-                    value = error.headers.get("Retry-After", "60")
-                    try:
-                        self.retry_at = (
-                            time.time() + int(value)
-                            if value.isdigit()
-                            else parsedate_to_datetime(value).timestamp()
-                        )
-                    except (TypeError, ValueError, OverflowError):
-                        self.retry_at = time.time() + 60
-                    raise
-                if error.code not in (301, 302, 307, 308) or not error.headers.get("Location"):
-                    raise
-                target = urljoin(url, error.headers["Location"])
-                if not same_account(target, url):
-                    raise ValueError("redirect_outside_account") from error
-                url = target
-        raise ValueError("redirect_limit")
-
-
-def same_account(url, first):
-    link, account = urlsplit(url), urlsplit(first)
-    return (link.scheme, link.netloc, link.path.lower().rstrip("/")) == (
-        account.scheme,
-        account.netloc,
-        account.path.lower().rstrip("/"),
-    )
-
-
-def write_json(path, value):
-    with NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as file:
-        json.dump(value, file, ensure_ascii=False, indent=2)
-        file.write("\n")
-    Path(file.name).replace(path)
-
-
 def collect(handle, index, client, path, state, max_pages):
     first = client.base + (handle.lower() if index == "offmedian" else handle)
     progress = state["indexes"].setdefault(index, {})
@@ -218,6 +140,9 @@ def main():
         action="store_true",
         help="skip indexes already read through their last public page",
     )
+    parser.add_argument(
+        "--index-only", action="store_true", help="skip detail and attachment checks"
+    )
     args = parser.parse_args()
     if args.max_pages < 1:
         parser.error("--max-pages must be positive")
@@ -260,8 +185,11 @@ def main():
         )
         print(f"{handle}: {len(state['posts'])} distinct post IDs", flush=True)
     # A targeted run does not replace the report for all accounts.
-    if selected == {handle.lower() for handle in handles}:
+    complete_list = selected == {handle.lower() for handle in handles}
+    if complete_list:
         write_json(args.output / "summary.json", summary)
+    if not args.index_only:
+        scan_media(args.output, [row["handle"] for row in summary], complete_list=complete_list)
 
 
 if __name__ == "__main__":

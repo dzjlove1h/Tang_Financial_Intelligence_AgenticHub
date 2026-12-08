@@ -4,12 +4,67 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from scripts.collect_x_history import IndexPage, collect
+from scripts.collect_x_history import main as collect_history
+from scripts.collect_x_media import scan_media
 from scripts.x_post_media import BASE, PostMediaPage
 
 
 class PublicHistoryTests(unittest.TestCase):
+    def test_history_runs_detail_check_for_the_selected_handle(self):
+        with tempfile.TemporaryDirectory() as output:
+            folder = Path(output)
+            account = {
+                "handle": "openAI",
+                "posts": {},
+                "indexes": {s: {"result": "no_next_link"} for s in ("xoutlier", "offmedian")},
+            }
+            (folder / "openai.json").write_text(json.dumps(account))
+            argv = ["collect_x_history.py", "--handle", "openAI", "--output", output, "--resume"]
+            with patch("sys.argv", argv), patch("scripts.collect_x_history.scan_media") as scan:
+                collect_history()
+                scan.assert_called_once_with(folder, ["openAI"], complete_list=False)
+
+    def test_default_checks_posts_with_index_text_and_reuses_verified_detail(self):
+        class Details:
+            def __init__(self):
+                self.count = 0
+                self.fail = False
+
+            def fetch(self, url):
+                self.count += 1
+                if self.fail:
+                    raise TimeoutError("detail timed out")
+                return (
+                    f'<link rel="canonical" href="{url}"><div class="tweet-card">'
+                    '<a href="/alice">Alice</a><div class="tweet-text">'
+                    '<div class="dynamic-link-content">Body<br>continued</div>'
+                    '<div class="quoted-tweet"><div class="dynamic-link-content">quote</div></div>'
+                    '<div class="media-carousel"><img src="https://pbs.twimg.com/media/A.jpg">'
+                    '<video src="https://video.twimg.com/media/B.mp4"></video></div>'
+                    "</div></div>"
+                )
+
+        with tempfile.TemporaryDirectory() as output:
+            folder = Path(output)
+            obs = {"post_url": "https://x.com/alice/status/42", "public_text": "Index excerpt"}
+            post = {"post_id": "42", "observations": {"index": obs}}
+            (folder / "alice.json").write_text(json.dumps({"posts": {"42": post}}))
+            details = Details()
+            with patch("scripts.collect_x_media.PublicIndex", return_value=details):
+                (row,) = scan_media(folder, ["alice"])
+                self.assertEqual(row["content_parts"], ["image", "text", "video"])
+                self.assertEqual(row["detail_text"], "Body\ncontinued")
+                self.assertEqual(scan_media(folder, ["alice"]), [row])
+                self.assertEqual(details.count, 1)
+                details.fail = True
+                (failed,) = scan_media(folder, ["alice"], refresh=True)
+                self.assertEqual(failed["content_parts"], ["media_unknown", "text"])
+                self.assertEqual(failed["last_verified"]["status"], "media_found")
+                self.assertEqual(json.loads((folder / "media-all.json").read_text()), [failed])
+
     def test_only_primary_attachments_are_attributed(self):
         page = PostMediaPage()
         page.feed(

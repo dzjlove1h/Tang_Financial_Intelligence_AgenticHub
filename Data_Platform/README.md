@@ -68,7 +68,7 @@ API 仅监听本机，默认健康检查为 [GET /health](http://127.0.0.1:18761
 
 ## 用代码回填 X 公开收录页
 
-从项目目录执行下面命令。脚本从初始关注文档读取 X 用户名，以普通 HTTP 请求检查 XOutlier 和 OffMedian 的公开页面，按作者和帖子 ID 提取页面展示的文字。采集过程使用 Python 标准库，无需模型、令牌或 X API。
+从项目目录执行下面命令。脚本从初始关注文档读取 X 用户名，在 XOutlier 和 OffMedian 发现帖子，随后逐条检查 Sotwe 的公开详情页。每条帖子独立提取正文、图片和视频，同一帖可以同时包含三者。整个过程使用 Python 标准库，无需模型、令牌或 X API。
 
 ```powershell
 docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api python scripts/collect_x_history.py
@@ -76,13 +76,13 @@ docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api py
 
 结果保存在 `.local/x-history/<用户名>.json`，全清单汇总在 `.local/x-history/summary.json`。可在命令末尾加 `--handle openAI` 单独更新账号，或加 `--resume` 续跑失败或中断的页面。每个账号按原帖 ID 合并观测并保留各收录页的链接和文本，文本可能是节选。脚本只跟随同一账号页面公开标注的下一页。收录范围和停止原因见[004 接入可行性](docs/004-接入可行性.md)。结果保存在本地文件，生产内容库继续使用获准导入流程。
 
-完成索引回填后，执行以下命令逐条核对没有索引正文的帖子。默认跳过已经确认的附件；加 `--all-posts` 可同时检查带文字的帖子。每条记录保留详情来源、图片地址、视频播放地址和封面。作者不一致的记录单列待核实。
+已有本地索引时，下面的命令直接复用帖子 ID，跳过索引抓取。默认复用按当前规则核对成功的详情，按帖保存进度。加 `--refresh` 可重新读取已核对的详情；只复查无索引文字的帖子可加 `--no-index-text`。只需更新索引时，在前一条索引命令末尾加 `--index-only`。
 
 ```powershell
 docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api python -m scripts.collect_x_media
 ```
 
-默认核对报告在 `.local/x-history/media-no-text.json`。此步骤保存媒体引用。归档文件时，先将帖子作为有权留存的内容导入，在相应来源和版本下通过[对象存储流程](docs/018-分层存储验收.md)登记附件。PostgreSQL 保存内容与对象的关联，RustFS 保存获准上传的文件。
+默认报告在 `.local/x-history/media-all.json`。其中 `index_text` 是索引文字，`detail_text` 是匹配到同一作者和帖子 ID 后读到的详情文字，两者都可能是节选。`content_parts` 列出识别到的正文、图片、视频；仅含链接的文字保留原值，单独的链接不计作正文。未在详情页看到附件、作者不匹配和读取失败分开记录。附件包含图片地址、视频播放地址和可用封面。归档文件时，先将帖子作为有权留存的内容导入，在相应来源和版本下通过[对象存储流程](docs/018-分层存储验收.md)登记附件。PostgreSQL 保存内容与对象的关联，RustFS 保存获准上传的文件。
 
 ## 增量测试
 

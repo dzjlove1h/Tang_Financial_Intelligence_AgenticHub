@@ -25,6 +25,9 @@ class PostMediaPage(HTMLParser):
         self.excluded = 0
         self.video = None
         self.assets = []
+        self.text_depth = 0
+        self.body_depth = 0
+        self.text_parts = []
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -43,8 +46,14 @@ class PostMediaPage(HTMLParser):
                     self.excluded = self.depth
                 if not self.carousel and "media-carousel" in classes:
                     self.carousel = self.depth
+                if not self.excluded and "tweet-text" in classes:
+                    self.body_depth = self.depth
+                if self.body_depth and not self.excluded and "dynamic-link-content" in classes:
+                    self.text_depth = self.depth
         if not self.depth or self.excluded:
             return
+        if tag == "br" and self.text_depth:
+            self.text_parts.append("\n")
         if tag == "a" and not self.author:
             match = re.fullmatch(r"/([A-Za-z0-9_]{1,15})", attrs.get("href") or "")
             if match:
@@ -69,11 +78,19 @@ class PostMediaPage(HTMLParser):
         if asset not in self.assets:
             self.assets.append(asset)
 
+    def handle_data(self, data):
+        if self.text_depth and not self.excluded:
+            self.text_parts.append(data)
+
     def handle_endtag(self, tag):
         if tag == "video" and self.video is not None:
             self.add(self.video)
             self.video = None
         if tag == "div" and self.depth:
+            if self.text_depth == self.depth:
+                self.text_depth = 0
+            if self.body_depth == self.depth:
+                self.body_depth = 0
             if self.excluded == self.depth:
                 self.excluded = 0
             if self.carousel == self.depth:
@@ -93,5 +110,6 @@ class PostMediaPage(HTMLParser):
         return {
             "status": "media_found" if self.assets else "no_media_exposed",
             "page_author": self.author,
+            "detail_text": "".join(self.text_parts).strip(),
             "assets": self.assets,
         }
