@@ -16,3 +16,5 @@
 | 011 | [按对象、模型与输入版本跟踪 OCR 和 ASR](migrations/011_media_processing.sql) | tests/check-media.ps1 |
 | 012 | [按版本、语音引擎、语言和音色缓存语音对象](migrations/012_speech_assets.sql) | tests/check-speech.ps1 -Browser |
 | 013 | [来源引文许可、版本摘录快照与撤回记录](migrations/013_reference_grants.sql) | tests/check-references.ps1 |
+| 014 | [记录成员工具调用及请求 ID](migrations/014_agent_tool_calls.sql) | tests/check-tools.ps1 |
+| 015 | [可选向量产物的输入、段落与模型版本](migrations/015_embedding_versions.sql) | 当前为预留表，应用角色无读写权限，启用前单独授权 |

@@ -17,10 +17,13 @@ from .anchors import router as anchors_router
 from .events import router as events_router
 from .speech import router as speech_router
 from .references import router as references_router
+from .agent_tools import router as agent_tools_router
+from .http_errors import install_error_contract
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 
 app = FastAPI(title="Tang Data Platform", version="0.1")
+install_error_contract(app)
 app.include_router(sources_router)
 app.include_router(imports_router)
 app.include_router(ingestion_router)
@@ -32,6 +35,7 @@ app.include_router(storage_router)
 app.include_router(enrichment_router)
 app.include_router(offline_imports_router)
 app.include_router(media_router)
+app.include_router(agent_tools_router)
 app.include_router(references_router)
 app.include_router(speech_router)
 app.include_router(events_router)
