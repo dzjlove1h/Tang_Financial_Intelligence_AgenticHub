@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const platforms = { xiaohongshu:"小红书", wechat:"微信公众号", x:"X", douyin:"抖音" };
 const states = { active:"正常使用", paused:"暂停", archived:"归档", unverified:"身份待核实",
-  validated:"Provider 已验证", restricted:"访问受限", unavailable:"不可用", failed:"同步异常" };
+  identity_verified:"身份已核验", validated:"Provider 已验证", sync_ready:"可同步", restricted:"访问受限", unavailable:"不可用", failed:"同步异常" };
 let token = "", sources = [], pending = null;
 for (const select of [document.querySelector("#add [name=platform]"),$("platform")]) {
   for (const [value,name] of Object.entries(platforms)) select.add(new Option(name,value));
@@ -29,7 +29,10 @@ function handle(fn) {
 async function refresh() {
   sources = await api("sources");
   $("summary").textContent = "共 " + sources.length + " 个来源 · 企业公共 " +
-    sources.filter(s=>s.scope==="organization").length + " · 个人 " + sources.filter(s=>s.scope==="personal").length;
+    sources.filter(s=>s.scope==="organization").length + " · 个人 " + sources.filter(s=>s.scope==="personal").length +
+    " · 暂停 " + sources.filter(s=>s.business_status==="paused").length +
+    " · 受限 " + sources.filter(s=>s.access_status==="restricted").length +
+    " · 异常 " + sources.filter(s=>["failed","unavailable"].includes(s.access_status)).length;
   render();
 }
 function render() {
@@ -46,6 +49,7 @@ function render() {
     content.append(element("h3",row.display_name),element("p",[platforms[row.platform],row.scope==="personal"?"个人":"企业公共",
       row.category,states[row.business_status],states[row.access_status] || row.access_status].join(" · "),"meta"));
     content.append(element("p","创建人 "+row.created_by+" · "+row.provider_id+" · "+(row.enabled?"调度开启":"调度关闭"),"meta"));
+    content.append(element("p","内容 "+row.content_count+" 篇 · 最近成功同步 "+(row.last_success_at || "尚无记录")+" · 最近任务 "+(row.last_run_status || "尚无记录"),"meta"));
     const action = (title, fn) => {
       const b = element("button",title,"secondary");
       b.onclick = handle(async()=>{await fn(); await refresh();});
@@ -53,6 +57,10 @@ function render() {
     };
     const call = verb => api("sources/"+row.id+"/actions/"+verb,"POST");
     action(row.subscribed?"取消关注":"关注",()=>call(row.subscribed?"unsubscribe":"subscribe"));
+    if (row.business_status === "active") action("本地同步",async()=>{
+      const run = await api("sources/"+row.id+"/sync","POST",{operation_id:crypto.randomUUID()});
+      $("notice").textContent="本地任务 "+run.id+" · 入库详情 "+run.detail_count;
+    });
     if (row.business_status !== "archived") {
       action(row.business_status==="paused"?"恢复":"暂停",()=>call(row.business_status==="paused"?"resume":"pause"));
       action("归档",()=>call("archive"));

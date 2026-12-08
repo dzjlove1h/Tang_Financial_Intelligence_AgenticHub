@@ -4,12 +4,16 @@ from fastapi import FastAPI, HTTPException
 from .db import database
 from .sources import router as sources_router
 from .source_imports import router as imports_router
+from .ingestion import router as ingestion_router
+from .contents import router as contents_router
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 
 app = FastAPI(title="Tang Data Platform", version="0.1")
 app.include_router(sources_router)
 app.include_router(imports_router)
+app.include_router(ingestion_router)
+app.include_router(contents_router)
 
 
 @app.get("/health")

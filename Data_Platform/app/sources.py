@@ -95,10 +95,15 @@ def list_sources(actor: CurrentActor) -> list[dict]:
     with database() as cursor:
         cursor.execute(
             """SELECT s.*,a.platform,a.handle,coalesce(s.display_label,a.display_name) AS display_name,a.home_url,c.provider_id,c.enabled,
+                      ss.last_success_at,lr.status AS last_run_status,lr.id AS last_run_id,
+                      (SELECT count(*) FROM data.source_contents sc WHERE sc.source_id=s.id) AS content_count,
                       EXISTS(SELECT 1 FROM data.source_subscriptions sub WHERE sub.source_id=s.id
                              AND sub.user_id=%s) AS subscribed
                  FROM data.sources s JOIN data.source_accounts a ON a.id=s.account_id
                  JOIN data.collection_configs c ON c.source_id=s.id
+                 LEFT JOIN data.source_sync_states ss ON ss.config_id=c.id
+                 LEFT JOIN LATERAL (SELECT r.id,r.status FROM data.collection_runs r WHERE r.config_id=c.id
+                                    ORDER BY r.started_at DESC LIMIT 1) lr ON true
                 WHERE s.org_id=%s AND (s.scope='organization' OR s.owner_id=%s)
                 ORDER BY s.created_at,s.id""", (actor.user_id, actor.org_id, actor.user_id))
         return cursor.fetchall()
