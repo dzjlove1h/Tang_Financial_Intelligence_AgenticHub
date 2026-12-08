@@ -204,6 +204,12 @@ def sync(source_id: UUID, request: SyncInput, actor: CurrentActor) -> dict:
             (config, str(request.operation_id)),
         )
         run = cursor.fetchone()
+        if (
+            run
+            and request.range_start is not None
+            and (request.range_start != run["range_start"] or request.range_end != run["range_end"])
+        ):
+            raise HTTPException(409, "This operation ID belongs to a different sync window")
         if not run:
             cursor.execute(
                 "SELECT id FROM data.collection_runs WHERE config_id=%s AND status IN ('running','retrying')",
