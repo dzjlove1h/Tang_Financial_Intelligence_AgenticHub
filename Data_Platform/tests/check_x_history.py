@@ -1,0 +1,49 @@
+"""Offline regression checks for the public X index collector."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from scripts.collect_x_history import IndexPage, collect
+
+
+class PublicHistoryTests(unittest.TestCase):
+    def test_quote_and_unrelated_authors_are_excluded(self):
+        page = IndexPage("offmedian", "Alice")
+        page.feed(
+            '<article><time datetime="2025-02-01"></time>'
+            '<p class="text-[15.5px]">My <span>post</span></p>'
+            '<p class="leading-relaxed">Quoted person</p>'
+            '<a data-slot="button" href="https://x.com/alice/status/42">View on X</a></article>'
+            '<article><p class="text-[15.5px]">Someone else</p>'
+            '<a data-slot="button" href="https://x.com/bob/status/99">View on X</a></article>'
+        )
+        self.assertEqual(list(page.posts), ["42"])
+        self.assertEqual(page.posts["42"]["public_text"], "My post")
+        self.assertEqual(page.posts["42"]["published_at"], "2025-02-01")
+
+    def test_resume_after_page_limit_and_repeat(self):
+        class Pages:
+            base = "https://example.test/u/"
+
+            def fetch(self, url):
+                card = '<tr><a class="post-link" href="https://x.com/Alice/status/42">abc</a></tr>'
+                if "page=2" in url:
+                    return card.replace("42", "43")
+                return card + '<a rel="next" href="?page=2">Next</a>'
+
+        with tempfile.TemporaryDirectory() as output:
+            path = Path(output) / "alice.json"
+            state = {"indexes": {}, "posts": {}}
+            collect("Alice", "xoutlier", Pages(), path, state, 1)
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["indexes"]["xoutlier"]["result"], "page_limit")
+            collect("Alice", "xoutlier", Pages(), path, saved, 1)
+            collect("Alice", "xoutlier", Pages(), path, saved, 2)
+            self.assertEqual(set(saved["posts"]), {"42", "43"})
+            self.assertEqual(saved["indexes"]["xoutlier"]["result"], "no_next_link")
+
+
+if __name__ == "__main__":
+    unittest.main()

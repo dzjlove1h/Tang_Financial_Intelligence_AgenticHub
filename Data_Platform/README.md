@@ -66,6 +66,16 @@ docker compose up -d --wait
 
 API 仅监听本机，默认健康检查为 [GET /health](http://127.0.0.1:18761/health)。数据库仅在 Compose 网络内开放，密码在被 Git 忽略的本地 .env 中。使用 docker compose down 停止服务并保留命名卷。
 
+## 用代码回填 X 公开收录页
+
+从项目目录执行下面命令。脚本从初始关注文档读取 X 用户名，以普通 HTTP 请求检查 XOutlier 和 OffMedian 的公开页面，按作者和帖子 ID 提取页面展示的文字。采集过程使用 Python 标准库，无需模型、令牌或 X API。
+
+```powershell
+docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api python scripts/collect_x_history.py
+```
+
+结果保存在 `.local/x-history/<用户名>.json`，全清单汇总在 `.local/x-history/summary.json`。可在命令末尾加 `--handle openAI` 单独更新账号，或加 `--resume` 续跑失败或中断的页面。每个账号按原帖 ID 合并观测并保留各收录页的链接和文本，文本可能是节选。脚本只跟随同一账号页面公开标注的下一页。收录范围和停止原因见[004 接入可行性](docs/004-接入可行性.md)。结果保存在本地文件，生产内容库继续使用获准导入流程。
+
 ## 增量测试
 
 按改动选择实施编号。例如预算调整用 `./scripts/check-local.ps1 -Feature 011 -Case budget`，划线定位用 `./scripts/check-local.ps1 -Feature 021`。添加 `-Preview` 可先查看用例。同一提交涉及多个功能时可指定多个相关编号。[用例选择与依赖](docs/026-本地验收与联调清单.md)
