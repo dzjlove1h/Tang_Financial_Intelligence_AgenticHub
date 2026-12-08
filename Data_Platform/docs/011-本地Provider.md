@@ -13,3 +13,9 @@ Get-Content -Raw -Encoding utf8 tests/check_providers.py | docker compose exec -
 同一输入重试请复用原 id。同 id 且内容相同返回 replayed，冲突负载被拒绝。平台和 Provider 的配额均按 UTC 自然日及自然月计算。先锁预算行再计算本次预留，未知计费状态保留预留；单次尝试单独记录源标识、请求 ID、单位成本和实际计费。达到 80% 显示 warning。本地四个 manual Provider 价格为零，每个平台默认 1000 次/日。外部 Provider 尚未准入。
 
 2026-12-08，本地数据库回滚测试通过人工输入、重放、冲突、无可用端点、双层预算、日配额、失败收费和预警。实际供应商接口切换及账单核对待获得凭据后验证。
+
+### 导入已获准保存的 X 时间线文件
+
+从本机 /docs 打开 POST /v1/sources/{source_id}/imports/x-timeline。提交 operation_id、retention_basis 和 page。page 包含 data 数组及 includes.users；数据中台用 author_id 找到用户名，再与已配置来源的 handle 比对。每页最多 100 条，同一次导入重试复用 operation_id。成功后调用来源的 sync，即可查询正文和版本。实际费用归入本地人工导入。[X 时间线响应格式](https://docs.x.com/x-api/users/get-posts)
+
+2026-12-08，tests/check-export.ps1 使用两条自有样例，验证整页作者不匹配时回滚、重放、分页同步及私有来源隔离。外部调用、远端游标和供应商切换仍待准入后验证。
