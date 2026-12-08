@@ -30,3 +30,13 @@ docker compose exec -T api python -m app.operator limits platform x --daily-call
 ```
 
 使用 --no-enabled 暂停该 Provider；省略启停参数时只改配额。2026-12-08 在回滚事务内验证暂停后拒绝新调用、恢复后正常导入和双层预算；现有配置与账单保留。
+
+### 查看来源能力并切换文件格式
+
+GET /v1/sources/{source_id}/import-capabilities 返回当前成员可见来源的本地 Provider、运维启停状态和支持的文件格式。四个平台均支持 normalized；X 另支持 x-timeline。每次写入仍检查平台及 Provider 配额。
+
+POST /v1/sources/{source_id}/imports/normalized 可接收最多 100 条已获准保存的内容。请求包含 operation_id 和 documents 数组。每条沿用 011 单条人工输入字段，额外要求 external_content_id；source_ref 填所选来源的中台 UUID，platform 填其平台。每条分别记录 retention_basis。来源标识不匹配时整页回滚。
+
+两个适配器均先核对账号，再列出页内内容 ID 并按 ID 取详情。相同来源、operation_id 和内容 ID 在两种格式间共用幂等键。等价内容返回 replayed，冲突内容返回 409。合法修订使用新的 operation_id，经 sync 生成同一文章的新版本。两种格式均处理本地文件；远端权限、游标和供应商收费另需验证。
+
+2026-12-08，增量用例 011/export 实测 X 时间线换为 normalized 后原两条均重放，更正一条生成版本 2，文章总数仍为 2；另验证微信来源导入、错源整页拒绝，以及其他成员访问私有来源返回 404。
