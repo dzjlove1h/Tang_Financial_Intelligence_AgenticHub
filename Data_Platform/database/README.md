@@ -13,3 +13,4 @@
 | 007 | [运行重试、心跳、死信与失败明细](migrations/007_run_recovery.sql) | tests/check_recovery.py |
 | 008–009 | [全文索引、保留、版本对象与治理审计](migrations/008_storage.sql)；[正文撤权](migrations/009_body_retention.sql) | tests/check-storage.ps1 |
 | 010 | [按内容版本保存加工运行、模型、提示词及结构化摘要](migrations/010_processing.sql) | tests/check_enrichment.py、实际后台运行 |
+| 011 | [按对象、模型与输入版本跟踪 OCR 和 ASR](migrations/011_media_processing.sql) | tests/check-media.ps1 |

@@ -59,6 +59,23 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+  media:
+    profiles: ["media"]
+    image: tang-data-platform-media:dev
+    build:
+      context: .
+      target: media
+    environment:
+      <<: *objects
+      PGHOST: db
+      PGDATABASE: platform
+      PGUSER: dp_app
+      PGPASSWORD: ${APP_DB_PASSWORD}
+    volumes:
+      - ./.local/models/vosk-model-small-cn-0.22:/models/asr:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
   model:
     profiles: ["ai"]
     image: ghcr.io/ggml-org/llama.cpp:server@sha256:fd349ea1bebb5b2eb1e31987260d955261d6c9f2d72bf7768d7922e76f0dcb1a

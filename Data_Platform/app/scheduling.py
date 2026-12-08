@@ -13,6 +13,7 @@ from .sources import visible_source
 from .storage import collect_one
 from .body_retention import erase_due_text
 from .enrichment import purge_revoked
+from .media import purge_media_text
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/sources", tags=["scheduling"])
@@ -112,7 +113,7 @@ def resume_due_run() -> bool:
 
 
 def run_once() -> bool:
-    if collect_one() or erase_due_text() or purge_revoked() or resume_due_run():
+    if collect_one() or erase_due_text() or purge_revoked() or purge_media_text() or resume_due_run():
         return True
     row = claim()
     if not row:
