@@ -10,6 +10,8 @@ from .auth import Actor, CurrentActor
 from .db import database
 from .ingestion import SyncInput, sync
 from .sources import visible_source
+from .storage import collect_one
+from .body_retention import erase_due_text
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/sources", tags=["scheduling"])
@@ -109,7 +111,7 @@ def resume_due_run() -> bool:
 
 
 def run_once() -> bool:
-    if resume_due_run():
+    if collect_one() or erase_due_text() or resume_due_run():
         return True
     row = claim()
     if not row:

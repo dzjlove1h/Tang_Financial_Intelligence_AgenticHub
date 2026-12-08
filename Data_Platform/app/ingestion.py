@@ -88,6 +88,8 @@ def submit(source_id: UUID, submission: ManualSubmission, actor: CurrentActor) -
             raise HTTPException(422,"Input source or platform does not match")
         try:
             return {"status":import_manual(cursor,item,submission.operation_id)}
+        except psycopg2.errors.CheckViolation as error:
+            raise HTTPException(403,"Source retention policy forbids this input") from error
         except ValueError as error:
             raise HTTPException(409,str(error)) from error
 

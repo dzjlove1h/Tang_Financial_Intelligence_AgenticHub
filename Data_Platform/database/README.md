@@ -11,3 +11,4 @@
 | 005 | [运行、同步进度、发现队列、统一内容、版本、授权关系和事件](migrations/005_content_ingestion.sql) | 本地分页、版本重放和 API 隔离 tests/check-ingestion.ps1 |
 | 006 | [人工输入的调度策略、认领租期、时间窗与对账记录](migrations/006_schedule.sql) | tests/check-schedule.ps1 |
 | 007 | [运行重试、心跳、死信与失败明细](migrations/007_run_recovery.sql) | tests/check_recovery.py |
+| 008–009 | [全文索引、保留、版本对象与治理审计](migrations/008_storage.sql)；[正文撤权](migrations/009_body_retention.sql) | tests/check-storage.ps1 |

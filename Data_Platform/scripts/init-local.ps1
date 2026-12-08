@@ -1,19 +1,23 @@
 $ErrorActionPreference = 'Stop'
 $target = Join-Path (Split-Path -Parent $PSScriptRoot) '.env'
-if (Test-Path -LiteralPath $target) {
-    Write-Output 'Local environment already exists.'
-    return
-}
 function New-LocalSecret {
     $bytes = [byte[]]::new(32)
     $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
     try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
-    return [Convert]::ToBase64String($bytes)
+    return [BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant()
 }
-$settings = "DB_ADMIN_PASSWORD=$(New-LocalSecret)`nAPP_DB_PASSWORD=$(New-LocalSecret)`n"
-$stream = [System.IO.File]::Open($target, [System.IO.FileMode]::CreateNew)
+$stream = [IO.File]::Open($target,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
 try {
-    $data = [Text.Encoding]::UTF8.GetBytes($settings)
-    $stream.Write($data, 0, $data.Length)
+    $existing = [byte[]]::new($stream.Length)
+    $null = $stream.Read($existing,0,$existing.Length)
+    $settings = [Text.Encoding]::UTF8.GetString($existing)
+    $additions = foreach ($name in 'DB_ADMIN_PASSWORD','APP_DB_PASSWORD','OBJECT_SECRET') {
+        if ($settings -notmatch "(?m)^$name=") { "$name=$(New-LocalSecret)" }
+    }
+    if ($additions) {
+        $separator = if ($settings -and -not $settings.EndsWith("`n")) { "`n" } else { '' }
+        $data = [Text.Encoding]::UTF8.GetBytes($separator + ($additions -join "`n") + "`n")
+        $stream.Write($data,0,$data.Length)
+    }
 } finally { $stream.Dispose() }
-Write-Output 'Created .env with random local credentials.'
+Write-Output 'Local environment is ready.'

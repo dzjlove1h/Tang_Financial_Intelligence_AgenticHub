@@ -1,7 +1,20 @@
 name: tang-data-platform
 x-app: &app
   image: tang-data-platform-api:dev
+x-objects: &objects
+  OBJECT_ENDPOINT: http://objects:9000
+  OBJECT_ACCESS_KEY: tang-local
+  OBJECT_SECRET_KEY: ${OBJECT_SECRET:?run scripts/init-local.ps1}
 services:
+  objects:
+    image: rustfs/rustfs:1.0.7
+    command: ["/data"]
+    environment:
+      RUSTFS_ACCESS_KEY: tang-local
+      RUSTFS_SECRET_KEY: ${OBJECT_SECRET}
+      RUSTFS_CONSOLE_ENABLE: "false"
+    volumes:
+      - objects:/data
   db:
     image: postgres:16.16-bookworm
     environment:
@@ -18,6 +31,7 @@ services:
     <<: *app
     command: ["python", "-m", "app.migrate"]
     environment:
+      <<: *objects
       PGHOST: db
       PGDATABASE: platform
       PGUSER: postgres
@@ -30,6 +44,7 @@ services:
     <<: *app
     build: .
     environment:
+      <<: *objects
       PGHOST: db
       PGDATABASE: platform
       PGUSER: dp_app
@@ -48,6 +63,7 @@ services:
     <<: *app
     command: ["python", "-m", "app.scheduling"]
     environment:
+      <<: *objects
       PGHOST: db
       PGDATABASE: platform
       PGUSER: dp_app
@@ -56,4 +72,5 @@ services:
       migrate:
         condition: service_completed_successfully
 volumes:
+  objects:
   database:
