@@ -76,6 +76,14 @@ docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api py
 
 结果保存在 `.local/x-history/<用户名>.json`，全清单汇总在 `.local/x-history/summary.json`。可在命令末尾加 `--handle openAI` 单独更新账号，或加 `--resume` 续跑失败或中断的页面。每个账号按原帖 ID 合并观测并保留各收录页的链接和文本，文本可能是节选。脚本只跟随同一账号页面公开标注的下一页。收录范围和停止原因见[004 接入可行性](docs/004-接入可行性.md)。结果保存在本地文件，生产内容库继续使用获准导入流程。
 
+完成索引回填后，执行以下命令逐条核对没有索引正文的帖子。默认跳过已经确认的附件；加 `--all-posts` 可同时检查带文字的帖子。每条记录保留详情来源、图片地址、视频播放地址和封面。作者不一致的记录单列待核实。
+
+```powershell
+docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api python -m scripts.collect_x_media
+```
+
+默认核对报告在 `.local/x-history/media-no-text.json`。此步骤保存媒体引用。归档文件时，先将帖子作为有权留存的内容导入，在相应来源和版本下通过[对象存储流程](docs/018-分层存储验收.md)登记附件。PostgreSQL 保存内容与对象的关联，RustFS 保存获准上传的文件。
+
 ## 增量测试
 
 按改动选择实施编号。例如预算调整用 `./scripts/check-local.ps1 -Feature 011 -Case budget`，划线定位用 `./scripts/check-local.ps1 -Feature 021`。添加 `-Preview` 可先查看用例。同一提交涉及多个功能时可指定多个相关编号。[用例选择与依赖](docs/026-本地验收与联调清单.md)

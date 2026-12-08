@@ -6,9 +6,34 @@ import unittest
 from pathlib import Path
 
 from scripts.collect_x_history import IndexPage, collect
+from scripts.x_post_media import BASE, PostMediaPage
 
 
 class PublicHistoryTests(unittest.TestCase):
+    def test_only_primary_attachments_are_attributed(self):
+        page = PostMediaPage()
+        page.feed(
+            f'<link rel="canonical" href="{BASE}42">'
+            '<div class="tweet-card"><a href="/alice">Alice</a>'
+            '<img src="https://pbs.twimg.com/profile_images/1.jpg">'
+            '<div class="quoted-tweet"><div class="media-carousel">'
+            '<img src="https://pbs.twimg.com/media/quoted.jpg"></div></div>'
+            '<div class="media-carousel"><img src="https://pbs.twimg.com/media/photo.jpg">'
+            '<video poster="https://pbs.twimg.com/ext_tw_video_thumb/1/frame.jpg">'
+            '<source src="https://video-s.twimg.com/ext_tw_video/1/file.mp4"></video>'
+            '</div></div><div class="tweet-card"><div class="media-carousel">'
+            '<img src="https://pbs.twimg.com/media/unrelated.jpg"></div></div>'
+        )
+        result = page.result("42", "Alice")
+        self.assertEqual(result["status"], "media_found")
+        self.assertEqual([a["kind"] for a in result["assets"]], ["image", "video"])
+        self.assertEqual(result["assets"][0]["url"], "https://pbs.twimg.com/media/photo.jpg")
+        self.assertEqual(
+            result["assets"][1]["variants"], ["https://video-s.twimg.com/ext_tw_video/1/file.mp4"]
+        )
+        self.assertEqual(page.result("43", "Alice")["status"], "unverified_page")
+        self.assertEqual(page.result("42", "Bob")["assets"], [])
+
     def test_quote_and_unrelated_authors_are_excluded(self):
         page = IndexPage("offmedian", "Alice")
         page.feed(
