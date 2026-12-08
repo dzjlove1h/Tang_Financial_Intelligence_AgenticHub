@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "数据中台 · 登录后采集",
+  "version": "0.1.0",
+  "description": "在当前 Chrome 登录环境中读取指定作者的笔记。",
+  "permissions": ["scripting", "storage"],
+  "host_permissions": ["https://www.xiaohongshu.com/*"],
+  "action": {"default_title": "打开数据中台采集器"},
+  "background": {"service_worker": "launcher.js"},
+  "options_page": "collector.html"
+}

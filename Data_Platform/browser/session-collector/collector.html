@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>小红书笔记采集</title>
+<main>
+<h1>小红书笔记采集</h1>
+<p>实际读取使用当前 Chrome 的小红书登录状态。运行期间请保留本页，需要扫码时会显示小红书标签页。</p>
+<form id="job">
+<label>作者主页 <input id="profile" size="76" type="url" required value="https://www.xiaohongshu.com/user/profile/5c0b18e451783a1a71a24960"></label>
+<p><label>本轮最多读取笔记数 <input id="limit" type="number" min="1" max="100" value="10" required></label></p>
+<button id="start">开始或继续采集</button>
+<button id="stop" type="button" disabled>停止</button>
+<button id="save" type="button">导出采集结果</button>
+</form>
+<p id="status" role="status">就绪</p>
+</main><script type="module" src="collector.js"></script></html>
