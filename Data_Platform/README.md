@@ -66,9 +66,9 @@ docker compose up -d --wait
 
 API 仅监听本机，默认健康检查为 [GET /health](http://127.0.0.1:18761/health)。数据库仅在 Compose 网络内开放，密码在被 Git 忽略的本地 .env 中。使用 docker compose down 停止服务并保留命名卷。
 
-## 回填抖音历史作品文案
+## 回填抖音作品文案和媒体
 
-从 `Data_Platform` 目录运行。需要正在运行的 Compose `api`、已应用迁移的 PostgreSQL，以及主机 Python 3.12 或 3.13。首次准备本地浏览器环境可执行以下命令。
+从 `Data_Platform` 目录运行。需要正在运行的 Compose `api`、`objects`（RustFS）、已应用迁移的 PostgreSQL，以及主机 Python 3.12 或 3.13。首次准备本地浏览器环境可执行以下命令。
 
 ```powershell
 python -m venv .venv
@@ -78,12 +78,18 @@ python -m venv .venv
 
 采集程序只处理[初始关注清单](docs/初始关注文档.json)中已配置公开主页 ID 且在数据库中仍有有效关注的抖音作者。程序先检查作者主页「作品」栏，再打开每个候选作品的详情页，按作品 ID 和作者主页核对文案。主页异常时，仍可处理清单里的历史作品样本以及命令行补充的公开链接。
 
+首次启用本机存储时，管理员在项目根目录初始化这批来源缺少的文案、原文快照、图片和视频留存策略。已有策略优先，新增策略默认关闭导出。本机这四个来源已经完成初始化。
+
+```powershell
+docker compose run --rm --no-deps -T -v "${PWD}:/workspace:ro" -w /workspace --entrypoint python migrate -m scripts.archive_douyin_history --enable-storage
+```
+
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.collect_douyin_history --resume
 .\.venv\Scripts\python.exe -m scripts.collect_douyin_history --handle "大锅饭评房记" --post-url https://www.douyin.com/video/7433839751947406611 --resume
 ```
 
-`--resume` 跳过上次已核实的详情，继续处理新发现或读取失败的作品。省略它会重新核对已知作品。`--max-pages` 控制每个主页本轮向下浏览的批数，`--max-posts` 控制每个作者本轮读取的详情数。各账号按公开主页 ID 写入 `.local/douyin-history/`，结构为 `posts → 作品 ID → observations → douyin`。完整运行写 `summary.json`，指定账号写 `summary-selected.json`。文案取自作品发布页；口播逐字稿、媒体归档及企业内容库导入均有各自的数据要求。[004 实测范围](docs/004-接入可行性.md)
+`--resume` 跳过详情和媒体已核实的作品，补查新作品及失败项。省略它会重新核对已知作品。`--max-pages` 控制每个主页本轮向下浏览的批数，`--max-posts` 控制每个作者本轮读取的详情数。各账号断点按公开主页 ID 写入 `.local/douyin-history/`，结构为 `posts → 作品 ID → observations → douyin`。文案、版本、来源和附件索引保存到 PostgreSQL；原文 JSON、封面、作品图片、视频文件保存到 RustFS 的 `tang-content` 桶。写入后核对对象非空及字节数，下载时计算的 SHA-256 随附件登记。用 `--archive-only` 可直接重放已有断点。查看该目录的 `archive.json`（指定账号时为 `archive-selected.json`）核对内容 ID、版本、文件角色、对象键、字节数及写入结果。未取得作品视频或图集，或有文件归档失败时，命令返回非零状态。[004 采集范围](docs/004-接入可行性.md) · [018 存储记录](docs/018-分层存储验收.md)
 
 ## 用代码回填 X 公开收录页
 

@@ -83,11 +83,19 @@ def collect(page, account: dict, folder: Path, args) -> dict:
         index["result"] = str(error) if isinstance(error, ValueError) else type(error).__name__
     write_json(path, state)
 
-    pending = [
-        key
-        for key, row in candidates.items()
-        if not (args.resume and row.get("result") == "verified")
-    ]
+    archive_path = folder / f"archive-{profile}.json"
+    retries = set()
+    if archive_path.exists():
+        for record in json.loads(archive_path.read_text(encoding="utf-8")):
+            if any(o["status"] == "failed" for o in record["objects"]):
+                retries.add(record["post_id"])
+    pending = []
+    for key, row in candidates.items():
+        work = state["posts"].get(key, {}).get("observations", {}).get("douyin", {})
+        assets = work.get("assets")
+        needs_media = not any(a["role"] in ("image", "video") for a in assets or ())
+        if not args.resume or row.get("result") != "verified" or needs_media or key in retries:
+            pending.append(key)
     # Unchecked and previously failed works get a turn even on budget-limited runs.
     pending.sort(key=lambda key: (key in state["posts"], candidates[key]["attempts"]))
     for key in pending[: args.max_posts]:
@@ -130,6 +138,11 @@ def main():
     parser.add_argument("--max-posts", type=int, help="detail attempts per creator")
     parser.add_argument("--post-url", action="append", default=[], help="extra official work URL")
     parser.add_argument("--resume", action="store_true", help="skip previously verified works")
+    parser.add_argument(
+        "--archive-only",
+        action="store_true",
+        help="persist existing checkpoints without opening a browser",
+    )
     args = parser.parse_args()
     if args.max_pages < 1 or (args.max_posts is not None and args.max_posts < 1):
         parser.error("limits must be positive")
@@ -148,24 +161,56 @@ def main():
     } & followed_accounts()
     if names - eligible:
         parser.error("creator must be configured and actively followed")
+    if args.archive_only and args.post_url:
+        parser.error("--post-url requires a browser read")
     args.output.mkdir(parents=True, exist_ok=True)
     # A process crash releases the SQLite lock; overlapping writers cannot lose checkpoints.
     with closing(sqlite3.connect(args.output / ".writer.sqlite", timeout=0)) as guard:
         guard.execute("BEGIN IMMEDIATE")
         summary = []
-        with sync_playwright() as pw:
-            browser = pw.chromium.launch()
-            page = browser.new_page(timezone_id="Asia/Shanghai")
-            page.set_default_timeout(20000)
-            page.set_default_navigation_timeout(40000)
-            for account in accounts:
-                name = account["博主名称"].casefold()
-                if name in (names or eligible) and name in followed_accounts():
-                    row = collect(page, account, args.output, args)
-                    summary.append(row)
-                    print(f"{account['博主名称']}: {row['distinct_post_ids']} verified", flush=True)
-            browser.close()
-        write_json(args.output / ("summary-selected.json" if names else "summary.json"), summary)
+        if not args.archive_only:
+            collect_selected(accounts, names, eligible, args, summary)
+            write_json(
+                args.output / ("summary-selected.json" if names else "summary.json"), summary
+            )
+        command = [
+            "docker",
+            "compose",
+            "run",
+            "--rm",
+            "--no-deps",
+            "-T",
+            "-v",
+            f"{ROOT}:/workspace:ro",
+            "-v",
+            f"{args.output.resolve()}:/history",
+            "-w",
+            "/workspace",
+            "api",
+            "python",
+            "-m",
+            "scripts.archive_douyin_history",
+            "--output",
+            "/history",
+        ]
+        for name in args.handle or []:
+            command.extend(["--handle", name])
+        raise SystemExit(subprocess.run(command, cwd=ROOT).returncode)
+
+
+def collect_selected(accounts, names, eligible, args, summary):
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(timezone_id="Asia/Shanghai")
+        page.set_default_timeout(20000)
+        page.set_default_navigation_timeout(40000)
+        for account in accounts:
+            name = account["博主名称"].casefold()
+            if name in (names or eligible) and name in followed_accounts():
+                row = collect(page, account, args.output, args)
+                summary.append(row)
+                print(f"{account['博主名称']}: {row['distinct_post_ids']} verified", flush=True)
+        browser.close()
 
 
 if __name__ == "__main__":

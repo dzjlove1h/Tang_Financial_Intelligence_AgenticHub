@@ -10,7 +10,7 @@ from unittest.mock import patch
 from playwright.sync_api import sync_playwright
 
 from scripts.collect_douyin_history import collect
-from scripts.douyin_public import BASE, profile_pages, read_work, work_url
+from scripts.douyin_public import BASE, merge_media, profile_pages, read_work, work_url
 
 PROFILE = "MS4wSampleAuthor"
 POST = "7603568257806732585"
@@ -42,10 +42,22 @@ class DouyinHistory(unittest.TestCase):
             <h1>作品说明<img alt="💡"><br>#标签</h1><span data-e2e="detail-video-publish-time">
             发布时间：2025-10-10 20:52</span></div>
             <div data-e2e="user-info"><a href="/user/{PROFILE}">作者</a></div>
+            <meta name="lark:url:video_cover_image_url" content="https://cover.douyinpic.com/abc">
+            <div data-e2e="player-container" class="video_{POST}"><video>
+            <source src="https://v1.douyinvod.com/original"></video></div>
+            <div data-e2e="player-container" class="video_unrelated"><video>
+            <source src="https://v1.douyinvod.com/unrelated"></video></div>
             <footer>推荐作品和评论</footer>""")
         work = read_work(page, URL, PROFILE)
         self.assertEqual(work["public_text"], "作品说明💡\n#标签")
         self.assertEqual(work["published_at"], "2025-10-10T20:52:00+08:00")
+        self.assertEqual(
+            work["assets"],
+            [
+                {"role": "video", "urls": ["https://v1.douyinvod.com/original"]},
+                {"role": "poster", "urls": ["https://cover.douyinpic.com/abc"]},
+            ],
+        )
         with self.assertRaisesRegex(ValueError, "mismatch"):
             read_work(page, URL, "MS4wOther")
         for bad in (URL.replace("www.", "other."), f"{BASE}/video/foo"):
@@ -60,6 +72,18 @@ class DouyinHistory(unittest.TestCase):
         self.assertEqual(list(profile_pages(page, PROFILE, 2)), [([URL], "list_end_reported")])
         failed = self.page_with('<div data-e2e="user-post-list">服务异常</div>')
         self.assertEqual(list(profile_pages(failed, PROFILE, 2)), [([], "list_unavailable")])
+
+    def test_player_response_preserves_cover_and_gallery_order(self):
+        cover = {"role": "poster", "urls": ["https://cover.douyinpic.com/a"]}
+        work = {"assets": [cover]}
+        video = "https://cdn.zjcdn.com/a"
+        merge_media(work, {"video": {"download_addr": {"url_list": [video, video]}}})
+        self.assertEqual(work["assets"], [cover, {"role": "video", "urls": [video]}])
+        images = [{"url_list": [f"https://gallery.douyinpic.com/{i}"]} for i in range(2)]
+        merge_media(work, {"images": images})
+        self.assertEqual(
+            work["assets"], [cover, *({"role": "image", "urls": i["url_list"]} for i in images)]
+        )
 
     def test_second_batch_retains_only_new_work_ids(self):
         second = f"{BASE}/video/7559575182231211299"
@@ -83,7 +107,8 @@ class DouyinHistory(unittest.TestCase):
                 return_value=[([], "list_unavailable")],
             ),
             patch(
-                "scripts.collect_douyin_history.read_work", return_value={"public_text": "原文"}
+                "scripts.collect_douyin_history.read_work",
+                return_value={"public_text": "原文", "assets": [{"role": "video"}]},
             ) as read,
         ):
             path = Path(folder)

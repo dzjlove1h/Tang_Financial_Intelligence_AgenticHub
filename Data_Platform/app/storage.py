@@ -154,6 +154,11 @@ def export_object(source_id: UUID, object_id: UUID, actor: CurrentActor) -> Resp
                JOIN data.retention_policies p ON p.source_id=c.source_id AND p.kind=o.kind
                WHERE o.id=%s AND c.source_id=%s AND c.status='active' AND o.status='ready'
                AND p.storage_allowed AND p.export_allowed AND (o.expires_at IS NULL OR o.expires_at>now())
+               AND (o.kind<>'raw' OR split_part(o.object_key,'/',1)<>c.platform OR EXISTS (
+                   SELECT 1 FROM data.content_versions v JOIN data.retention_policies bp
+                      ON bp.source_id=c.source_id AND bp.kind='body' AND bp.export_allowed AND bp.storage_allowed
+                   WHERE v.content_id=c.id AND v.version=o.version AND v.body_erased_at IS NULL
+                      AND data.body_visible(c.source_id,c.id,o.version)))
                AND NOT EXISTS (SELECT 1 FROM data.speech_assets s JOIN data.content_versions v
                    ON v.content_id=s.content_id AND v.version=s.version WHERE s.object_id=o.id AND
                    (v.body_erased_at IS NOT NULL OR NOT data.body_visible(c.source_id,c.id,s.version)))""",
@@ -237,6 +242,9 @@ def collect_one() -> bool:
         cursor.execute(
             """SELECT o.*,c.source_id FROM data.content_objects o JOIN data.contents c ON c.id=o.content_id
                WHERE o.status='deleting' OR (o.status IN ('ready','reference') AND o.expires_at<=now())
+               OR (o.status='ready' AND o.kind='raw' AND split_part(o.object_key,'/',1)=c.platform
+                   AND EXISTS (SELECT 1 FROM data.content_versions v WHERE v.content_id=c.id AND v.version=o.version
+                     AND (v.body_erased_at IS NOT NULL OR NOT data.body_visible(c.source_id,c.id,o.version))))
                OR (o.status='ready' AND EXISTS (SELECT 1 FROM data.speech_assets s JOIN data.content_versions v
                    ON v.content_id=s.content_id AND v.version=s.version WHERE s.object_id=o.id AND
                    (v.body_erased_at IS NOT NULL OR NOT data.body_visible(c.source_id,c.id,s.version))))

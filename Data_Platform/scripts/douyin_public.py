@@ -4,6 +4,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
+from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import Page
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
@@ -78,7 +79,67 @@ def profile_pages(page: Page, profile_id: str, max_pages: int):
 def read_work(page: Page, url: str, profile_id: str) -> dict:
     """Read one matched work and author. Raise ValueError on ambiguous attribution."""
     post_id, canonical = work_url(url)
-    page.goto(canonical, wait_until="domcontentloaded")
+    responses = []
+
+    def observe(response):
+        if (
+            response.status == 200
+            and response.url.split("?", 1)[0] == BASE + "/aweme/v1/web/aweme/detail/"
+        ):
+            responses.append(response)
+
+    page.on("response", observe)
+    try:
+        work = read_page(page, canonical, post_id, profile_id)
+        for response in responses:
+            try:
+                detail = response.json().get("aweme_detail") or {}
+            except (ValueError, BrowserError):
+                continue
+            if (
+                str(detail.get("aweme_id")) == post_id
+                and detail.get("author", {}).get("sec_uid") == profile_id
+            ):
+                merge_media(work, detail)
+                break
+        return work
+    finally:
+        page.remove_listener("response", observe)
+
+
+def merge_media(work: dict, detail: dict) -> None:
+    """Use only media delivered to the public player for this verified author/work."""
+    assets = work["assets"]
+    video = detail.get("video") or {}
+    cover = video.get("origin_cover") or video.get("cover") or {}
+    if cover.get("url_list") and not any(a["role"] == "poster" for a in assets):
+        assets.append({"role": "poster", "urls": cover["url_list"]})
+    images = detail.get("images") or []
+    if images:
+        photos = [
+            dict(role="image", urls=image["url_list"]) for image in images if image.get("url_list")
+        ]
+        if photos:
+            assets[:] = [a for a in assets if a["role"] not in ("video", "image")] + photos
+        return
+    variants = []
+    for field in ("download_addr", "play_addr_h264", "play_addr", "play_addr_265"):
+        variants.extend((video.get(field) or {}).get("url_list") or [])
+    visible = next((a for a in assets if a["role"] == "video"), None)
+    if visible:
+        variants.extend(visible["urls"])
+    if variants:
+        urls = list(
+            dict.fromkeys(u for u in variants if isinstance(u, str) and u.startswith("https://"))
+        )
+        if urls:
+            assets[:] = [a for a in assets if a["role"] != "video"]
+            assets.append({"role": "video", "urls": urls})
+
+
+def read_page(page: Page, canonical: str, post_id: str, profile_id: str) -> dict:
+    # The player can render the work before unrelated resources finish loading.
+    page.goto(canonical, wait_until="commit")
     info = page.locator(f'[data-e2e="detail-video-info"][data-e2e-aweme-id="{post_id}"]')
     heading = info.locator("h1")
     heading.wait_for(state="attached")
@@ -102,6 +163,39 @@ def read_work(page: Page, url: str, profile_id: str) -> dict:
     )
     if not caption:
         raise ValueError("missing_caption")
+    player = page.locator(f'[data-e2e="player-container"].video_{post_id}')
+    if "/video/" in canonical:
+        try:
+            player.locator(
+                "video source[src], video[src^='https'], video[src^='blob:']"
+            ).first.wait_for(state="attached", timeout=8000)
+        except PlaywrightTimeout:
+            pass
+    media = player.locator("video").evaluate_all(
+        """nodes => nodes.map(v => ({
+          urls: [v.currentSrc, v.src, ...Array.from(v.querySelectorAll('source'), s => s.src)],
+          poster: v.poster
+        }))"""
+    )
+    video_urls = list(
+        dict.fromkeys(url for video in media for url in video["urls"] if url.startswith("https://"))
+    )
+    assets = []
+    if video_urls:
+        assets.append({"role": "video", "urls": video_urls})
+    poster = next((video["poster"] for video in media if video["poster"]), None)
+    if not poster:
+        cover = page.locator(
+            'meta[name="lark:url:video_cover_image_url"],meta[property="lark:url:video_cover_image_url"]'
+        )
+        if cover.count():
+            poster = cover.first.get_attribute("content")
+    if poster:
+        assets.append({"role": "poster", "urls": [poster]})
+    if "/note/" in canonical:
+        gallery = player.locator('[data-e2e="note-image"] img, img[data-e2e="note-image"]')
+        images = gallery.evaluate_all("(ns) => ns.map(n => n.currentSrc || n.src)")
+        assets.extend({"role": "image", "urls": [url]} for url in dict.fromkeys(images) if url)
     published_at = None
     stamp = info.locator('[data-e2e="detail-video-publish-time"]')
     if stamp.count():
@@ -119,4 +213,5 @@ def read_work(page: Page, url: str, profile_id: str) -> dict:
         "author_url": profile_url,
         "public_text": caption,
         "published_at": published_at,
+        "assets": assets,
     }
