@@ -1,0 +1,41 @@
+"""Local operator entry point; use via docker compose exec -T api."""
+import argparse
+import json
+import sys
+from uuid import UUID
+
+from .db import database
+from .providers import ManualInput, budget_status, import_manual
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    commands = parser.add_subparsers(dest="command", required=True)
+    command = commands.add_parser("import", help="Stage one authorized JSON document from stdin")
+    command.add_argument("--id", type=UUID, required=True, help="Stable import operation UUID")
+    commands.add_parser("usage", help="Show provider and platform monthly budgets in UTC")
+    args = parser.parse_args()
+    with database() as cursor:
+        if args.command == "import":
+            item = ManualInput.model_validate_json(sys.stdin.read())
+            result = {"id": str(args.id), "status": import_manual(cursor, item, args.id)}
+        else:
+            cursor.execute(
+                """WITH usage AS (
+                    SELECT p.id,p.platform,p.enabled,p.monthly_budget,
+                           count(u.attempt_id) AS calls,coalesce(sum(u.total_cost),0) AS spent
+                      FROM data.providers p LEFT JOIN data.provider_usage_records u
+                        ON u.provider_id=p.id AND u.request_time>=date_trunc('month',now(),'UTC')
+                     GROUP BY p.id
+                ) SELECT u.*,l.currency,l.monthly_budget AS platform_budget,
+                         sum(u.spent) OVER (PARTITION BY u.platform) AS platform_spent
+                    FROM usage u JOIN data.platform_limits l USING(platform) ORDER BY u.id"""
+            )
+            result = [dict(row, status=budget_status(row["spent"],row["monthly_budget"]),
+                           platform_status=budget_status(row["platform_spent"],row["platform_budget"]))
+                      for row in cursor.fetchall()]
+    print(json.dumps(result, ensure_ascii=False, default=str))
+
+
+if __name__ == "__main__":
+    main()

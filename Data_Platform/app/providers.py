@@ -1,0 +1,113 @@
+"""Operator-side import and budget accounting for approved providers."""
+from datetime import datetime
+from decimal import Decimal
+from typing import Literal
+from uuid import UUID
+
+from psycopg2.extras import Json
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
+
+
+class ManualInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    platform: Literal["xiaohongshu", "wechat", "x", "douyin"]
+    source_ref: str = Field(min_length=1, max_length=500)
+    source_url: HttpUrl | None = None
+    title: str = Field(default="", max_length=1000)
+    body_text: str = Field(default="", max_length=2_000_000)
+    external_content_id: str | None = Field(default=None, min_length=1, max_length=500)
+    published_at: datetime | None = None
+    retention_basis: str = Field(min_length=1, max_length=500)
+
+    @model_validator(mode="after")
+    def require_content(self):
+        if not (self.source_url or self.body_text):
+            raise ValueError("Provide an original link or authorized text")
+        if self.published_at and self.published_at.tzinfo is None:
+            raise ValueError("published_at must include a timezone")
+        return self
+
+
+class ProviderUnavailable(ValueError):
+    """The provider is disabled or its operating budget is exhausted."""
+
+
+def reserve(cursor, provider_id: str, endpoint: str, source_ref: str, attempt_id: UUID) -> None:
+    """Reserve the declared maximum unit cost under both budget locks."""
+    cursor.execute(
+        """SELECT p.enabled, p.daily_calls, p.monthly_budget, p.platform,
+                  l.daily_calls AS platform_calls, l.monthly_budget AS platform_budget,
+                  l.currency, e.unit_cost
+             FROM data.providers p JOIN data.platform_limits l USING (platform)
+             JOIN data.provider_endpoints e ON e.provider_id=p.id
+            WHERE p.id=%s AND e.endpoint=%s FOR UPDATE OF l,p""",
+        (provider_id, endpoint),
+    )
+    policy = cursor.fetchone()
+    if not policy or not policy["enabled"]:
+        raise ProviderUnavailable("Provider or capability is unavailable")
+    cursor.execute(
+        """SELECT count(*) FILTER (WHERE u.request_time >= date_trunc('day', now(), 'UTC')) AS calls,
+                  count(*) FILTER (WHERE u.provider_id=%s AND
+                      u.request_time >= date_trunc('day', now(), 'UTC')) AS provider_calls,
+                  coalesce(sum(total_cost),0) AS cost,
+                  coalesce(sum(total_cost) FILTER (WHERE u.provider_id=%s),0) AS provider_cost
+             FROM data.provider_usage_records u JOIN data.providers p ON p.id=u.provider_id
+            WHERE p.platform=%s AND u.request_time >= date_trunc('month',now(), 'UTC')""",
+        (provider_id, provider_id, policy["platform"]),
+    )
+    usage = cursor.fetchone()
+    price = policy["unit_cost"]
+    if usage["calls"] >= policy["platform_calls"] or usage["provider_calls"] >= policy["daily_calls"]:
+        raise ProviderUnavailable("Daily call limit reached")
+    if (usage["cost"] + price > policy["platform_budget"]
+            or usage["provider_cost"] + price > policy["monthly_budget"]):
+        raise ProviderUnavailable("Monthly budget exhausted")
+    cursor.execute(
+        """INSERT INTO data.provider_usage_records
+           (attempt_id,provider_id,endpoint,source_ref,unit_cost,total_cost,currency)
+           VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+        (str(attempt_id), provider_id, endpoint, source_ref, price, price, policy["currency"]),
+    )
+
+
+def settle(cursor, attempt_id: UUID, status: str, billable: bool, elapsed_ms: int,
+           request_id: str | None = None) -> None:
+    cursor.execute(
+        """UPDATE data.provider_usage_records SET response_status=%s, is_billable=%s,
+                  total_cost=CASE WHEN %s THEN unit_cost ELSE 0 END, latency_ms=%s, request_id=%s
+            WHERE attempt_id=%s AND response_status='reserved'""",
+        (status, billable, billable, elapsed_ms, request_id, str(attempt_id)),
+    )
+    if cursor.rowcount != 1:
+        raise ValueError("Unknown or already settled attempt")
+
+
+def import_manual(cursor, item: ManualInput, attempt_id: UUID) -> str:
+    """Stage an operator-authorized item exactly once; URLs remain references."""
+    from time import monotonic
+
+    started = monotonic()
+    payload = item.model_dump(mode="json")
+    cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (str(attempt_id),))
+    cursor.execute("SELECT payload FROM data.manual_inputs WHERE id=%s", (str(attempt_id),))
+    existing = cursor.fetchone()
+    if existing:
+        if existing["payload"] != payload:
+            raise ValueError("Import identifier already belongs to different content")
+        return "replayed"
+    provider_id = f"manual-{item.platform}"
+    reserve(cursor, provider_id, "manual_import", item.source_ref, attempt_id)
+    cursor.execute("INSERT INTO data.manual_inputs (id,payload) VALUES (%s,%s)",
+                   (str(attempt_id), Json(payload)))
+    settle(cursor, attempt_id, "success", False, int((monotonic() - started) * 1000), str(attempt_id))
+    cursor.execute("UPDATE data.providers SET health_checked_at=now() WHERE id=%s", (provider_id,))
+    return "staged"
+
+
+def budget_status(spent: Decimal, budget: Decimal) -> str:
+    if budget and spent >= budget:
+        return "exhausted"
+    if budget and spent >= budget * Decimal("0.8"):
+        return "warning"
+    return "within_limit"
