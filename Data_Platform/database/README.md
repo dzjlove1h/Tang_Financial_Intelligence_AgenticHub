@@ -15,3 +15,4 @@
 | 010 | [按内容版本保存加工运行、模型、提示词及结构化摘要](migrations/010_processing.sql) | tests/check_enrichment.py、实际后台运行 |
 | 011 | [按对象、模型与输入版本跟踪 OCR 和 ASR](migrations/011_media_processing.sql) | tests/check-media.ps1 |
 | 012 | [按版本、语音引擎、语言和音色缓存语音对象](migrations/012_speech_assets.sql) | tests/check-speech.ps1 -Browser |
+| 013 | [来源引文许可、版本摘录快照与撤回记录](migrations/013_reference_grants.sql) | tests/check-references.ps1 |
