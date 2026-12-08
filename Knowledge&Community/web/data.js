@@ -1,6 +1,8 @@
 const catalog = [
   {
     id: "inventory",
+    author: "产业观察编辑部",
+    publishDate: "2026-12-08",
     title: "制造业库存周期观察",
     headline: "从库存周期读懂制造业",
     desk: "产业观察",
@@ -16,6 +18,8 @@ const catalog = [
   },
   {
     id: "freight",
+    author: "航运观察组",
+    publishDate: "2026-12-08",
     title: "航运价格周度跟踪",
     desk: "物流研究",
     source: "X",
@@ -29,6 +33,8 @@ const catalog = [
   },
   {
     id: "cash",
+    author: "财务观察编辑部",
+    publishDate: "2026-12-08",
     title: "读懂企业现金流",
     headline: "拆解企业现金流",
     desk: "财务观察",
@@ -43,6 +49,8 @@ const catalog = [
   },
   {
     id: "orders",
+    author: "外贸观察组",
+    publishDate: "2026-12-08",
     title: "出口订单观察笔记",
     desk: "外贸观察",
     source: "抖音",
@@ -78,6 +86,12 @@ const catalog = [
       "原材料抵达时间与成品出库速度分别反映供应和需求。持续记录比孤立的单次访谈更有参考价值。",
     ],
   },
+];
+export const mediaSources = [
+  { name: "公众号", icon: "wechat" },
+  { name: "X", icon: "x" },
+  { name: "小红书", icon: "xiaohongshu" },
+  { name: "抖音", icon: "douyin" },
 ];
 export const articles = Object.fromEntries(
   catalog.map((a) => [

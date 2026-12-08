@@ -362,7 +362,6 @@ function handleAction(action, v) {
     case "applyDemo": {
       state.identity = panel.querySelector('[data-setting="identity"]').value;
       view.scenario = panel.querySelector('[data-setting="scenario"]').value;
-      view.draftQuestion = "";
       picked = null;
       closePanel();
       break;
@@ -372,6 +371,7 @@ function handleAction(action, v) {
       break;
     case "clear":
       m.filter = "全部";
+      if (route()[0] === "home") m.medium = "";
       view.scenario = "normal";
       break;
     case "retry":
@@ -473,6 +473,12 @@ document.addEventListener("click", (e) => {
 });
 document.addEventListener("change", (e) => {
   const input = e.target;
+  if (input.hasAttribute("data-medium")) {
+    mine().medium = input.value;
+    refresh();
+    app.querySelector("[data-medium]")?.focus({ preventScroll: true });
+    return;
+  }
   if (input.hasAttribute("data-select")) {
     toggle(mine().selected, input.dataset.select);
     refresh();
@@ -486,7 +492,6 @@ document.addEventListener("change", (e) => {
   }
 });
 document.addEventListener("input", (e) => {
-  if (e.target.name === "question") view.draftQuestion = e.target.value;
   if (e.target.setCustomValidity) e.target.setCustomValidity("");
 });
 document.addEventListener("submit", (e) => {
@@ -518,14 +523,6 @@ document.addEventListener("submit", (e) => {
         .comments.push({ author: state.identity, text: value });
       refresh();
       notify("评论已发布");
-      break;
-    case "ask":
-      showPanel(
-        "研究助手",
-        "<strong>你的问题</strong><p>" +
-          esc(value) +
-          '</p><div class="summary"><strong>示例回复</strong><p>在库存周期专题中，可先比较订单、库存与交付的方向，再从文章中选取支持判断的段落。</p></div><p class="muted">模型服务待接入</p>',
-      );
       break;
   }
 });
