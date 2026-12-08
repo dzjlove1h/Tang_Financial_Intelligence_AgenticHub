@@ -25,6 +25,34 @@
 | Agent 使用中台检索、原文与摘要 | [身份、引用、审计与索引健康](docs/025-Agent数据接口.md) |
 | 026 本地验收与待联调场景 | [需求第 18 节验收清单和复测命令](docs/026-本地验收与联调清单.md) |
 
+## 第一次使用
+
+1. 打开[本机工作台](http://127.0.0.1:18761/ui/)。已有成员令牌可直接登录。首次创建自己的管理员身份时，在 Data_Platform 目录执行下面的命令，将组织和姓名替换为自己的值。此命令每执行一次都会创建一名成员，请保存首次生成的令牌。
+
+   ```powershell
+   $key = docker compose run --rm --no-deps -T migrate python -m app.identity --org "我的企业" --name "我的姓名" --role admin
+   $key.Trim() | Set-Clipboard
+   ```
+
+2. 把令牌粘贴到“本机成员令牌”，点“进入工作台”。在“批量导入”选择 [初始关注文档.json](docs/初始关注文档.json)，选“个人”或“企业公共”，先“预览文件”，核对后“确认导入有效行”。同一个管理员身份可维护这两种来源。归属按本次导入选择。
+3. 要读到第一篇文章，打开 [FastAPI 交互文档](http://127.0.0.1:18761/docs)，点 Authorize 并粘贴令牌本身。先在 GET /v1/sources 点 Try it out → Execute，找到目标来源的 id 和 platform。再执行 POST /v1/sources/{source_id}/inputs，路径填该 id。下面是请求体示例，operation_id 可在 PowerShell 用 `[guid]::NewGuid()` 生成，platform 与所选来源保持一致。
+
+   ```json
+   {
+     "operation_id": "换成新生成的 UUID",
+     "document": {
+       "source_ref": "换成同一个来源 id",
+       "platform": "x",
+       "title": "我的第一篇资料",
+       "body_text": "这里填写自己有权保存的正文。",
+       "retention_basis": "本人创作"
+     }
+   }
+   ```
+
+4. 回工作台点该来源的“本地同步”，然后在交互文档执行 GET /v1/contents。取返回条目的 id，执行 GET /v1/contents/{content_id} 阅读正文。工作台的“任务历史”可查看这次同步的结果。当前使用本地输入；真实平台自动采集待 Provider 准入。
+5. 需要摘要或朗读时，先给来源配置对应的 summary 或 audio 保存授权，再按内容 id 和版本调用处理接口。[本地摘要](docs/020-本地内容加工.md) · [按需朗读](docs/022-按需朗读.md)
+
 ## 本地启动
 
 从 Data_Platform 目录执行以下 PowerShell 命令。初次启动需要 Docker、Compose 及可访问的镜像和 Python 包源。
