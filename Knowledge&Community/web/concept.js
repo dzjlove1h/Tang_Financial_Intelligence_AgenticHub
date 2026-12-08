@@ -1,7 +1,7 @@
 import { articles, inFilter } from "./data.js";
 import { state, mine, save } from "./state.js";
 import { icon, link, meta, photo } from "./ui.js";
-import { assistantForm, bulkBar, filterBar, listFeedback, table, taskRows, view } from "./pages.js";
+import { latestRows, mediaPicker, bulkBar, filterBar, listFeedback, table, taskRows, view } from "./pages.js";
 
 const entry = new URL(location.href);
 const theme = entry.searchParams.get("theme");
@@ -39,11 +39,6 @@ function feature() {
 
 function toolsColumn() {
   return `<aside class="work-tools" aria-label="研究与协作">
-    <section class="assistant-box">
-      <h2>${icon("talk")}${link("assistant", "研究助手")}</h2>
-      ${assistantForm()}
-      <div class="tool-links">${link("search", icon("search") + "知识检索")}${link("reports", icon("file") + "生成报告")}</div>
-    </section>
     <section class="task-box">
       <div class="work-heading"><h2>${link("tasks", "采集任务")}</h2><small>示例</small></div>
       ${taskRows()}
@@ -60,12 +55,12 @@ function visibleArticles(ids) {
 }
 
 export function workbench() {
-  const rows = visibleArticles(["inventory", "freight", "cash", "orders"]);
+  const rows = latestRows();
   return `<div class="workbench">${mast("情报工作台")}
     <div class="work-columns"><div class="work-main">${feature()}
       <section class="news">
         <div class="work-heading"><h2>最新情报</h2>${link("content", "内容中心 " + icon("arrow"), "more-link")}</div>
-        ${filterBar()}
+        <div class="news-controls">${filterBar()}${mediaPicker()}</div>
         ${view.scenario === "normal" && rows.length ? table(rows) : listFeedback()}
         ${bulkBar()}
       </section>

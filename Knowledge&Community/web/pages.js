@@ -3,6 +3,7 @@ import {
   canRead,
   employees,
   filters,
+  mediaSources,
   groups,
   inFilter,
   services,
@@ -11,7 +12,7 @@ import {
 import { state, mine } from "./state.js";
 import { back, button, empty, esc, icon, link, meta, photo, platformLabel } from "./ui.js";
 
-export const view = { scenario: "normal", draftQuestion: "" };
+export const view = { scenario: "normal" };
 export const filterBar = () =>
   '<div class="filters" aria-label="来源筛选">' +
   filters
@@ -55,25 +56,9 @@ export const taskRows = () =>
     )
     .join("") +
   "</ul>";
-export function assistantForm() {
-  return (
-    '<form data-form="ask" class="ask"><textarea name="question" aria-label="向知识库提问" placeholder="向知识库提问…" required>' +
-    esc(view.draftQuestion) +
-    '</textarea><button class="primary iconbtn" aria-label="提交提问">' +
-    icon("send") +
-    "</button></form>"
-  );
-}
 function rightColumn() {
   return (
-    '<aside class="right"><section class="box"><h2>' +
-    link("assistant", "研究助手") +
-    "</h2>" +
-    assistantForm() +
-    '<div class="shortcuts">' +
-    link("search", icon("search") + "知识检索") +
-    link("reports", icon("file") + "生成报告") +
-    '</div></section><section class="box"><div class="section-head"><h2>' +
+    '<aside class="right"><section class="box"><div class="section-head"><h2>' +
     link("tasks", "采集任务") +
     "</h2><small>示例</small></div>" +
     taskRows() +
@@ -102,9 +87,9 @@ function hero() {
 export function table(rows) {
   const selected = mine().selected;
   return (
-    '<table><thead><tr><th class="check"><input type="checkbox" data-all aria-label="选择当前列表全部材料" ' +
+    '<table class="intel-table"><thead><tr><th class="check"><input type="checkbox" data-all aria-label="选择当前列表全部材料" ' +
     (rows.every((a) => selected.includes(a.id)) ? "checked" : "") +
-    "></th><th>标题</th><th>来源</th><th>时间</th></tr></thead><tbody>" +
+    "></th><th>来源</th><th>AI摘要</th><th>作者</th><th>发布时间</th></tr></thead><tbody>" +
     rows
       .map(
         (a) =>
@@ -117,11 +102,11 @@ export function table(rows) {
           '" ' +
           (selected.includes(a.id) ? "checked" : "") +
           "></td><td>" +
-          link("article/" + a.id, esc(a.title)) +
-          "</td><td>" +
           platformLabel(a.source) +
-          "</td><td>" +
-          a.time +
+          "</td><td>" + link("article/" + a.id, esc(a.title), "intel-title") +
+          '<span class="intel-summary">' + esc(a.summary || "暂无摘要") + '</span></td><td data-label="作者">' +
+          esc(a.author || "未署名") + '</td><td data-label="发布时间">' +
+          esc([a.publishDate, a.time].filter(Boolean).join(" ")) +
           "</td></tr>",
       )
       .join("") +
@@ -146,15 +131,24 @@ export function bulkBar() {
         "</div>"
     : "";
 }
+export function latestRows() {
+  return ["inventory", "freight", "cash", "orders"].map(id => articles[id]).filter(article =>
+    inFilter(article, mine().filter) && (!mine().medium || article.source === mine().medium)
+  );
+}
+export function mediaPicker() {
+  const options = mediaSources.map(({ name }) =>
+    '<option' + (mine().medium === name ? ' selected' : '') + '>' + esc(name) + '</option>'
+  ).join('');
+  return '<label class="media-picker">媒体 <select data-medium aria-label="选择媒体"><option value="">全部媒体</option>' + options + '</select></label>';
+}
 export function home() {
-  const rows = ["inventory", "freight", "cash", "orders"]
-    .map((id) => articles[id])
-    .filter((a) => inFilter(a, mine().filter));
+  const rows = latestRows();
   return (
     '<div class="dashboard"><div class="center"><h1>情报工作台</h1>' +
     hero() +
-    '<section class="latest box"><div class="section-head"><h2>最新情报</h2>' +
-    filterBar() +
+    '<section class="latest box"><div class="section-head"><h2>最新情报</h2></div><div class="news-controls">' +
+    filterBar() + mediaPicker() +
     "</div>" +
     (view.scenario === "normal" && rows.length ? table(rows) : listFeedback()) +
     bulkBar() +
@@ -520,12 +514,6 @@ export function groupPage(page, id) {
   );
 }
 export function servicePage(id) {
-  if (id === "assistant")
-    return (
-      '<div class="reader"><h1>研究助手</h1>' +
-      assistantForm() +
-      '<p class="muted">示例回复 · 模型服务待接入</p></div>'
-    );
   const s = services[id];
   if (!s) return back() + empty("未找到此页面");
   const sample =
@@ -533,8 +521,8 @@ export function servicePage(id) {
       tasks: taskRows(),
       sources:
         '<ul class="tasks">' +
-        ["公众号", "X", "小红书", "抖音"]
-          .map((name) => "<li>" + platformLabel(name) + "</li>")
+        mediaSources
+          .map(({ name }) => "<li>" + platformLabel(name) + "</li>")
           .join("") +
         "</ul>",
       reports:

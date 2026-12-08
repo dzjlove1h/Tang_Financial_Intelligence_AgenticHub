@@ -87,8 +87,8 @@ async function run() {
           await click("menu");
           await checkText("dialog", "群组");
           await page.keyboard.press("Escape");
-        } else if (width >= 1280)
-          assert.equal(await page.locator(".rail:visible nav a").count(), 11);
+        } else
+          assert.equal(await page.locator(".rail:visible nav a").count(), 10);
         if (process.env.SHOT_DIR)
           await page.screenshot({
             path: path.join(
@@ -104,6 +104,18 @@ async function run() {
     if (stage === "all" || stage === "04") {
       await viewport(1280, 810);
       const boxes = page.locator("[data-select]");
+      assert.deepEqual(await page.locator(".intel-table thead th").allTextContents(),
+        ["", "来源", "AI摘要", "作者", "发布时间"]);
+      const medium = page.getByLabel("选择媒体");
+      await medium.selectOption("小红书");
+      assert.equal(await boxes.count(), 1);
+      await checkText(".intel-table tbody", "小红书");
+      await click("theme");
+      assert.equal(await medium.inputValue(), "小红书");
+      await press("企业信息源");
+      await visibleMain("当前筛选下没有文章");
+      await click("clear");
+      assert.equal(await medium.inputValue(), "");
       await boxes.first().focus();
       await page.keyboard.press("Space");
       assert.equal(await act("analysis").isDisabled(), true);
@@ -296,13 +308,9 @@ async function run() {
         await go(id);
         await visibleMain("待接入");
       }
-      await go("assistant");
-      await page.getByLabel("向知识库提问").fill("库存与订单如何比较？");
-      await page.getByLabel("提交提问").click();
-      await checkText("dialog", "示例回复");
-      await click("close");
+      assert.equal(await page.locator('a[href="#/assistant"]').count(), 0);
       console.log(
-        "08 PASS group access, references, assistant, module previews",
+        "08 PASS group access, references, module previews",
       );
     }
     if (stage === "all" || stage === "09") {
@@ -320,7 +328,6 @@ async function run() {
             "post/archive",
             "groups",
             "group/shipping",
-            "assistant",
             "reports",
           ]) {
             await go(r);

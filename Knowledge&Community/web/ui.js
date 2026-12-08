@@ -1,4 +1,4 @@
-import { employees, services } from "./data.js";
+import { employees, mediaSources, services } from "./data.js";
 import { state } from "./state.js";
 export function esc(value = "") {
   return String(value).replace(
@@ -76,7 +76,6 @@ const nav = [
   [
     "智能体平台",
     [
-      ["assistant", "Agent 对话", "talk"],
       ["reports", "研究报告", "report"],
       ["briefing", "自动简报", "calendar"],
     ],
@@ -93,7 +92,6 @@ export const labels = {
   groups: "群组",
   group: "群组详情",
   activity: "群组引用",
-  assistant: "研究助手",
   ...Object.fromEntries(Object.entries(services).map(([k, v]) => [k, v[0]])),
 };
 export const brand =
@@ -140,6 +138,7 @@ export function shell(page, body) {
     '</nav></aside><div class="stage"><header><div class="crumb">工作空间 <i>/</i> ' +
     esc(labels[page] || "页面") +
     '</div><div class="mobile-brand">' +
+    button("menu", icon("menu") + "导航", "mobile-menu", "", 'aria-label="打开左侧导航" aria-haspopup="dialog"') +
     brand +
     '</div><div class="head-actions">' +
     link("search", icon("search") + "搜索内容与观点", "search-link") +
@@ -157,13 +156,6 @@ export function shell(page, body) {
       "avatar",
       "",
       'aria-label="演示身份与场景"',
-    ) +
-    button(
-      "menu",
-      icon("menu"),
-      "iconbtn mobile-menu",
-      "",
-      'aria-label="打开菜单"',
     ) +
     '</div></header><main id="main" tabindex="-1">' +
     body +
@@ -196,12 +188,7 @@ export function shell(page, body) {
     "</nav>"
   );
 }
-const platformIcons = new Map([
-  ["公众号", "wechat"],
-  ["X", "x"],
-  ["小红书", "xiaohongshu"],
-  ["抖音", "douyin"],
-]);
+const platformIcons = new Map(mediaSources.map(source => [source.name, source.icon]));
 export function platformLabel(name) {
   const asset = platformIcons.get(name);
   if (!asset) return esc(name);
