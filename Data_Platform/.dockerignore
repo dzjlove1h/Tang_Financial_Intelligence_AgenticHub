@@ -1,0 +1,7 @@
+*
+!requirements.txt
+!app/
+!app/**
+!database/
+!database/migrations/
+!database/migrations/*.sql

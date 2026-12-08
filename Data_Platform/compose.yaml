@@ -1,0 +1,48 @@
+name: tang-data-platform
+x-app: &app
+  image: tang-data-platform-api:dev
+services:
+  db:
+    image: postgres:16.16-bookworm
+    environment:
+      POSTGRES_DB: platform
+      POSTGRES_PASSWORD: ${DB_ADMIN_PASSWORD:?run scripts/init-local.ps1}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "platform"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  migrate:
+    <<: *app
+    command: ["python", "-m", "app.migrate"]
+    environment:
+      PGHOST: db
+      PGDATABASE: platform
+      PGUSER: postgres
+      PGPASSWORD: ${DB_ADMIN_PASSWORD}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?run scripts/init-local.ps1}
+    depends_on:
+      db:
+        condition: service_healthy
+  api:
+    <<: *app
+    build: .
+    environment:
+      PGHOST: db
+      PGDATABASE: platform
+      PGUSER: dp_app
+      PGPASSWORD: ${APP_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:${DP_PORT:-18761}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+volumes:
+  database:

@@ -2,7 +2,7 @@
 
 为财经情报平台管理信息源、调用授权数据接口、保存内容及版本，并通过 API 和事件提供给知识与社区和智能体模块。
 
-当前已验收 **9 / 26 项**。进入 010 本地数据库和服务基础。
+当前已验收 **10 / 26 项**。进度 38.5%。010 已通过空卷启动、迁移重放、权限和重建持久化检查，下一项为 011。
 
 | 要查什么 | 入口 |
 | --- | --- |
@@ -13,4 +13,15 @@
 | 数据库结构与迁移 | [数据库目录](database/README.md) |
 | 开发、文件与提交约定 | [维护规范](AGENTS.md) |
 
-当前可从本目录执行 `docker compose version` 和 `docker info` 复核容器环境。业务服务的启动命令随 010 交付。
+## 本地启动
+
+从 Data_Platform 目录执行以下 PowerShell 命令。初次启动需要 Docker、Compose 及可访问的镜像和 Python 包源。
+
+```powershell
+./scripts/init-local.ps1
+docker compose build api
+docker compose up -d --wait
+./scripts/check-foundation.ps1
+```
+
+API 仅监听本机，默认健康检查为 [GET /health](http://127.0.0.1:18761/health)。数据库仅在 Compose 网络内开放，密码在被 Git 忽略的本地 .env 中。使用 docker compose down 停止服务并保留命名卷。
