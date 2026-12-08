@@ -13,6 +13,8 @@ from .storage import router as storage_router
 from .enrichment import router as enrichment_router
 from .offline_imports import router as offline_imports_router
 from .media import router as media_router
+from .anchors import router as anchors_router
+from .events import router as events_router
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 
@@ -28,6 +30,8 @@ app.include_router(storage_router)
 app.include_router(enrichment_router)
 app.include_router(offline_imports_router)
 app.include_router(media_router)
+app.include_router(events_router)
+app.include_router(anchors_router)
 
 
 @app.get("/health")

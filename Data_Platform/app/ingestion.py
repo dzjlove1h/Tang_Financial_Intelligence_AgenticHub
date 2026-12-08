@@ -74,7 +74,7 @@ def save_detail(cursor, item: dict, source: dict) -> None:
     cursor.execute("INSERT INTO data.content_versions(content_id,version,input_id,snapshot,content_hash) "
                    "VALUES (%s,%s,%s,%s,%s)", (content,version,item["id"],Json(snapshot),digest))
     cursor.execute("INSERT INTO data.source_contents VALUES (%s,%s) ON CONFLICT DO NOTHING",(source["id"],content))
-    cursor.execute("INSERT INTO data.collection_events(content_id,version,event_type) VALUES (%s,%s,%s)",
+    cursor.execute("INSERT INTO data.collection_events(content_id,version,event_type,created_at) VALUES (%s,%s,%s,clock_timestamp())",
                    (content,version,"content.created.v1" if version == 1 else "content.updated.v1"))
 
 
