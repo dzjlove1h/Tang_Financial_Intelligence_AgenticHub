@@ -59,6 +59,26 @@ def article_id(url: str) -> str | None:
     return None
 
 
+def checked_assets(account: str, key: str, observations: dict) -> tuple[bool, list[dict]]:
+    """Return current article attachments, raising ValueError for a mismatched identity."""
+    assets = {}
+    checked = False
+    if not observations:
+        raise ValueError("article_identity_mismatch")
+    for obs in observations.values():
+        if (
+            obs["account"] != account
+            or article_id(obs["article_url"]) != key
+            or obs["article_id"] != key
+        ):
+            raise ValueError("article_identity_mismatch")
+        if obs.get("media_version") == MEDIA_VERSION:
+            checked = True
+            for a in obs.get("assets", []):
+                assets[(a["role"], a["url"], a["marker"])] = a
+    return checked, [assets[k] for k in sorted(assets)]
+
+
 def normalize(name, url, title, body, summary, published, attachments=()):
     key = article_id(url)
     if not key or not title.strip():

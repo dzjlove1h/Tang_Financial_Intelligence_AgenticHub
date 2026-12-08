@@ -49,12 +49,17 @@ def checksum(value: object) -> str:
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
-def save_detail(cursor, item: dict, source: dict) -> None:
+def save_detail(cursor, item: dict, source: dict, *, metadata: dict | None = None) -> None:
+    """Save changed canonical fields and metadata as a version; overlapping field names raise ValueError."""
     doc = item["payload"]
     snapshot = {
         key: doc.get(key)
         for key in ("title", "body_text", "source_url", "published_at", "external_content_id")
     }
+    if metadata:
+        if snapshot.keys() & metadata.keys():
+            raise ValueError("Source metadata overlaps canonical article fields")
+        snapshot.update(metadata)
     digest = checksum(snapshot)
     # Operator assertions are local to a source until the platform verifies its content identity.
     if doc.get("external_content_id"):

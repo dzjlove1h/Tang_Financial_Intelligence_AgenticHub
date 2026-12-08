@@ -4,6 +4,8 @@
 
 从[表关系图、数据字典和迁移顺序](003-表结构与数据字典.md)查找设计。运行中的实际结构由 [SQL 迁移](migrations/) 决定，按文件名前缀递增，执行后的文件保留原校验和。
 
+公众号入库沿用现有表。按 `platform='wechat'` 在 `data.contents` 查文章，按内容 ID 和版本关联 `data.content_versions` 与 `data.content_objects`。快照、图片和视频的 RustFS 对象键、校验与复核命令见[018 分层存储](../docs/018-分层存储验收.md)。
+
 | 版本 | 已落地的结构 | 验证与恢复 |
 | --- | --- | --- |
 | 001 | [基础结构](migrations/001_foundation.sql)、data 业务 schema、dp_app 运行角色；dp_meta.migrations 记录文件名、SHA-256 和应用时间 | 执行 scripts/check-foundation.ps1 验证重放与权限；事务失败自动回滚，已提交版本的恢复使用变更前备份或向前修复迁移 |

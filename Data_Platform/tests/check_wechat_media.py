@@ -10,11 +10,49 @@ from unittest.mock import MagicMock, Mock, patch
 from botocore.exceptions import ClientError
 
 from scripts.archive_wechat_media import BUCKET, digest, process_media, restore_media
+from scripts.persist_wechat_history import _stage_article
 from scripts.wechat_articles import rss_articles
 from scripts.wechat_media import article_media, downloadable
 
 
 class WechatMediaTests(unittest.TestCase):
+    def test_media_change_gets_a_new_version_and_replay_reuses_it(self):
+        row = rss_articles(
+            "<rss><channel><title>A</title><item><title>post</title><link>https://mp.weixin.qq.com/s/post</link>"
+            '<enclosure type="image/png" url="https://mmbiz.qpic.cn/image"/></item></channel></rss>',
+            "A",
+        )[0]
+        source = {"display_name": "A", "id": "source", "config_id": "config", "run_id": "run"}
+        cur = Mock()
+        content = {"id": "content", "version": 1}
+        cur.fetchone.side_effect = [None, content]
+        with (
+            patch("scripts.persist_wechat_history.import_manual") as imported,
+            patch("scripts.persist_wechat_history.save_detail") as saved,
+        ):
+            jobs, changed = _stage_article(cur, source, "post", {"rss": row})
+            self.assertTrue(changed)
+            payload = imported.call_args.args[1].model_dump(mode="json")
+            self.assertEqual(saved.call_args.kwargs["metadata"]["wechat_media"], row["assets"])
+            prior = {
+                **content,
+                "payload": payload,
+                "media": row["assets"],
+                "body_erased_at": None,
+                "status": "active",
+            }
+            cur.fetchone.side_effect = [prior, content]
+            again, changed = _stage_article(cur, source, "post", {"rss": row})
+            self.assertFalse(changed)
+            self.assertEqual(jobs, again)
+            self.assertEqual(imported.call_count, 1)
+            cur.fetchone.side_effect = [prior, {**content, "version": 2}]
+            _, changed = _stage_article(cur, source, "post", {"rss": {**row, "assets": []}})
+            self.assertTrue(changed)
+            self.assertEqual(saved.call_args.kwargs["metadata"]["wechat_media"], [])
+        with self.assertRaisesRegex(ValueError, "article_identity_mismatch"):
+            _stage_article(cur, source, "other", {"rss": row})
+
     def test_mp4_roundtrip_and_player_reference_are_separate(self):
         from io import BytesIO
 

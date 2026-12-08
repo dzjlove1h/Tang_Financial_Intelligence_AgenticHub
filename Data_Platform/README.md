@@ -127,15 +127,17 @@ docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api py
 
 每次每个账号默认最多读取 5 页历史记录，每页请求 20 条。重复运行会从已保存的位置继续，加 `--resume` 可跳过已检查完的窗口。要从最早一页重新核对，加 `--from-start`。本机 Docker 需要使用系统代理时，可在 `-v` 前传 `-e https_proxy=http://host.docker.internal:端口`，端口取自本机代理设置。
 
-文章和断点保存在 `.local/wechat-history/`。全量关注报告为 `summary.json`，指定账号时为 `summary-selected.json`。报告中的 `file` 指向该名称的文章文件。`distinct_articles` 表示本地已发现的微信文章标识数，`with_public_text` 统计非空文本。判断覆盖范围时请同时查看各索引的停止原因及原文链接中的公众号标识。每篇分别记录标题、微信原文链接、来源提供的发布时间、正文和摘要。扩展已核实的 RSS 地址时编辑[公众号订阅源映射](docs/wechat-feeds.json)。[004 实测范围与字段口径](docs/004-接入可行性.md)
+用于重放的文章副本和采集断点保存在 `.local/wechat-history/`。全量关注报告为 `summary.json`，指定账号时为 `summary-selected.json`。报告中的 `file` 指向该名称的文章文件。`distinct_articles` 表示本地已发现的微信文章标识数，`with_public_text` 统计非空文本。判断覆盖范围时请同时查看各索引的停止原因及原文链接中的公众号标识。每篇分别记录标题、微信原文链接、来源提供的发布时间、正文和摘要。扩展已核实的 RSS 地址时编辑[公众号订阅源映射](docs/wechat-feeds.json)。[004 实测范围与字段口径](docs/004-接入可行性.md)
 
-公众号采集默认从 RSS 和历史索引的文章 HTML 中提取正文配图、封面、视频和播放器。可下载的附件沿用 X 的归档流程，写入 RustFS 的 `tang-wechat-media-local` 桶后回读校验 SHA-256。播放器和直播预约保留引用。每篇文章的对象键、字节数、摘要和失败原因可在 `.local/wechat-history/media/<账号哈希>/<文章哈希>.json` 查阅。
+公众号文章入 PostgreSQL 的 `data.contents`，版本和媒体引用入 `data.content_versions`。RustFS 的 `tang-content` 桶保存逐篇 JSON 快照、正文配图、封面和有文件直链的视频。`data.content_objects` 通过内容 ID、版本、对象键和 SHA-256 关联文件，首次写入后回读校验。播放器和直播预约只登记引用。此前抽验的两张图片保留在旧桶 `tang-wechat-media-local`。
 
-已有文章只需补查媒体时使用 `--media-only`。下例只核对引用；去掉 `--references-only` 即下载并校验，也可加 `--article-id` 仅处理该账号的一篇文章。
+已有文章用 `--media-only` 从本地断点入库。下例写入正文、快照及媒体引用，去掉 `--references-only` 即同时下载媒体。可以用 `--article-id` 限定一篇文章。本机首批来源已配置存储策略。新环境可在有关注账号断点后，用 `migrate` 服务运行同一模块的 `--media-only --enable-storage` 来初始化缺失策略，已有策略优先，初始导出权限关闭。
 
 ```powershell
 docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api python -m scripts.collect_wechat_history --account "罗辑思维" --media-only --references-only
 ```
+
+归档结果见 `.local/wechat-history/media.json`（指定账号为 `media-selected.json`）。`persistence.ready` 按角色统计文件，`persistence.failures` 给出失败的对象和原因。要仅补传未完成的文件，请用 `--media-only --retry-missing`，可加 `--account` 限定账号。按文章核对正文、数据库对象索引和 RustFS 实际字节的方法见[018 存储验收](docs/018-分层存储验收.md)。
 
 ## 在已登录的 Chrome 中采集小红书笔记
 

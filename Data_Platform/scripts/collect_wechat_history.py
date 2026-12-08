@@ -10,6 +10,7 @@ from urllib.parse import urlencode, urlsplit
 from xml.etree.ElementTree import ParseError
 
 from scripts.archive_wechat_media import account_lock, process_media, restore_media
+from scripts.persist_wechat_history import enable_storage, persist
 from scripts.wechat_articles import archive_page, rss_articles
 from scripts.x_public_io import ROOT, PublicIndex, write_json
 
@@ -167,7 +168,21 @@ def main():
         "--references-only", action="store_true", help="record media without downloading"
     )
     parser.add_argument("--article-id", help="limit media archival to one existing article")
+    parser.add_argument(
+        "--retry-missing",
+        action="store_true",
+        help="retry transfers without rechecking files already marked ready",
+    )
+    parser.add_argument(
+        "--enable-storage",
+        action="store_true",
+        help="initialize missing local retention policies for followed sources with checkpoints",
+    )
     args = parser.parse_args()
+    if args.enable_storage and not args.media_only:
+        parser.error("--enable-storage requires --media-only")
+    if args.retry_missing and (not args.media_only or args.references_only or args.enable_storage):
+        parser.error("--retry-missing requires --media-only and file archival")
     accounts = followed_accounts()
     selected = set(args.account or accounts)
     if selected - set(accounts) or args.max_pages < 1:
@@ -186,6 +201,9 @@ def main():
                     filename = hashlib.sha256(name.encode()).hexdigest()[:24] + ".json"
                     row = {"account": name, "file": filename}
                     if not (args.output / filename).exists():
+                        if args.enable_storage and args.account:
+                            enable_storage(name)
+                            continue
                         if args.article_id:
                             parser.error("article not previously collected")
                         continue
@@ -203,21 +221,42 @@ def main():
                 state = json.loads(path.read_text("utf-8"))
                 if args.article_id and args.article_id not in state["articles"]:
                     parser.error("article not previously collected")
+                if state["account"] != name:
+                    raise ValueError("checkpoint_account_mismatch")
+                if args.enable_storage:
+                    enable_storage(name)
+                    continue
                 row["media_page_errors"] = restore_media(
                     state, path, clients, registry.get(name), args.article_id
                 )
-                row["media"] = process_media(
-                    args.output, state, args.references_only, args.article_id
+                row["media"] = process_media(args.output, state, True, args.article_id)
+                row["persistence"] = persist(
+                    state, args.references_only, args.article_id, retry_missing=args.retry_missing
                 )
+                row["media"]["verified_files"] = sum(
+                    value for role, value in row["persistence"]["ready"].items() if role != "raw"
+                )
+                row["media"]["unverified_files"] = sum(
+                    f["role"] != "raw" for f in row["persistence"]["failures"]
+                )
+                if not args.article_id:
+                    receipts = args.output / "persistence"
+                    receipts.mkdir(exist_ok=True)
+                    write_json(receipts / path.name, row["persistence"])
                 summary.append(row)
                 count = 1 if args.article_id else len(state["articles"])
-                print(f"{name}: {count} articles; {row['media']}", flush=True)
+                print(
+                    f"{name}: {count} articles; {row['persistence']['ready']}; {len(row['persistence']['failures'])} failed",
+                    flush=True,
+                )
+    if args.enable_storage:
+        return
     report = "media" if args.media_only else "summary"
     if args.article_id:
         report = "media-article-" + hashlib.sha256(args.article_id.encode()).hexdigest()[:24]
     write_json(args.output / (report + ("-selected.json" if args.account else ".json")), summary)
-    if any(row["media"]["unverified_files"] for row in summary):
-        raise SystemExit("Some media files remain unverified; see the per-article receipts.")
+    if any(row["persistence"]["failures"] for row in summary):
+        raise SystemExit("Some objects remain unverified; see persistence.failures in the report.")
 
 
 if __name__ == "__main__":

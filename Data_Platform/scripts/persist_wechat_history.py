@@ -1,0 +1,330 @@
+"""Persist followed WeChat articles and link versioned RustFS objects to the content catalog."""
+
+import hashlib
+import json
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPException
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import NamedTuple
+from uuid import NAMESPACE_URL, uuid5
+
+import psycopg2
+from botocore.exceptions import BotoCoreError, ClientError
+
+from app import object_store
+from app.db import database
+from app.ingestion import checksum, save_detail
+from app.media_archive import archive_asset, media_key, object_hash
+from app.providers import ManualInput, import_manual
+from app.storage import audit
+from scripts.wechat_articles import checked_assets
+from scripts.wechat_media import downloadable
+
+BASIS = "Operator-requested local storage of followed WeChat public articles"
+OPERATOR = str(uuid5(NAMESPACE_URL, "tang-data-platform/local-wechat-archive"))
+
+
+class ArticleObject(NamedTuple):
+    object_id: str
+    key: str
+    prefix: str
+    asset: dict
+    snapshot: bytes | None
+
+
+def _source(cur, account):
+    cur.execute(
+        """SELECT s.id,a.display_name,a.platform,cc.id AS config_id FROM data.sources s
+           JOIN data.source_accounts a ON a.id=s.account_id
+           JOIN data.collection_configs cc ON cc.source_id=s.id
+           WHERE a.platform='wechat' AND a.display_name=%s AND s.business_status='active'
+             AND EXISTS(SELECT 1 FROM data.source_subscriptions f WHERE f.source_id=s.id AND f.is_following)
+           FOR UPDATE OF s""",
+        (account,),
+    )
+    rows = cur.fetchall()
+    if len(rows) != 1:
+        raise ValueError("Missing or ambiguous WeChat source: " + account)
+    return rows[0]
+
+
+def enable_storage(account: str) -> None:
+    """Initialize missing local policies for one followed source; existing decisions take priority."""
+    with database() as cur:
+        source = _source(cur, account)
+        cur.execute(
+            "INSERT INTO identity.users(id,name) VALUES(%s,'Local WeChat archive operator') ON CONFLICT DO NOTHING",
+            (OPERATOR,),
+        )
+        for kind in ("body", "raw", "image", "video"):
+            cur.execute(
+                """INSERT INTO data.retention_policies(source_id,kind,storage_allowed,export_allowed,basis,changed_by)
+                   VALUES(%s,%s,true,false,%s,%s) ON CONFLICT DO NOTHING""",
+                (source["id"], kind, BASIS, OPERATOR),
+            )
+            if cur.rowcount:
+                audit(cur, source["id"], None, OPERATOR, "policy_" + kind, BASIS)
+
+
+def _stage_article(cur, source, key, observations):
+    _, normalized = checked_assets(source["display_name"], key, observations)
+    best = max(observations.values(), key=lambda o: len(o["public_text"]))
+    item = ManualInput(
+        platform="wechat",
+        source_ref=source["id"],
+        external_content_id=key,
+        title=best["title"],
+        source_url=best["article_url"],
+        body_text=best["public_text"],
+        published_at=best["published_at"],
+        retention_basis=BASIS,
+    )
+    payload = item.model_dump(mode="json")
+    cur.execute(
+        """SELECT c.version,c.status,v.body_erased_at,i.payload,v.snapshot->'wechat_media' AS media
+                   FROM data.contents c JOIN data.content_versions v
+                   ON c.id=v.content_id AND c.version=v.version JOIN data.manual_inputs i ON i.id=v.input_id WHERE c.platform='wechat'
+                   AND c.source_id=%s AND c.external_content_id=%s""",
+        (source["id"], key),
+    )
+    prior = cur.fetchone()
+    if prior and (prior["body_erased_at"] or prior["status"] != "active"):
+        raise ValueError("withdrawn_article")
+    existing = prior is not None and prior["payload"] == payload and prior["media"] == normalized
+    if not existing:
+        attempt = uuid5(
+            NAMESPACE_URL, f"wechat/{checksum(payload)}/{prior['version'] if prior else 0}"
+        )
+        import_manual(cur, item, attempt)
+        save_detail(
+            cur,
+            {"id": str(attempt), "payload": payload},
+            source,
+            metadata={"wechat_media": normalized},
+        )
+        cur.execute(
+            """INSERT INTO data.discovered_contents(config_id,input_id,first_run_id,state)
+                       VALUES(%s,%s,%s,'succeeded') ON CONFLICT DO NOTHING""",
+            (source["config_id"], str(attempt), source["run_id"]),
+        )
+    cur.execute(
+        """SELECT id,version FROM data.contents WHERE platform='wechat' AND source_id=%s AND external_content_id=%s""",
+        (source["id"], key),
+    )
+    content = cur.fetchone()
+    prefix = f"wechat/{source['id']}/{content['id']}/v{content['version']}"
+    document = {"article_id": key, "account": source["display_name"], "observations": observations}
+    raw = json.dumps(document, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    raw_key = prefix + "/raw-" + hashlib.sha256(raw).hexdigest() + ".json"
+    jobs = []
+    for asset in [{"role": "raw", "url": best["article_url"], "kind": "raw"}, *normalized]:
+        role, url = asset["role"], asset["url"]
+        kind = asset["kind"] if role != "live_notice" else "video"
+        upload = role == "raw" or (
+            role in {"cover", "image", "poster", "video"} and downloadable(url, kind)
+        )
+        object_key = (
+            raw_key if role == "raw" else media_key(prefix, role, kind, url) if upload else None
+        )
+        oid = str(uuid5(NAMESPACE_URL, object_key or f"{prefix}/{role}/{url}/{asset['marker']}"))
+        cur.execute(
+            """INSERT INTO data.content_objects(id,content_id,version,kind,source_url,object_key,status,expires_at)
+                       SELECT %s,%s,%s,%s,%s,%s,'reference',now()+make_interval(days=>p.retention_days)
+                       FROM (SELECT 1) one LEFT JOIN data.retention_policies p ON p.source_id=%s AND p.kind=%s
+                       ON CONFLICT(id) DO UPDATE SET object_key=excluded.object_key
+                       WHERE content_objects.status='reference' AND content_objects.object_key IS NULL
+                         AND excluded.object_key IS NOT NULL""",
+            (
+                oid,
+                content["id"],
+                content["version"],
+                kind,
+                url or None,
+                object_key,
+                source["id"],
+                kind,
+            ),
+        )
+        if upload:
+            jobs.append(
+                ArticleObject(oid, object_key, prefix, asset, raw if role == "raw" else None)
+            )
+    return jobs, not existing
+
+
+def _transfer(job, folder):
+    oid, key, prefix, asset, raw = job
+    store = object_store.client()
+    # Commit the intent before putting any bytes so retention cleanup can find an interrupted upload.
+    with database() as cur:
+        cur.execute(
+            """UPDATE data.content_objects o SET status='pending',object_key=%s,created_at=clock_timestamp()
+               FROM data.contents c JOIN data.retention_policies p ON p.source_id=c.source_id
+               WHERE o.id=%s AND o.content_id=c.id AND p.kind=o.kind AND p.storage_allowed
+               AND c.status='active' AND o.status='reference' AND (o.expires_at IS NULL OR o.expires_at>now())""",
+            (key, oid),
+        )
+    with database() as cur:
+        cur.execute("SELECT pg_advisory_xact_lock_shared(731019)")
+        cur.execute(
+            """SELECT o.status,o.sha256,c.source_id,p.basis FROM data.content_objects o
+                       JOIN data.contents c ON c.id=o.content_id JOIN data.content_versions v ON v.content_id=c.id AND v.version=o.version
+                       JOIN data.retention_policies p ON p.source_id=c.source_id AND p.kind=o.kind
+                       WHERE o.id=%s AND c.status='active' AND p.storage_allowed AND o.status IN ('reference','pending','ready')
+                       AND (o.expires_at IS NULL OR o.expires_at>now()) AND
+                       (o.kind<>'raw' OR (v.body_erased_at IS NULL AND data.body_visible(c.source_id,c.id,o.version)))
+                       FOR UPDATE OF o FOR SHARE OF p,v""",
+            (oid,),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise ValueError("storage_not_enabled_or_withdrawn")
+        if row["status"] == "ready":
+            try:
+                head = store.head_object(Bucket=object_store.BUCKET, Key=key)
+                if head["Metadata"].get("sha256") == row["sha256"]:
+                    return
+            except ClientError as exc:
+                if exc.response["ResponseMetadata"]["HTTPStatusCode"] != 404:
+                    raise
+        if raw is not None:
+            digest = hashlib.sha256(raw).hexdigest()
+            mime = "application/json"
+            store.put_object(
+                Bucket=object_store.BUCKET,
+                Key=key,
+                Body=raw,
+                ContentType=mime,
+                Metadata={"sha256": digest},
+            )
+            if object_hash(store, key, object_store.BUCKET) != digest:
+                raise ValueError("snapshot_checksum_mismatch")
+        else:
+            result = archive_asset(folder, asset, prefix, object_store.BUCKET, downloadable)
+            if result["status"] != "ready":
+                raise ValueError(result.get("reason", result["status"]))
+            digest = result["sha256"]
+            mime = store.head_object(Bucket=object_store.BUCKET, Key=key)["ContentType"]
+        cur.execute(
+            "UPDATE data.content_objects SET object_key=%s,status='ready',sha256=%s,media_type=%s WHERE id=%s",
+            (key, digest, mime, oid),
+        )
+        if raw is not None:
+            cur.execute(
+                """UPDATE data.contents c SET raw_object_key=%s FROM data.content_objects o
+                           WHERE o.id=%s AND c.id=o.content_id AND c.version=o.version""",
+                (key, oid),
+            )
+        audit(cur, row["source_id"], oid, None, "stored", row["basis"])
+
+
+def _retain_failed_reference(oid, key):
+    # Keep a pending object recoverable once bytes exist, and a failed CDN link retryable otherwise.
+    try:
+        object_store.client().head_object(Bucket=object_store.BUCKET, Key=key)
+    except ClientError as error:
+        if error.response["ResponseMetadata"]["HTTPStatusCode"] == 404:
+            with database() as cur:
+                cur.execute(
+                    "UPDATE data.content_objects SET status='reference' WHERE id=%s AND status='pending'",
+                    (oid,),
+                )
+
+
+def persist(
+    state: dict,
+    references_only: bool,
+    selected_id: str | None = None,
+    *,
+    retry_missing: bool = False,
+) -> dict:
+    """Save one account's article versions and return object-level failures for incremental retry."""
+    entries = {
+        k: v["observations"]
+        for k, v in state["articles"].items()
+        if not selected_id or selected_id == k
+    }
+    if not entries:
+        return {"articles": 0, "ready": {}, "failures": []}
+    ready = Counter()
+    with database() as cur:
+        source = _source(cur, state["account"])
+        cur.execute(
+            "SELECT storage_allowed FROM data.retention_policies WHERE source_id=%s AND kind='body' FOR SHARE",
+            (source["id"],),
+        )
+        policy = cur.fetchone()
+        if not policy or not policy["storage_allowed"]:
+            raise ValueError("WeChat body storage needs an enabled source policy")
+        operation = str(
+            uuid5(NAMESPACE_URL, "wechat-sync/" + str(source["id"]) + "/" + checksum(entries))
+        )
+        cur.execute(
+            """INSERT INTO data.collection_runs(config_id,operation_id,mode) VALUES(%s,%s,'incremental')
+                       ON CONFLICT(config_id,operation_id) DO UPDATE SET operation_id=excluded.operation_id RETURNING id""",
+            (source["config_id"], operation),
+        )
+        source["run_id"] = cur.fetchone()["id"]
+        jobs = []
+        added = 0
+        for key, observations in entries.items():
+            new_jobs, changed = _stage_article(cur, source, key, observations)
+            jobs.extend(new_jobs)
+            added += changed
+        cur.execute(
+            """UPDATE data.collection_runs SET status='succeeded',finished_at=coalesce(finished_at,now()),
+                       detail_count=greatest(detail_count,%s),discovered_count=greatest(discovered_count,%s) WHERE id=%s""",
+            (added, added, source["run_id"]),
+        )
+        cur.execute(
+            """INSERT INTO data.source_sync_states(config_id,last_checked_at,last_success_at,last_new_content_at)
+               SELECT config_id,finished_at,finished_at,CASE WHEN detail_count>0 THEN finished_at END
+               FROM data.collection_runs WHERE id=%s ON CONFLICT(config_id) DO UPDATE SET
+               last_checked_at=excluded.last_checked_at,last_success_at=excluded.last_success_at,
+               last_new_content_at=coalesce(excluded.last_new_content_at,source_sync_states.last_new_content_at)
+               WHERE source_sync_states.last_success_at IS NULL OR source_sync_states.last_success_at<excluded.last_success_at""",
+            (source["run_id"],),
+        )
+        if retry_missing:
+            cur.execute(
+                """SELECT id FROM data.content_objects WHERE id=ANY(%s::uuid[]) AND status='ready'""",
+                ([job.object_id for job in jobs],),
+            )
+            complete = {str(row["id"]) for row in cur.fetchall()}
+            ready.update(job.asset["role"] for job in jobs if job.object_id in complete)
+            jobs = [job for job in jobs if job.object_id not in complete]
+    object_store.ensure_bucket()
+    failures = []
+    with TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=12) as pool:
+        tasks = [
+            (job, pool.submit(_transfer, job, Path(tmp)))
+            for job in jobs
+            if job.snapshot is not None or not references_only
+        ]
+        for job, future in tasks:
+            try:
+                future.result()
+                ready[job.asset["role"]] += 1
+            except (
+                OSError,
+                HTTPException,
+                ValueError,
+                psycopg2.Error,
+                ClientError,
+                BotoCoreError,
+            ) as exc:
+                try:
+                    _retain_failed_reference(job.object_id, job.key)
+                except (OSError, BotoCoreError, psycopg2.Error):
+                    pass  # Preserve the original transfer error; a committed pending row remains discoverable.
+                failures.append(
+                    {
+                        "object_id": job.object_id,
+                        "key": job.key,
+                        "role": job.asset["role"],
+                        "error": str(exc)[:200],
+                    }
+                )
+    return {"articles": len(entries), "ready": dict(ready), "failures": failures}

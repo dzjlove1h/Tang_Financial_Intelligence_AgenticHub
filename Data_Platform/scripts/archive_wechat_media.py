@@ -15,7 +15,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from app import object_store
 from app.media_archive import archive_asset
-from scripts.wechat_articles import MEDIA_VERSION, archive_page, article_id, rss_articles
+from scripts.wechat_articles import MEDIA_VERSION, archive_page, checked_assets, rss_articles
 from scripts.wechat_media import downloadable
 from scripts.x_public_io import PublicIndex, write_json
 
@@ -106,26 +106,17 @@ def process_media(
         for key, entry in state["articles"].items():
             if selected_id and key != selected_id:
                 continue
-            assets = {}
-            checked = False
-            for obs in entry["observations"].values():
-                if obs["account"] != state["account"] or article_id(obs["article_url"]) != key:
-                    raise ValueError("article_identity_mismatch")
-                if obs.get("media_version") != MEDIA_VERSION:
-                    continue
-                checked = True
-                for asset in obs.get("assets", []):
-                    assets[(asset["role"], asset["url"], asset["marker"])] = asset
+            checked, assets = checked_assets(account, key, entry["observations"])
             unknown += not checked
             referenced += len(assets)
-            roles = [a["role"] for a in assets.values()]
+            roles = [a["role"] for a in assets]
             articles_by_role.update(set(roles))
             references_by_role.update(roles)
             if references_only or not checked:
                 continue
             path = directory / (digest(key) + ".json")
             prefix = directory.name + "/" + digest(key)
-            jobs = [a for a in assets.values() if a["downloadable"]]
+            jobs = [a for a in assets if a["downloadable"]]
             futures = [
                 (
                     a,
@@ -151,7 +142,7 @@ def process_media(
                     "article_id": key,
                     "bucket": BUCKET,
                     "objects": records,
-                    "references": [a for a in assets.values() if not a["downloadable"]],
+                    "references": [a for a in assets if not a["downloadable"]],
                 },
             )
     return {

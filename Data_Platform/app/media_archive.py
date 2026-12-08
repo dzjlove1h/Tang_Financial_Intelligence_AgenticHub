@@ -70,6 +70,15 @@ def file_hash(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def media_key(prefix: str, role: str, kind: str, url: str) -> str:
+    """Return the stable object key for one public attachment."""
+    tag = hashlib.sha256(url.encode()).hexdigest()[:24]
+    ext = Path(urlsplit(url).path).suffix.lower()
+    if ext not in {".jpg", ".jpeg", ".png", ".webp", ".gif", ".mp4"}:
+        ext = ".mp4" if kind == "video" else ".img"
+    return f"{prefix}/{role}-{tag}{ext}"
+
+
 def archive_asset(
     folder: Path,
     job: dict,
@@ -89,11 +98,7 @@ def archive_asset(
         raise ValueError("Invalid media role")
     if not validate(url, kind):
         raise ValueError("Unsupported media URL")
-    tag = hashlib.sha256(url.encode()).hexdigest()[:24]
-    ext = Path(urlsplit(url).path).suffix.lower()
-    if ext not in {".jpg", ".jpeg", ".png", ".webp", ".gif", ".mp4"}:
-        ext = ".mp4" if kind == "video" else ".img"
-    key = f"{prefix}/{role}-{tag}{ext}"
+    key = media_key(prefix, role, kind, url)
     path = folder / "files" / key
     path.parent.mkdir(parents=True, exist_ok=True)
     s3 = None if store_error else object_store.client()
