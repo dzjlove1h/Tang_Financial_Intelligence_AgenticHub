@@ -21,8 +21,8 @@
 | 信息源管理页面及批量导入 | [本机工作台](http://127.0.0.1:18761/ui/) · [使用说明](docs/013-信息源工作台.md) |
 | 创建本机成员与管理信息源 | [身份及 API 示例](docs/012-信息源权限.md) |
 | 本地正文、X 时间线文件、Provider 启停与配额 | [运维命令与验收](docs/011-本地Provider.md) |
-| 数据库结构与迁移 | [数据库目录](database/README.md) |
-| 开发、文件与提交约定 | [维护规范](AGENTS.md) |
+| 数据库结构与迁移 | [字段、主外键与索引](database/表字段索引.md) · [迁移目录](database/README.md) |
+| 开发、文件与提交约定 | [维护规范](AGENTS.md) · [运行格式和进度检查](scripts/check-project.ps1) |
 
 ## 本地启动
 
@@ -36,3 +36,13 @@ docker compose up -d --wait
 ```
 
 API 仅监听本机，默认健康检查为 [GET /health](http://127.0.0.1:18761/health)。数据库仅在 Compose 网络内开放，密码在被 Git 忽略的本地 .env 中。使用 docker compose down 停止服务并保留命名卷。
+
+## 维护检查
+
+在开发用 Python 环境中安装 Ruff。PowerShell 7.4+ 从 Data_Platform 目录运行以下命令。字段索引检查需要本地数据库已启动并迁移。
+
+```powershell
+python -m pip install ruff==0.11.13
+./scripts/check-project.ps1
+./scripts/export-schema.ps1 -Check
+```

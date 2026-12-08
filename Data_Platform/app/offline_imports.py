@@ -1,4 +1,5 @@
 """Import an authorized, locally supplied X timeline page into the normal ingestion queue."""
+
 from datetime import datetime
 from uuid import UUID, uuid5
 
@@ -37,7 +38,7 @@ class TimelinePage(BaseModel):
 
 class AuthorizedExport(BaseModel):
     operation_id: UUID
-    retention_basis: str = Field(min_length=1,max_length=500)
+    retention_basis: str = Field(min_length=1, max_length=500)
     page: TimelinePage
 
 
@@ -46,7 +47,9 @@ def import_x_timeline(source_id: UUID, request: AuthorizedExport, actor: Current
     """Require an explicit account match. Apply the entire page or roll it back."""
     with database() as cursor:
         source = visible_source(cursor, actor, source_id, write=True)
-        cursor.execute("SELECT platform,handle FROM data.source_accounts WHERE id=%s", (source["account_id"],))
+        cursor.execute(
+            "SELECT platform,handle FROM data.source_accounts WHERE id=%s", (source["account_id"],)
+        )
         account = cursor.fetchone()
         if account["platform"] != "x" or not account["handle"]:
             raise HTTPException(422, "Select an X source with a username")
@@ -58,9 +61,13 @@ def import_x_timeline(source_id: UUID, request: AuthorizedExport, actor: Current
                 if name.casefold() != account["handle"].lstrip("@").casefold():
                     raise HTTPException(422, "Post author does not match the selected account")
                 item = ManualInput(
-                    platform="x", source_ref=str(source_id), external_content_id=post.id,
-                    body_text=post.text, source_url=HttpUrl(f"https://x.com/{name}/status/{post.id}"),
-                    published_at=post.created_at, retention_basis=request.retention_basis,
+                    platform="x",
+                    source_ref=str(source_id),
+                    external_content_id=post.id,
+                    body_text=post.text,
+                    source_url=HttpUrl(f"https://x.com/{name}/status/{post.id}"),
+                    published_at=post.created_at,
+                    retention_basis=request.retention_basis,
                 )
                 key = uuid5(request.operation_id, f"{source_id}/{post.id}")
                 stats[import_manual(cursor, item, key)] += 1

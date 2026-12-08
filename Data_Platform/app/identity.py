@@ -1,4 +1,5 @@
 """Provision a local organization membership using the privileged migration service."""
+
 import argparse
 import hashlib
 import secrets
@@ -11,12 +12,16 @@ def provision(org: str, name: str, role: str) -> str:
     with database() as cursor:
         cursor.execute(
             """INSERT INTO identity.organizations(name) VALUES (%s)
-               ON CONFLICT(name) DO UPDATE SET name=excluded.name RETURNING id""", (org,))
+               ON CONFLICT(name) DO UPDATE SET name=excluded.name RETURNING id""",
+            (org,),
+        )
         org_id = cursor.fetchone()["id"]
         cursor.execute("INSERT INTO identity.users(name) VALUES (%s) RETURNING id", (name,))
         user_id = cursor.fetchone()["id"]
-        cursor.execute("INSERT INTO identity.memberships VALUES (%s,%s,%s,%s)",
-                       (org_id, user_id, role, hashlib.sha256(token.encode()).hexdigest()))
+        cursor.execute(
+            "INSERT INTO identity.memberships VALUES (%s,%s,%s,%s)",
+            (org_id, user_id, role, hashlib.sha256(token.encode()).hexdigest()),
+        )
     return token
 
 

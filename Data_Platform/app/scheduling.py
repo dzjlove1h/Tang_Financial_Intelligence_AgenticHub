@@ -3,18 +3,18 @@ import time
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 from pydantic import BaseModel, Field, model_validator
 
 from .auth import Actor, CurrentActor
-from .db import database
-from .ingestion import SyncInput, sync
-from .sources import visible_source
-from .storage import collect_one
 from .body_retention import erase_due_text
+from .db import database
 from .enrichment import purge_revoked
+from .ingestion import SyncInput, sync
 from .media import purge_media_text
 from .references import purge_expired_references
+from .sources import visible_source
+from .storage import collect_one
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/sources", tags=["scheduling"])
@@ -43,7 +43,8 @@ def configure(source_id: UUID, plan: LocalSchedule, actor: CurrentActor) -> dict
                ON CONFLICT(config_id) DO UPDATE SET enabled=excluded.enabled,min_seconds=excluded.min_seconds,
                max_seconds=excluded.max_seconds,priority=excluded.priority,next_run_at=now()
                RETURNING enabled,next_run_at""",
-            (plan.enabled,plan.min_seconds,plan.max_seconds,plan.priority,str(source_id)))
+            (plan.enabled, plan.min_seconds, plan.max_seconds, plan.priority, str(source_id)),
+        )
         return dict(cursor.fetchone())
 
 
@@ -62,21 +63,29 @@ class Window(BaseModel):
 def reconcile(source_id: UUID, window: Window, actor: CurrentActor) -> dict:
     """Check locally received inputs in the half-open interval against successful details."""
     with database() as cursor:
-        visible_source(cursor,actor,source_id,write=True)
+        visible_source(cursor, actor, source_id, write=True)
         cursor.execute(
             """SELECT i.id,d.state FROM data.manual_inputs i
                JOIN data.collection_configs c ON c.source_id=%s
                LEFT JOIN data.discovered_contents d ON d.config_id=c.id AND d.input_id=i.id
                WHERE i.payload->>'source_ref'=%s AND i.imported_at >= %s AND i.imported_at < %s
-               ORDER BY i.imported_at,i.id""", (str(source_id),str(source_id),window.start,window.end))
+               ORDER BY i.imported_at,i.id""",
+            (str(source_id), str(source_id), window.start, window.end),
+        )
         items = cursor.fetchall()
         gaps = [r["id"] for r in items if r["state"] != "succeeded"]
         reason = "local detail pending or absent" if gaps else "local inputs accounted for"
         cursor.execute(
             """INSERT INTO data.reconciliations(source_id,range_start,range_end,sample_count,missing_count,reason)
                VALUES (%s,%s,%s,%s,%s,%s) RETURNING id""",
-            (str(source_id),window.start,window.end,len(items),len(gaps),reason))
-        return {"id": cursor.fetchone()["id"],"checked":len(items),"missing":gaps,"reason":reason}
+            (str(source_id), window.start, window.end, len(items), len(gaps), reason),
+        )
+        return {
+            "id": cursor.fetchone()["id"],
+            "checked": len(items),
+            "missing": gaps,
+            "reason": reason,
+        }
 
 
 def claim() -> dict | None:
@@ -88,12 +97,16 @@ def claim() -> dict | None:
                JOIN identity.memberships m ON m.org_id=s.org_id AND m.user_id=s.created_by
                WHERE q.enabled AND s.business_status='active' AND q.next_run_at<=now()
                  AND (q.lease_until IS NULL OR q.lease_until<=now())
-               ORDER BY q.next_run_at,q.priority DESC LIMIT 1 FOR UPDATE OF q SKIP LOCKED""")
+               ORDER BY q.next_run_at,q.priority DESC LIMIT 1 FOR UPDATE OF q SKIP LOCKED"""
+        )
         row = cursor.fetchone()
         if row:
             row["operation_id"] = row["operation_id"] or str(uuid4())
-            cursor.execute("UPDATE data.local_schedules SET operation_id=%s, lease_until=now()+interval '2 minutes' "
-                           "WHERE config_id=%s", (row["operation_id"],row["config_id"]))
+            cursor.execute(
+                "UPDATE data.local_schedules SET operation_id=%s, lease_until=now()+interval '2 minutes' "
+                "WHERE config_id=%s",
+                (row["operation_id"], row["config_id"]),
+            )
         return row
 
 
@@ -105,17 +118,24 @@ def resume_due_run() -> bool:
                JOIN identity.memberships m ON m.org_id=s.org_id AND m.user_id=s.created_by
                WHERE s.business_status='active' AND ((r.status='retrying' AND r.retry_at<=now())
                OR (r.status='running' AND r.heartbeat_at < now()-interval '2 minutes'))
-               ORDER BY r.started_at LIMIT 1""")
+               ORDER BY r.started_at LIMIT 1"""
+        )
         item = cursor.fetchone()
     if item:
-        actor = Actor(item["org_id"],item["created_by"],item["role"])
-        sync(UUID(item["id"]),SyncInput(operation_id=item["operation_id"]),actor)
+        actor = Actor(item["org_id"], item["created_by"], item["role"])
+        sync(UUID(item["id"]), SyncInput(operation_id=item["operation_id"]), actor)
     return bool(item)
 
 
 def run_once() -> bool:
-    if (collect_one() or erase_due_text() or purge_revoked() or purge_media_text()
-            or purge_expired_references() or resume_due_run()):
+    if (
+        collect_one()
+        or erase_due_text()
+        or purge_revoked()
+        or purge_media_text()
+        or purge_expired_references()
+        or resume_due_run()
+    ):
         return True
     row = claim()
     if not row:
@@ -128,8 +148,10 @@ def run_once() -> bool:
             error = result.get("error_reason") or result["status"]
             if result["status"] == "dead_letter":
                 with database() as cursor:
-                    cursor.execute("UPDATE data.local_schedules SET enabled=false WHERE config_id=%s",
-                                   (row["config_id"],))
+                    cursor.execute(
+                        "UPDATE data.local_schedules SET enabled=false WHERE config_id=%s",
+                        (row["config_id"],),
+                    )
     except Exception as exc:
         log.exception("Scheduled local sync failed for config %s", row["config_id"])
         error = type(exc).__name__
@@ -140,17 +162,29 @@ def run_once() -> bool:
                          nullif(count(i.id)-1,0) AS avg_interval
                  FROM data.collection_configs c LEFT JOIN data.source_sync_states ss ON ss.config_id=c.id
                  LEFT JOIN data.manual_inputs i ON i.payload->>'source_ref'=c.source_id::text
-                WHERE c.id=%s GROUP BY ss.consecutive_empty_runs""",(row["config_id"],))
+                WHERE c.id=%s GROUP BY ss.consecutive_empty_runs""",
+            (row["config_id"],),
+        )
         stats = cursor.fetchone()
         failures = row["consecutive_failures"] + 1 if error else 0
         base = float(stats["avg_interval"] or row["min_seconds"]) / row["priority"]
-        interval = min(row["max_seconds"], max(row["min_seconds"],base) *
-                       2 ** min(12, max(stats["empty_runs"],failures)))
+        interval = min(
+            row["max_seconds"],
+            max(row["min_seconds"], base) * 2 ** min(12, max(stats["empty_runs"], failures)),
+        )
         cursor.execute(
             """UPDATE data.local_schedules SET next_run_at=now()+make_interval(secs=>%s),operation_id=%s,
                lease_until=NULL,consecutive_failures=%s,last_error=%s,last_result_at=now()
                WHERE config_id=%s AND operation_id=%s""",
-            (interval,row["operation_id"] if error else None,failures,error,row["config_id"],row["operation_id"]))
+            (
+                interval,
+                row["operation_id"] if error else None,
+                failures,
+                error,
+                row["config_id"],
+                row["operation_id"],
+            ),
+        )
     return True
 
 

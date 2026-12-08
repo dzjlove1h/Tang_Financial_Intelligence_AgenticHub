@@ -1,10 +1,12 @@
 # 数据库表结构
 
+[已落地表的字段、主外键、约束与索引](表字段索引.md)由运行中的 PostgreSQL 导出。迁移后运行 scripts/export-schema.ps1 更新，使用 -Check 验证文档与数据库一致。
+
 从[表关系图、数据字典和迁移顺序](003-表结构与数据字典.md)查找设计。运行中的实际结构由 [SQL 迁移](migrations/) 决定，按文件名前缀递增，执行后的文件保留原校验和。
 
 | 版本 | 已落地的结构 | 验证与恢复 |
 | --- | --- | --- |
-| 001 | data 业务 schema、dp_app 运行角色；dp_meta.migrations 记录文件名、SHA-256 和应用时间 | 执行 scripts/check-foundation.ps1 验证重放与权限；事务失败自动回滚，已提交版本的恢复使用变更前备份或向前修复迁移 |
+| 001 | [基础结构](migrations/001_foundation.sql)、data 业务 schema、dp_app 运行角色；dp_meta.migrations 记录文件名、SHA-256 和应用时间 | 执行 scripts/check-foundation.ps1 验证重放与权限；事务失败自动回滚，已提交版本的恢复使用变更前备份或向前修复迁移 |
 | 002 | [平台与 Provider 预算、端点、尝试账单及人工输入](migrations/002_providers.sql) | 实测脚本 tests/check_providers.py 使用事务回滚样本 |
 | 003 | [组织与成员、账号、来源、订阅、配置、升级与操作记录](migrations/003_sources.sql) | 双用户 HTTP 验收 tests/check-sources.ps1 |
 | 004 | [来源级显示名称、分类及标签](migrations/004_source_management.sql) | 工作台按来源编辑及批量归类 |

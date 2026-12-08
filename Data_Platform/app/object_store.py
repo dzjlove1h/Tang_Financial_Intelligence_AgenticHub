@@ -10,11 +10,20 @@ BUCKET = "tang-content"
 
 @lru_cache
 def client():
-    return boto3.client("s3",endpoint_url=os.environ["OBJECT_ENDPOINT"],region_name="us-east-1",
-                        aws_access_key_id=os.environ["OBJECT_ACCESS_KEY"],
-                        aws_secret_access_key=os.environ["OBJECT_SECRET_KEY"],
-                        config=Config(signature_version="s3v4",s3={"addressing_style":"path"},
-                                      connect_timeout=3,read_timeout=10,retries={"max_attempts":2}))
+    return boto3.client(
+        "s3",
+        endpoint_url=os.environ["OBJECT_ENDPOINT"],
+        region_name="us-east-1",
+        aws_access_key_id=os.environ["OBJECT_ACCESS_KEY"],
+        aws_secret_access_key=os.environ["OBJECT_SECRET_KEY"],
+        config=Config(
+            signature_version="s3v4",
+            s3={"addressing_style": "path"},
+            connect_timeout=3,
+            read_timeout=10,
+            retries={"max_attempts": 2},
+        ),
+    )
 
 
 def ensure_bucket() -> None:
@@ -27,5 +36,8 @@ def ensure_bucket() -> None:
         try:
             s3.create_bucket(Bucket=BUCKET)
         except ClientError as failure:
-            if failure.response["Error"]["Code"] not in ("BucketAlreadyOwnedByYou","BucketAlreadyExists"):
+            if failure.response["Error"]["Code"] not in (
+                "BucketAlreadyOwnedByYou",
+                "BucketAlreadyExists",
+            ):
                 raise

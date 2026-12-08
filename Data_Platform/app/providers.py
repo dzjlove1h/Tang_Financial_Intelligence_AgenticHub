@@ -1,4 +1,5 @@
 """Operator-side import and budget accounting for approved providers."""
+
 from datetime import datetime
 from decimal import Decimal
 from typing import Literal
@@ -58,10 +59,15 @@ def reserve(cursor, provider_id: str, endpoint: str, source_ref: str, attempt_id
     )
     usage = cursor.fetchone()
     price = policy["unit_cost"]
-    if usage["calls"] >= policy["platform_calls"] or usage["provider_calls"] >= policy["daily_calls"]:
+    if (
+        usage["calls"] >= policy["platform_calls"]
+        or usage["provider_calls"] >= policy["daily_calls"]
+    ):
         raise ProviderUnavailable("Daily call limit reached")
-    if (usage["cost"] + price > policy["platform_budget"]
-            or usage["provider_cost"] + price > policy["monthly_budget"]):
+    if (
+        usage["cost"] + price > policy["platform_budget"]
+        or usage["provider_cost"] + price > policy["monthly_budget"]
+    ):
         raise ProviderUnavailable("Monthly budget exhausted")
     cursor.execute(
         """INSERT INTO data.provider_usage_records
@@ -71,8 +77,14 @@ def reserve(cursor, provider_id: str, endpoint: str, source_ref: str, attempt_id
     )
 
 
-def settle(cursor, attempt_id: UUID, status: str, billable: bool, elapsed_ms: int,
-           request_id: str | None = None) -> None:
+def settle(
+    cursor,
+    attempt_id: UUID,
+    status: str,
+    billable: bool,
+    elapsed_ms: int,
+    request_id: str | None = None,
+) -> None:
     cursor.execute(
         """UPDATE data.provider_usage_records SET response_status=%s, is_billable=%s,
                   total_cost=CASE WHEN %s THEN unit_cost ELSE 0 END, latency_ms=%s, request_id=%s
@@ -98,25 +110,42 @@ def import_manual(cursor, item: ManualInput, attempt_id: UUID) -> str:
         return "replayed"
     provider_id = f"manual-{item.platform}"
     reserve(cursor, provider_id, "manual_import", item.source_ref, attempt_id)
-    cursor.execute("INSERT INTO data.manual_inputs (id,payload) VALUES (%s,%s)",
-                   (str(attempt_id), Json(payload)))
-    settle(cursor, attempt_id, "success", False, int((monotonic() - started) * 1000), str(attempt_id))
+    cursor.execute(
+        "INSERT INTO data.manual_inputs (id,payload) VALUES (%s,%s)",
+        (str(attempt_id), Json(payload)),
+    )
+    settle(
+        cursor, attempt_id, "success", False, int((monotonic() - started) * 1000), str(attempt_id)
+    )
     cursor.execute("UPDATE data.providers SET health_checked_at=now() WHERE id=%s", (provider_id,))
     return "staged"
 
 
-def configure_limits(cursor, kind: str, name: str, calls: int, budget: Decimal, enabled: bool | None) -> dict:
+def configure_limits(
+    cursor, kind: str, name: str, calls: int, budget: Decimal, enabled: bool | None
+) -> dict:
     """Apply operating limits to an already registered capability inside one transaction."""
-    if calls < 0 or calls > 2147483647 or not budget.is_finite() or not 0 <= budget < 10_000_000_000:
+    if (
+        calls < 0
+        or calls > 2147483647
+        or not budget.is_finite()
+        or not 0 <= budget < 10_000_000_000
+    ):
         raise ValueError("Supply non-negative daily calls and a finite monthly budget")
     if budget != budget.quantize(Decimal("0.000001")):
         raise ValueError("Budget supports up to six decimal places")
     if kind == "platform" and enabled is None:
-        cursor.execute("""UPDATE data.platform_limits SET daily_calls=%s, monthly_budget=%s WHERE platform=%s
-                          RETURNING platform, daily_calls, monthly_budget, currency""", (calls, budget, name))
+        cursor.execute(
+            """UPDATE data.platform_limits SET daily_calls=%s, monthly_budget=%s WHERE platform=%s
+                          RETURNING platform, daily_calls, monthly_budget, currency""",
+            (calls, budget, name),
+        )
     elif kind == "provider":
-        cursor.execute("""UPDATE data.providers SET daily_calls=%s, monthly_budget=%s, enabled=coalesce(%s,enabled)
-                          WHERE id=%s RETURNING id, daily_calls, monthly_budget, enabled""", (calls, budget, enabled, name))
+        cursor.execute(
+            """UPDATE data.providers SET daily_calls=%s, monthly_budget=%s, enabled=coalesce(%s,enabled)
+                          WHERE id=%s RETURNING id, daily_calls, monthly_budget, enabled""",
+            (calls, budget, enabled, name),
+        )
     else:
         raise ValueError("Only a provider can be enabled or disabled")
     result = cursor.fetchone()

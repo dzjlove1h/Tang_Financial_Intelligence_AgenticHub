@@ -1,4 +1,5 @@
 """Local operator entry point; use via docker compose exec -T api."""
+
 import argparse
 import json
 import sys
@@ -15,7 +16,9 @@ def main() -> None:
     command = commands.add_parser("import", help="Stage one authorized JSON document from stdin")
     command.add_argument("--id", type=UUID, required=True, help="Stable import operation UUID")
     commands.add_parser("usage", help="Show provider and platform monthly budgets in UTC")
-    limits = commands.add_parser("limits", help="Set limits for an existing local provider or platform")
+    limits = commands.add_parser(
+        "limits", help="Set limits for an existing local provider or platform"
+    )
     limits.add_argument("kind", choices=("provider", "platform"))
     limits.add_argument("name")
     limits.add_argument("--daily-calls", type=int, required=True)
@@ -28,7 +31,14 @@ def main() -> None:
             result = {"id": str(args.id), "status": import_manual(cursor, item, args.id)}
         elif args.command == "limits":
             try:
-                result = configure_limits(cursor, args.kind, args.name, args.daily_calls, args.monthly_budget, args.enabled)
+                result = configure_limits(
+                    cursor,
+                    args.kind,
+                    args.name,
+                    args.daily_calls,
+                    args.monthly_budget,
+                    args.enabled,
+                )
             except ValueError as error:
                 parser.error(str(error))
         else:
@@ -43,9 +53,14 @@ def main() -> None:
                          sum(u.spent) OVER (PARTITION BY u.platform) AS platform_spent
                     FROM usage u JOIN data.platform_limits l USING(platform) ORDER BY u.id"""
             )
-            result = [dict(row, status=budget_status(row["spent"],row["monthly_budget"]),
-                           platform_status=budget_status(row["platform_spent"],row["platform_budget"]))
-                      for row in cursor.fetchall()]
+            result = [
+                dict(
+                    row,
+                    status=budget_status(row["spent"], row["monthly_budget"]),
+                    platform_status=budget_status(row["platform_spent"], row["platform_budget"]),
+                )
+                for row in cursor.fetchall()
+            ]
     print(json.dumps(result, ensure_ascii=False, default=str))
 
 

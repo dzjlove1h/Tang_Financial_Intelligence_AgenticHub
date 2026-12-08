@@ -1,8 +1,8 @@
 """Permission-scoped reads of canonical content and immutable versions."""
+
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
 
 from .auth import CurrentActor
 from .db import database
@@ -14,8 +14,13 @@ VISIBILITY = """EXISTS (SELECT 1 FROM data.source_contents l JOIN data.sources s
 
 
 @router.get("")
-def search(actor: CurrentActor, query: str = "", platform: str | None = None,
-           cursor: UUID | None = None, limit: int = Query(default=30, ge=1, le=100)) -> dict:
+def search(
+    actor: CurrentActor,
+    query: str = "",
+    platform: str | None = None,
+    cursor: UUID | None = None,
+    limit: int = Query(default=30, ge=1, le=100),
+) -> dict:
     with database() as db:
         db.execute(
             f"""SELECT c.id,c.platform,c.title,c.version,c.source_url,c.author_name,c.published_at
@@ -29,10 +34,27 @@ def search(actor: CurrentActor, query: str = "", platform: str | None = None,
                      WHERE p.id=%s AND EXISTS(SELECT 1 FROM data.source_contents sc JOIN data.sources s ON s.id=sc.source_id
                           WHERE sc.content_id=p.id AND s.org_id=%s AND (s.scope='organization' OR s.owner_id=%s))))
                 ORDER BY coalesce(c.published_at,c.collected_at) DESC,c.id DESC LIMIT %s""",
-            (actor.org_id,actor.user_id,platform,platform,query,query,query,query,str(cursor) if cursor else None,
-             str(cursor) if cursor else None,actor.org_id,actor.user_id,limit+1))
+            (
+                actor.org_id,
+                actor.user_id,
+                platform,
+                platform,
+                query,
+                query,
+                query,
+                query,
+                str(cursor) if cursor else None,
+                str(cursor) if cursor else None,
+                actor.org_id,
+                actor.user_id,
+                limit + 1,
+            ),
+        )
         rows = db.fetchall()
-    return {"items":rows[:limit],"next_cursor":rows[limit-1]["id"] if len(rows)>limit else None}
+    return {
+        "items": rows[:limit],
+        "next_cursor": rows[limit - 1]["id"] if len(rows) > limit else None,
+    }
 
 
 @router.get("/{content_id}")
@@ -50,10 +72,15 @@ def read(content_id: UUID, actor: CurrentActor, version: int | None = None) -> d
                           ORDER BY r.created_at DESC LIMIT 1),'unprocessed') AS summary_status FROM data.contents c
                 JOIN data.content_versions v ON v.content_id=c.id AND v.version=coalesce(%s,c.version)
                 WHERE c.id=%s AND c.status='active' AND {VISIBILITY}""",
-            (version,str(content_id),actor.org_id,actor.user_id))
+            (version, str(content_id), actor.org_id, actor.user_id),
+        )
         row = db.fetchone()
         if not row:
-            raise HTTPException(404,"Content not found")
+            raise HTTPException(404, "Content not found")
     doc = row.pop("snapshot")
-    paragraphs = [{"id":f"p{i}","text":text} for i,text in enumerate(doc["body_text"].splitlines(),1) if text]
-    return {**row,**doc,"paragraphs":paragraphs}
+    paragraphs = [
+        {"id": f"p{i}", "text": text}
+        for i, text in enumerate(doc["body_text"].splitlines(), 1)
+        if text
+    ]
+    return {**row, **doc, "paragraphs": paragraphs}

@@ -36,8 +36,10 @@ def visible_source(cursor, actor: Actor, source_id: UUID, *, write: bool = False
 
 
 def record(cursor, actor: Actor, source_id: str, action: str) -> None:
-    cursor.execute("INSERT INTO data.source_actions(source_id,actor_id,action) VALUES (%s,%s,%s)",
-                   (source_id, actor.user_id, action))
+    cursor.execute(
+        "INSERT INTO data.source_actions(source_id,actor_id,action) VALUES (%s,%s,%s)",
+        (source_id, actor.user_id, action),
+    )
 
 
 def ensure_source(cursor, actor: Actor, account_id: str, scope: Scope, platform: str) -> str:
@@ -51,7 +53,9 @@ def ensure_source(cursor, actor: Actor, account_id: str, scope: Scope, platform:
     source_id = cursor.fetchone()["id"]
     cursor.execute(
         """INSERT INTO data.collection_configs(source_id,provider_id) VALUES (%s,%s)
-           ON CONFLICT(source_id) DO NOTHING""", (source_id, f"manual-{platform}"))
+           ON CONFLICT(source_id) DO NOTHING""",
+        (source_id, f"manual-{platform}"),
+    )
     return source_id
 
 
@@ -73,13 +77,24 @@ def add_source(cursor, actor: Actor, item: SourceInput) -> str:
         """INSERT INTO data.source_accounts(platform,candidate_key,display_name,handle,home_url)
            VALUES (%s,%s,%s,%s,%s) ON CONFLICT(platform,candidate_key)
            DO UPDATE SET candidate_key=excluded.candidate_key RETURNING id""",
-        (item.platform, key, item.display_name, item.handle, str(item.home_url) if item.home_url else None),
+        (
+            item.platform,
+            key,
+            item.display_name,
+            item.handle,
+            str(item.home_url) if item.home_url else None,
+        ),
     )
     source_id = ensure_source(cursor, actor, cursor.fetchone()["id"], item.scope, item.platform)
-    cursor.execute("INSERT INTO data.source_subscriptions(org_id,user_id,source_id) VALUES (%s,%s,%s) "
-                   "ON CONFLICT DO NOTHING", (actor.org_id, actor.user_id, source_id))
-    cursor.execute("UPDATE data.sources SET display_label=coalesce(display_label,%s) WHERE id=%s",
-                   (item.display_name,source_id))
+    cursor.execute(
+        "INSERT INTO data.source_subscriptions(org_id,user_id,source_id) VALUES (%s,%s,%s) "
+        "ON CONFLICT DO NOTHING",
+        (actor.org_id, actor.user_id, source_id),
+    )
+    cursor.execute(
+        "UPDATE data.sources SET display_label=coalesce(display_label,%s) WHERE id=%s",
+        (item.display_name, source_id),
+    )
     record(cursor, actor, source_id, "add")
     return source_id
 
@@ -105,30 +120,42 @@ def list_sources(actor: CurrentActor) -> list[dict]:
                  LEFT JOIN LATERAL (SELECT r.id,r.status FROM data.collection_runs r WHERE r.config_id=c.id
                                     ORDER BY r.started_at DESC LIMIT 1) lr ON true
                 WHERE s.org_id=%s AND (s.scope='organization' OR s.owner_id=%s)
-                ORDER BY s.created_at,s.id""", (actor.user_id, actor.org_id, actor.user_id))
+                ORDER BY s.created_at,s.id""",
+            (actor.user_id, actor.org_id, actor.user_id),
+        )
         return cursor.fetchall()
 
 
 @router.post("/sources/{source_id}/actions/{action}")
-def act(source_id: UUID, action: Literal["subscribe","unsubscribe","pause","resume","archive","request-delete"],
-        actor: CurrentActor) -> dict:
+def act(
+    source_id: UUID,
+    action: Literal["subscribe", "unsubscribe", "pause", "resume", "archive", "request-delete"],
+    actor: CurrentActor,
+) -> dict:
     with database() as cursor:
         write = action not in ("subscribe", "unsubscribe")
         source = visible_source(cursor, actor, source_id, write=write)
         sid = str(source_id)
         if action == "subscribe":
-            cursor.execute("INSERT INTO data.source_subscriptions(org_id,user_id,source_id) VALUES (%s,%s,%s) "
-                           "ON CONFLICT DO NOTHING", (actor.org_id, actor.user_id, sid))
+            cursor.execute(
+                "INSERT INTO data.source_subscriptions(org_id,user_id,source_id) VALUES (%s,%s,%s) "
+                "ON CONFLICT DO NOTHING",
+                (actor.org_id, actor.user_id, sid),
+            )
         elif action == "unsubscribe":
-            cursor.execute("DELETE FROM data.source_subscriptions WHERE source_id=%s AND user_id=%s",
-                           (sid, actor.user_id))
+            cursor.execute(
+                "DELETE FROM data.source_subscriptions WHERE source_id=%s AND user_id=%s",
+                (sid, actor.user_id),
+            )
         elif action != "request-delete":
-            state = {"pause":"paused", "resume":"active", "archive":"archived"}[action]
+            state = {"pause": "paused", "resume": "active", "archive": "archived"}[action]
             if source["business_status"] == "archived" and state != "archived":
                 raise HTTPException(409, "Archived source requires review")
-            cursor.execute("UPDATE data.sources SET business_status=%s WHERE id=%s", (state,sid))
-            cursor.execute("UPDATE data.collection_configs SET enabled=%s WHERE source_id=%s",
-                           (state == "active" and source["access_status"] == "validated", sid))
+            cursor.execute("UPDATE data.sources SET business_status=%s WHERE id=%s", (state, sid))
+            cursor.execute(
+                "UPDATE data.collection_configs SET enabled=%s WHERE source_id=%s",
+                (state == "active" and source["access_status"] == "validated", sid),
+            )
         record(cursor, actor, sid, action)
         return {"status": "review_requested" if action == "request-delete" else "ok"}
 
@@ -142,19 +169,25 @@ def request_promotion(source_id: UUID, actor: CurrentActor) -> dict:
         cursor.execute(
             """INSERT INTO data.source_promotion_requests(source_id,requested_by) VALUES (%s,%s)
                ON CONFLICT (source_id) WHERE decision='pending' DO UPDATE SET source_id=excluded.source_id
-               RETURNING id""", (str(source_id), actor.user_id))
+               RETURNING id""",
+            (str(source_id), actor.user_id),
+        )
         return dict(cursor.fetchone())
 
 
 @router.post("/promotions/{request_id}/{decision}")
-def review(request_id: UUID, decision: Literal["approved","rejected"], actor: CurrentActor) -> dict:
+def review(
+    request_id: UUID, decision: Literal["approved", "rejected"], actor: CurrentActor
+) -> dict:
     if actor.role != "admin":
         raise HTTPException(403, "Administrator required")
     with database() as cursor:
         cursor.execute(
             """SELECT r.*,s.account_id,a.platform FROM data.source_promotion_requests r
                JOIN data.sources s ON s.id=r.source_id JOIN data.source_accounts a ON a.id=s.account_id
-               WHERE r.id=%s AND s.org_id=%s FOR UPDATE OF r""", (str(request_id), actor.org_id))
+               WHERE r.id=%s AND s.org_id=%s FOR UPDATE OF r""",
+            (str(request_id), actor.org_id),
+        )
         row = cursor.fetchone()
         if not row:
             raise HTTPException(404, "Request not found")
@@ -164,9 +197,13 @@ def review(request_id: UUID, decision: Literal["approved","rejected"], actor: Cu
             return {"decision": decision, "public_source_id": row["public_source_id"]}
         public = None
         if decision == "approved":
-            public = ensure_source(cursor, actor, row["account_id"], "organization", row["platform"])
+            public = ensure_source(
+                cursor, actor, row["account_id"], "organization", row["platform"]
+            )
         cursor.execute(
             """UPDATE data.source_promotion_requests SET reviewed_by=%s,reviewed_at=now(),decision=%s,
-               public_source_id=%s WHERE id=%s""", (actor.user_id, decision, public, str(request_id)))
+               public_source_id=%s WHERE id=%s""",
+            (actor.user_id, decision, public, str(request_id)),
+        )
         record(cursor, actor, row["source_id"], "promotion_" + decision)
         return {"decision": decision, "public_source_id": public}

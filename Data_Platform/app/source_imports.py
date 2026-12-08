@@ -36,9 +36,17 @@ def read_rows(filename: str, raw: bytes) -> list[dict]:
         rows = []
         for name, group in doc["平台"].items():
             for record in group["账号"]:
-                rows.append({"platform": PLATFORMS[name], "original_name": record.get("博主名称")
-                             or record.get("公众号名称") or record.get("用户名"),
-                             "handle": record.get("用户名") or record.get("小红书号") or record.get("账号标识")})
+                rows.append(
+                    {
+                        "platform": PLATFORMS[name],
+                        "original_name": record.get("博主名称")
+                        or record.get("公众号名称")
+                        or record.get("用户名"),
+                        "handle": record.get("用户名")
+                        or record.get("小红书号")
+                        or record.get("账号标识"),
+                    }
+                )
         return rows
     if ext == "xlsx":
         with ZipFile(BytesIO(raw)) as archive:
@@ -71,7 +79,15 @@ def import_file(mode: str, upload: ImportFile, actor: CurrentActor) -> dict:
     try:
         raw = base64.b64decode(upload.base64_data, validate=True)
         rows = read_rows(upload.filename, raw)
-    except (ValueError, KeyError, TypeError, AttributeError, IndexError, BadZipFile, OSError) as error:
+    except (
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        IndexError,
+        BadZipFile,
+        OSError,
+    ) as error:
         raise HTTPException(422, "Invalid file or missing header") from error
     if not 0 < len(rows) <= 2000:
         raise HTTPException(422, "Choose a file with 1 to 2000 records")
@@ -84,9 +100,14 @@ def import_file(mode: str, upload: ImportFile, actor: CurrentActor) -> dict:
             entry = {"row": number, "name": label, "action": "new", "source_id": None}
             result.append(entry)
             try:
-                item = SourceInput(platform=row.get("platform"), display_name=label,
-                                   handle=row.get("handle") or None, home_url=row.get("home_url") or None,
-                                   scope=upload.scope, import_key=uuid5(NAMESPACE_URL, f"{digest}/{number}"))
+                item = SourceInput(
+                    platform=row.get("platform"),
+                    display_name=label,
+                    handle=row.get("handle") or None,
+                    home_url=row.get("home_url") or None,
+                    scope=upload.scope,
+                    import_key=uuid5(NAMESPACE_URL, f"{digest}/{number}"),
+                )
                 if row.get("scope") and row["scope"] != upload.scope:
                     raise ValueError("Row scope differs from selected scope")
             except (ValidationError, ValueError) as error:
@@ -102,15 +123,18 @@ def import_file(mode: str, upload: ImportFile, actor: CurrentActor) -> dict:
                 """SELECT s.id FROM data.source_accounts a JOIN data.sources s ON s.account_id=a.id
                     WHERE a.platform=%s AND a.candidate_key=%s AND s.org_id=%s AND s.scope=%s
                       AND (s.scope='organization' OR s.owner_id=%s)""",
-                (item.platform, key, actor.org_id, item.scope, actor.user_id))
+                (item.platform, key, actor.org_id, item.scope, actor.user_id),
+            )
             existing = cursor.fetchone()
             if existing:
                 entry.update(action="existing", source_id=existing["id"])
             elif mode == "confirm":
                 sid = add_source(cursor, actor, item)
                 tags = [s.strip() for s in str(row.get("tags") or "").split("|") if s.strip()]
-                cursor.execute("UPDATE data.sources SET category=%s,tags=%s WHERE id=%s",
-                               (row.get("category") or "其他", tags, sid))
+                cursor.execute(
+                    "UPDATE data.sources SET category=%s,tags=%s WHERE id=%s",
+                    (row.get("category") or "其他", tags, sid),
+                )
                 entry.update(action="imported", source_id=sid)
     return {"mode": mode, "rows": result}
 
@@ -125,15 +149,17 @@ class SourceEdit(BaseModel):
 def edit(source_id: UUID, changes: SourceEdit, actor: CurrentActor) -> dict:
     with database() as cursor:
         visible_source(cursor, actor, source_id, write=True)
-        cursor.execute("""UPDATE data.sources SET display_label=coalesce(%s,display_label),
+        cursor.execute(
+            """UPDATE data.sources SET display_label=coalesce(%s,display_label),
                        category=coalesce(%s,category),tags=coalesce(%s,tags) WHERE id=%s""",
-                       (changes.display_name, changes.category, changes.tags, str(source_id)))
-    return {"status":"saved"}
+            (changes.display_name, changes.category, changes.tags, str(source_id)),
+        )
+    return {"status": "saved"}
 
 
 class BatchCategory(BaseModel):
-    ids: list[UUID] = Field(min_length=1,max_length=2000)
-    category: str = Field(min_length=1,max_length=120)
+    ids: list[UUID] = Field(min_length=1, max_length=2000)
+    category: str = Field(min_length=1, max_length=120)
 
 
 @router.post("/source-categories/batch")
@@ -141,5 +167,7 @@ def categorize(items: BatchCategory, actor: CurrentActor) -> dict:
     with database() as cursor:
         for sid in sorted(set(items.ids)):
             visible_source(cursor, actor, sid, write=True)
-            cursor.execute("UPDATE data.sources SET category=%s WHERE id=%s", (items.category,str(sid)))
-    return {"updated":len(set(items.ids))}
+            cursor.execute(
+                "UPDATE data.sources SET category=%s WHERE id=%s", (items.category, str(sid))
+            )
+    return {"updated": len(set(items.ids))}

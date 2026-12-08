@@ -18,12 +18,16 @@ class Actor:
 bearer = HTTPBearer(auto_error=False)
 
 
-def current_actor(credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]) -> Actor:
+def current_actor(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> Actor:
     if credentials is None:
         raise HTTPException(401, "Login required")
     digest = sha256(credentials.credentials.encode()).hexdigest()
     with database() as cursor:
-        cursor.execute("SELECT org_id,user_id,role FROM identity.memberships WHERE key_hash=%s", (digest,))
+        cursor.execute(
+            "SELECT org_id,user_id,role FROM identity.memberships WHERE key_hash=%s", (digest,)
+        )
         row = cursor.fetchone()
     if row is None:
         raise HTTPException(401, "Invalid credentials")

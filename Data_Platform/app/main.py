@@ -1,26 +1,27 @@
+from pathlib import Path
+
 import psycopg2
 from fastapi import FastAPI, HTTPException
-
-from .db import database
-from .sources import router as sources_router
-from .source_imports import router as imports_router
-from .ingestion import router as ingestion_router
-from .contents import router as contents_router
-from .scheduling import router as scheduling_router
-from .run_history import router as history_router
-from .monitoring import router as monitoring_router
-from .storage import router as storage_router
-from .enrichment import router as enrichment_router
-from .offline_imports import router as offline_imports_router
-from .media import router as media_router
-from .anchors import router as anchors_router
-from .events import router as events_router
-from .speech import router as speech_router
-from .references import router as references_router
-from .agent_tools import router as agent_tools_router
-from .http_errors import install_error_contract
 from fastapi.staticfiles import StaticFiles
-from pathlib import Path
+
+from .agent_tools import router as agent_tools_router
+from .anchors import router as anchors_router
+from .contents import router as contents_router
+from .db import database
+from .enrichment import router as enrichment_router
+from .events import router as events_router
+from .http_errors import install_error_contract
+from .ingestion import router as ingestion_router
+from .media import router as media_router
+from .monitoring import router as monitoring_router
+from .offline_imports import router as offline_imports_router
+from .references import router as references_router
+from .run_history import router as history_router
+from .scheduling import router as scheduling_router
+from .source_imports import router as imports_router
+from .sources import router as sources_router
+from .speech import router as speech_router
+from .storage import router as storage_router
 
 app = FastAPI(title="Tang Data Platform", version="0.1")
 install_error_contract(app)

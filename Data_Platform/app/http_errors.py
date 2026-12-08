@@ -1,4 +1,5 @@
 """Request identifiers and the v1 error contract, including FastAPI's detail field."""
+
 import logging
 from contextvars import ContextVar
 from http import HTTPStatus
@@ -14,9 +15,14 @@ request_id: ContextVar[str | None] = ContextVar("request_id", default=None)
 
 def error_response(status: int, message: str, detail, headers=None) -> JSONResponse:
     return JSONResponse(
-        {"code": HTTPStatus(status).name.lower(), "message": message, "detail": detail,
-         "request_id": request_id.get()},
-        status_code=status, headers=headers,
+        {
+            "code": HTTPStatus(status).name.lower(),
+            "message": message,
+            "detail": detail,
+            "request_id": request_id.get(),
+        },
+        status_code=status,
+        headers=headers,
     )
 
 
@@ -29,7 +35,9 @@ def install_error_contract(app: FastAPI) -> None:
             try:
                 response = await call_next(request)
             except Exception as error:
-                logging.getLogger(__name__).error("Request %s failed with %s", identifier, type(error).__name__)
+                logging.getLogger(__name__).error(
+                    "Request %s failed with %s", identifier, type(error).__name__
+                )
                 response = error_response(500, "Internal server error", "Internal server error")
             response.headers["X-Request-ID"] = identifier
             return response
@@ -42,5 +50,5 @@ def install_error_contract(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, error: RequestValidationError):
-        details = [{k: issue[k] for k in ("loc","msg","type")} for issue in error.errors()]
+        details = [{k: issue[k] for k in ("loc", "msg", "type")} for issue in error.errors()]
         return error_response(422, "Invalid request", details)
