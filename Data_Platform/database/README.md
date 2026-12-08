@@ -20,3 +20,4 @@
 | 013 | [来源引文许可、版本摘录快照与撤回记录](migrations/013_reference_grants.sql) | tests/check-references.ps1 |
 | 014 | [记录成员工具调用及请求 ID](migrations/014_agent_tool_calls.sql) | tests/check-tools.ps1 |
 | 015 | [可选向量产物的输入、段落与模型版本](migrations/015_embedding_versions.sql) | 当前为预留表，应用角色无读写权限，启用前单独授权 |
+| 016 | [调用费用的账单依据和确认时间](migrations/016_usage_settlement.sql) | 011/budget、011/billing；历史调用继续使用原有计费状态 |

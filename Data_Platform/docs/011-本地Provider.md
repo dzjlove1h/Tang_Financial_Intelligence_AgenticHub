@@ -40,3 +40,15 @@ POST /v1/sources/{source_id}/imports/normalized 可接收最多 100 条已获准
 两个适配器均先核对账号，再列出页内内容 ID 并按 ID 取详情。相同来源、operation_id 和内容 ID 在两种格式间共用幂等键。等价内容返回 replayed，冲突内容返回 409。合法修订使用新的 operation_id，经 sync 生成同一文章的新版本。两种格式均处理本地文件；远端权限、游标和供应商收费另需验证。
 
 2026-12-08，增量用例 011/export 实测 X 时间线换为 normalized 后原两条均重放，更正一条生成版本 2，文章总数仍为 2；另验证微信来源导入、错源整页拒绝，以及其他成员访问私有来源返回 404。
+
+### 确认调用费用
+
+本机运维命令可按 attempt_id 录入供应商账单上的实际金额、原币种与账单行号。例如，在 PowerShell 设置实际的 $attempt 和 $reference 后执行：
+
+```powershell
+docker compose exec -T api python -m app.operator reconcile-charge --attempt-id $attempt --amount 0.75 --currency CNY --reference $reference
+```
+
+账单确认保留原单位价格、请求状态和耗时，金额为零会释放预留。相同依据及金额可安全重放；不同金额、不同依据或币种不匹配时返回错误。若供应商收费高于预留，按实录入，后续请求按剩余预算判断。usage 中 spent 表示总占用，confirmed_cost 与 reserved_cost 分别列出已知费用及待确认金额。
+
+2026-12-08，仅执行 011 的 budget、billing 增量用例。使用本地样例验证超时保留额度、免收释放、预留 2 元确认 0.75 元、重复确认、拒绝冲突、迟到的响应保留已对账金额，以及私有来源费用隔离。真实供应商账单待验。

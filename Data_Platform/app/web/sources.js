@@ -114,7 +114,7 @@ $("monitor").ontoggle = async()=>{
     area.append(element("p","重复无变化详情占比 "+percent(data.quality.unchanged_detail_ratio)+" · 最近入库 "+(data.quality.freshest_collected_at || "暂无记录")));
     area.append(element("p","AI 加工成功率 "+percent(data.quality.ai_success_ratio)));
     for (const row of data.runs) area.append(element("p",row.status+" · "+row.runs+" 个任务 · 发现 "+row.discovered+" 条"));
-    for (const row of data.costs) area.append(element("p",row.platform+" / "+row.provider_id+" / "+row.endpoint+" · "+row.calls+" 次 · "+row.cost+" "+row.currency));
+    for (const row of data.costs) area.append(element("p",row.platform+" / "+row.provider_id+" / "+row.endpoint+" · "+row.calls+" 次 · 确认 "+row.confirmed_cost+" "+row.currency+" · 待确认预留 "+row.reserved_cost+" "+row.currency));
     for (const row of data.recent_errors) area.append(element("p","运行 "+row.id+" · "+row.status+" · "+row.error_reason));
   } catch (error) { area.textContent=error.message; }
 };

@@ -7,7 +7,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from .db import database
-from .providers import ManualInput, budget_status, configure_limits, import_manual
+from .providers import ManualInput, budget_status, configure_limits, import_manual, reconcile_charge
 
 
 def main() -> None:
@@ -24,11 +24,25 @@ def main() -> None:
     limits.add_argument("--daily-calls", type=int, required=True)
     limits.add_argument("--monthly-budget", type=Decimal, required=True)
     limits.add_argument("--enabled", action=argparse.BooleanOptionalAction)
+    statement = commands.add_parser(
+        "reconcile-charge", help="Confirm one request charge from a provider statement"
+    )
+    statement.add_argument("--attempt-id", type=UUID, required=True)
+    statement.add_argument("--amount", type=Decimal, required=True)
+    statement.add_argument("--currency", required=True)
+    statement.add_argument("--reference", required=True)
     args = parser.parse_args()
     with database() as cursor:
         if args.command == "import":
             item = ManualInput.model_validate_json(sys.stdin.read())
             result = {"id": str(args.id), "status": import_manual(cursor, item, args.id)}
+        elif args.command == "reconcile-charge":
+            try:
+                result = reconcile_charge(
+                    cursor, args.attempt_id, args.amount, args.currency, args.reference
+                )
+            except ValueError as error:
+                parser.error(str(error))
         elif args.command == "limits":
             try:
                 result = configure_limits(
@@ -45,7 +59,9 @@ def main() -> None:
             cursor.execute(
                 """WITH usage AS (
                     SELECT p.id,p.platform,p.enabled,p.monthly_budget,
-                           count(u.attempt_id) AS calls,coalesce(sum(u.total_cost),0) AS spent
+                           count(u.attempt_id) AS calls,coalesce(sum(u.total_cost),0) AS spent,
+                           coalesce(sum(u.total_cost) FILTER (WHERE u.is_billable IS NULL),0) AS reserved_cost,
+                           coalesce(sum(u.total_cost) FILTER (WHERE u.is_billable IS NOT NULL),0) AS confirmed_cost
                       FROM data.providers p LEFT JOIN data.provider_usage_records u
                         ON u.provider_id=p.id AND u.request_time>=date_trunc('month',now(),'UTC')
                      GROUP BY p.id

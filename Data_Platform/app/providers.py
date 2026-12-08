@@ -81,18 +81,65 @@ def settle(
     cursor,
     attempt_id: UUID,
     status: str,
-    billable: bool,
+    billable: bool | None,
     elapsed_ms: int,
     request_id: str | None = None,
 ) -> None:
+    """Record the transport outcome. Unknown billing retains its original reservation."""
+    if not status.strip() or status == "reserved":
+        raise ValueError("A completed transport outcome is required")
     cursor.execute(
-        """UPDATE data.provider_usage_records SET response_status=%s, is_billable=%s,
-                  total_cost=CASE WHEN %s THEN unit_cost ELSE 0 END, latency_ms=%s, request_id=%s
+        """UPDATE data.provider_usage_records SET response_status=%s,
+                  is_billable=CASE WHEN reconciled_at IS NULL THEN %s ELSE is_billable END,
+                  total_cost=CASE WHEN reconciled_at IS NOT NULL THEN total_cost
+                                  WHEN %s IS FALSE THEN 0 ELSE unit_cost END,
+                  latency_ms=%s, request_id=%s
             WHERE attempt_id=%s AND response_status='reserved'""",
         (status, billable, billable, elapsed_ms, request_id, str(attempt_id)),
     )
     if cursor.rowcount != 1:
         raise ValueError("Unknown or already settled attempt")
+
+
+def reconcile_charge(
+    cursor, attempt_id: UUID, amount: Decimal, currency: str, reference: str
+) -> dict:
+    """Apply a provider statement in the call's original currency, once per attempt."""
+    currency = currency.strip().upper()
+    reference = reference.strip()
+    if (
+        not amount.is_finite()
+        or not 0 <= amount < 10_000_000_000
+        or amount != amount.quantize(Decimal("0.000001"))
+    ):
+        raise ValueError("Supply a non-negative charge with at most six decimal places")
+    if not 1 <= len(reference) <= 500:
+        raise ValueError("Supply a statement reference of at most 500 characters")
+    cursor.execute(
+        """SELECT u.currency,u.total_cost,u.billing_reference,u.reconciled_at
+             FROM data.provider_usage_records u JOIN data.providers p ON p.id=u.provider_id
+             JOIN data.platform_limits l ON l.platform=p.platform
+            WHERE u.attempt_id=%s FOR UPDATE OF l,p,u""",
+        (str(attempt_id),),
+    )
+    row = cursor.fetchone()
+    if not row or row["currency"] != currency:
+        raise ValueError("Unknown attempt or currency mismatch")
+    if row["reconciled_at"]:
+        if row["total_cost"] != amount or row["billing_reference"] != reference:
+            raise ValueError("Attempt already reconciled with a different charge or reference")
+    else:
+        cursor.execute(
+            """UPDATE data.provider_usage_records SET total_cost=%s, is_billable=%s,
+                      billing_reference=%s,reconciled_at=clock_timestamp() WHERE attempt_id=%s""",
+            (amount, amount > 0, reference, str(attempt_id)),
+        )
+    return {
+        "attempt_id": str(attempt_id),
+        "amount": amount,
+        "currency": currency,
+        "replayed": bool(row["reconciled_at"]),
+    }
 
 
 def import_manual(cursor, item: ManualInput, attempt_id: UUID) -> str:
@@ -155,7 +202,7 @@ def configure_limits(
 
 
 def budget_status(spent: Decimal, budget: Decimal) -> str:
-    if budget and spent >= budget:
+    if spent > 0 and spent >= budget:
         return "exhausted"
     if budget and spent >= budget * Decimal("0.8"):
         return "warning"

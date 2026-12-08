@@ -7,7 +7,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $casesByFeature = @{
-    '003'='schema'; '010'='foundation'; '011'=@('budget','export')
+    '003'='schema'; '010'='foundation'; '011'=@('budget','export','billing')
     '012'='sources'; '013'='management'; '014'='ingestion'; '015'='schedule'
     '016'='recovery'; '017'='ingestion'; '018'='storage'; '020'=@('summary','media')
     '021'='anchors'; '022'='speech'; '023'='references'; '025'='tools'

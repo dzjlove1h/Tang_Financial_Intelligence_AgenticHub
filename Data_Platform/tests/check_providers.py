@@ -10,6 +10,7 @@ from app.providers import (
     budget_status,
     configure_limits,
     import_manual,
+    reconcile_charge,
     reserve,
     settle,
 )
@@ -67,8 +68,39 @@ try:
         cursor.execute("UPDATE data.providers SET monthly_budget=1 WHERE id='manual-x'")
         billable = uuid4()
         reserve(cursor, "manual-x", "manual_import", "sample", billable)
-        settle(cursor, billable, "error", True, 4, "local-test")
+        settle(cursor, billable, "timeout", None, 4, "local-test")
         expect_unavailable(cursor, "manual-x")
+        cursor.execute(
+            "SELECT is_billable,total_cost,response_status FROM data.provider_usage_records WHERE attempt_id=%s",
+            (str(billable),),
+        )
+        row = cursor.fetchone()
+        assert (
+            row["is_billable"] is None
+            and row["total_cost"] == 1
+            and row["response_status"] == "timeout"
+        )
+        reconcile_charge(cursor, billable, Decimal("0"), "CNY", "fixture-free")
+        charged = uuid4()
+        reserve(cursor, "manual-x", "manual_import", "sample", charged)
+        settle(cursor, charged, "error", True, 5, "fixture-error")
+        expect_unavailable(cursor, "manual-x")
+        # A response may arrive after an invoice was imported for an interrupted request.
+        configure_limits(cursor, "provider", "manual-x", 1000, Decimal("3"), True)
+        late = uuid4()
+        reserve(cursor, "manual-x", "manual_import", "sample", late)
+        reconcile_charge(cursor, late, Decimal("0.4"), "CNY", "fixture-late")
+        settle(cursor, late, "error", False, 9, "late-error")
+        cursor.execute(
+            "SELECT is_billable,total_cost,response_status FROM data.provider_usage_records WHERE attempt_id=%s",
+            (str(late),),
+        )
+        late_row = cursor.fetchone()
+        assert (
+            late_row["is_billable"]
+            and late_row["total_cost"] == Decimal("0.4")
+            and late_row["response_status"] == "error"
+        )
         cursor.execute(
             "UPDATE data.providers SET monthly_budget=10, daily_calls=0 WHERE id='manual-x'"
         )

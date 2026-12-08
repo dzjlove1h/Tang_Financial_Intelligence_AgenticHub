@@ -66,6 +66,8 @@ def overview(actor: CurrentActor) -> dict:
             VISIBLE
             + """SELECT p.platform,u.provider_id,u.endpoint,u.source_ref,u.currency,
             count(*) AS calls,sum(u.total_cost) AS cost,count(*) FILTER(WHERE u.is_billable) AS billable,
+            coalesce(sum(u.total_cost) FILTER(WHERE u.is_billable IS NULL),0) AS reserved_cost,
+            coalesce(sum(u.total_cost) FILTER(WHERE u.is_billable IS NOT NULL),0) AS confirmed_cost,
             count(*) FILTER(WHERE u.is_billable IS NULL) AS awaiting_settlement,
             sum(u.total_cost)/nullif((SELECT count(*) FROM data.source_contents l
              WHERE l.source_id::text=u.source_ref),0) AS endpoint_cost_per_stored_item
