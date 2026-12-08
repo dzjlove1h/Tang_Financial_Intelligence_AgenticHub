@@ -7,6 +7,7 @@ from .source_imports import router as imports_router
 from .ingestion import router as ingestion_router
 from .contents import router as contents_router
 from .scheduling import router as scheduling_router
+from .run_history import router as history_router
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 
@@ -16,6 +17,7 @@ app.include_router(imports_router)
 app.include_router(ingestion_router)
 app.include_router(contents_router)
 app.include_router(scheduling_router)
+app.include_router(history_router)
 
 
 @app.get("/health")

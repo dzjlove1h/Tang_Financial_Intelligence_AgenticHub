@@ -92,7 +92,25 @@ def claim() -> dict | None:
         return row
 
 
+def resume_due_run() -> bool:
+    with database() as cursor:
+        cursor.execute(
+            """SELECT r.operation_id,s.id,s.org_id,s.created_by,m.role FROM data.collection_runs r
+               JOIN data.collection_configs c ON c.id=r.config_id JOIN data.sources s ON s.id=c.source_id
+               JOIN identity.memberships m ON m.org_id=s.org_id AND m.user_id=s.created_by
+               WHERE s.business_status='active' AND ((r.status='retrying' AND r.retry_at<=now())
+               OR (r.status='running' AND r.heartbeat_at < now()-interval '2 minutes'))
+               ORDER BY r.started_at LIMIT 1""")
+        item = cursor.fetchone()
+    if item:
+        actor = Actor(item["org_id"],item["created_by"],item["role"])
+        sync(UUID(item["id"]),SyncInput(operation_id=item["operation_id"]),actor)
+    return bool(item)
+
+
 def run_once() -> bool:
+    if resume_due_run():
+        return True
     row = claim()
     if not row:
         return False
@@ -102,6 +120,10 @@ def run_once() -> bool:
         result = sync(UUID(row["source_id"]), SyncInput(operation_id=row["operation_id"]), actor)
         if result["status"] != "succeeded":
             error = result.get("error_reason") or result["status"]
+            if result["status"] == "dead_letter":
+                with database() as cursor:
+                    cursor.execute("UPDATE data.local_schedules SET enabled=false WHERE config_id=%s",
+                                   (row["config_id"],))
     except Exception as exc:
         log.exception("Scheduled local sync failed for config %s", row["config_id"])
         error = type(exc).__name__

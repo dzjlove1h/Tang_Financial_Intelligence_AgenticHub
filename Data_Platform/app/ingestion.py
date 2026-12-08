@@ -4,6 +4,7 @@ import json
 from datetime import datetime
 from uuid import UUID
 
+import psycopg2
 from fastapi import APIRouter, HTTPException
 from psycopg2.extras import Json
 from pydantic import BaseModel, Field, model_validator
@@ -159,15 +160,51 @@ def sync(source_id: UUID, request: SyncInput, actor: CurrentActor) -> dict:
                    THEN 'incremental' ELSE 'initial' END) RETURNING *""",
                 (config,str(request.operation_id),request.range_start,request.range_end,request.range_start,config))
             run = cursor.fetchone()
+    try:
+        return process_run(source,run,request.page_size)
+    except (psycopg2.Error, ValueError, KeyError, TimeoutError) as error:
+        return record_failure(run["id"],error)
+
+
+def record_failure(run_id: str, error: Exception) -> dict:
+    transient = isinstance(error,(psycopg2.OperationalError,psycopg2.InterfaceError,TimeoutError))
+    category = "transient" if transient else "invalid_data"
+    reason = type(error).__name__
+    with database() as cursor:
+        cursor.execute("SELECT * FROM data.collection_runs WHERE id=%s FOR UPDATE",(run_id,))
+        row = cursor.fetchone()
+        if row["status"]!="running":
+            return dict(row)
+        retry = transient and row["attempt"] < row["max_attempts"]
+        cursor.execute("INSERT INTO data.run_failures(run_id,attempt,error_class,error_reason) VALUES (%s,%s,%s,%s)",
+                       (run_id,row["attempt"],category,reason))
+        cursor.execute("""UPDATE data.collection_runs SET status=%s,error_class=%s,error_reason=%s,
+                       retry_at=CASE WHEN %s THEN now()+make_interval(secs=>%s) END,
+                       finished_at=CASE WHEN NOT %s THEN now() END WHERE id=%s RETURNING *""",
+                       ("retrying" if retry else "dead_letter",category,reason,retry,
+                        min(300,2**row["attempt"]),retry,run_id))
+        return dict(cursor.fetchone())
+
+
+def process_run(source: dict, run: dict, page_size: int) -> dict:
+    config = source["config_id"]
     while True:
         with database() as cursor:
             cursor.execute("SELECT * FROM data.collection_runs WHERE id=%s FOR UPDATE", (run["id"],))
             run = cursor.fetchone()
+            if run["status"] == "retrying":
+                cursor.execute("""UPDATE data.collection_runs SET status='running',attempt=attempt+1,retry_at=NULL
+                               WHERE id=%s AND retry_at<=now() RETURNING *""",(run["id"],))
+                resumed = cursor.fetchone()
+                if resumed is None:
+                    return dict(run)
+                run = resumed
             if run["status"] != "running":
                 return dict(run)
-            if discover(cursor,source,run,request.page_size):
+            cursor.execute("UPDATE data.collection_runs SET heartbeat_at=now() WHERE id=%s",(run["id"],))
+            if discover(cursor,source,run,page_size):
                 continue
-            if fetch_details(cursor,source,run,request.page_size):
+            if fetch_details(cursor,source,run,page_size):
                 continue
             cursor.execute(
                 """INSERT INTO data.source_sync_states(config_id,last_checked_at,last_success_at,

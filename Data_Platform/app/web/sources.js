@@ -56,6 +56,25 @@ function render() {
       actions.append(b);
     };
     const call = verb => api("sources/"+row.id+"/actions/"+verb,"POST");
+    action("任务历史",async()=>{
+      const runs = await api("sources/"+row.id+"/runs");
+      const area = $("runs"); area.replaceChildren();
+      for (const run of runs) {
+        const group = element("details");
+        group.append(element("summary",run.started_at+" · "+run.status));
+        group.ontoggle = async()=>{
+          if (!group.open || group.children.length>1) return;
+          try {
+            const report = await api("sources/"+row.id+"/runs/"+run.id);
+            group.append(element("p","任务 "+run.id+" · 详情 "+report.detail_count+" · 尝试 "+report.attempt),
+              element("p","错误 "+(report.error_reason || "无")+" · 请求记录 "+report.requests.length));
+          } catch(error) { group.append(element("p",error.message)); }
+        };
+        area.append(group);
+      }
+      if (!runs.length) area.append(element("p","尚无同步任务"));
+      $("history").showModal();
+    });
     action(row.subscribed?"取消关注":"关注",()=>call(row.subscribed?"unsubscribe":"subscribe"));
     if (row.business_status === "active") action("本地同步",async()=>{
       const run = await api("sources/"+row.id+"/sync","POST",{operation_id:crypto.randomUUID()});
