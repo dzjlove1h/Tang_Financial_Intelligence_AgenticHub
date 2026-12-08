@@ -53,4 +53,10 @@ def overview(actor: CurrentActor) -> dict:
             FROM visible v JOIN data.collection_configs c ON c.source_id=v.id JOIN data.collection_runs r ON r.config_id=c.id
             WHERE r.error_class IS NOT NULL ORDER BY r.started_at DESC LIMIT 30""", params)
         issues = cursor.fetchall()
+        cursor.execute(VISIBLE + """SELECT r.processing_status,count(*) AS jobs FROM visible v
+            JOIN data.contents c ON c.source_id=v.id JOIN data.content_processing_runs r ON r.content_id=c.id
+            GROUP BY r.processing_status""",params)
+        processing = {r["processing_status"]:r["jobs"] for r in cursor.fetchall()}
+        finished = processing.get("succeeded",0) + processing.get("failed",0)
+        quality["ai_success_ratio"] = processing.get("succeeded",0)/finished if finished else None
     return {"sources":source_counts,"runs":runs,"quality":quality,"costs":costs,"recent_errors":issues}

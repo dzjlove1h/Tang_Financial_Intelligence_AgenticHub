@@ -12,7 +12,7 @@ from .db import database
 from .sources import visible_source
 
 router = APIRouter(prefix="/v1/sources",tags=["storage"])
-Kind = Literal["raw","image","video","audio","body"]
+Kind = Literal["raw","image","video","audio","body","summary"]
 
 
 class Retention(BaseModel):

@@ -112,6 +112,7 @@ $("monitor").ontoggle = async()=>{
     const percent = x=>x===null?"暂无样本":Math.round(Number(x)*100)+"%";
     area.append(element("p","详情成功率 "+percent(data.quality.detail_success_ratio)+" · 正文完整率 "+percent(data.quality.full_text_ratio)));
     area.append(element("p","重复无变化详情占比 "+percent(data.quality.unchanged_detail_ratio)+" · 最近入库 "+(data.quality.freshest_collected_at || "暂无记录")));
+    area.append(element("p","AI 加工成功率 "+percent(data.quality.ai_success_ratio)));
     for (const row of data.runs) area.append(element("p",row.status+" · "+row.runs+" 个任务 · 发现 "+row.discovered+" 条"));
     for (const row of data.costs) area.append(element("p",row.platform+" / "+row.provider_id+" / "+row.endpoint+" · "+row.calls+" 次 · "+row.cost+" "+row.currency));
     for (const row of data.recent_errors) area.append(element("p","运行 "+row.id+" · "+row.status+" · "+row.error_reason));

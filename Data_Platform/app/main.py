@@ -10,6 +10,7 @@ from .scheduling import router as scheduling_router
 from .run_history import router as history_router
 from .monitoring import router as monitoring_router
 from .storage import router as storage_router
+from .enrichment import router as enrichment_router
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 
@@ -22,6 +23,7 @@ app.include_router(scheduling_router)
 app.include_router(history_router)
 app.include_router(monitoring_router)
 app.include_router(storage_router)
+app.include_router(enrichment_router)
 
 
 @app.get("/health")

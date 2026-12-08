@@ -59,6 +59,31 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+  model:
+    profiles: ["ai"]
+    image: ghcr.io/ggml-org/llama.cpp:server@sha256:fd349ea1bebb5b2eb1e31987260d955261d6c9f2d72bf7768d7922e76f0dcb1a
+    command: ["-m", "/models/qwen2.5-0.5b-instruct-q4_k_m.gguf", "--alias", "Qwen2.5-0.5B-Instruct-Q4_K_M", "--host", "0.0.0.0", "--port", "8080", "-c", "4096", "-t", "4"]
+    volumes:
+      - ./.local/models:/models:ro
+    healthcheck:
+      test: ["CMD","curl","-fsS","http://127.0.0.1:8080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  enricher:
+    profiles: ["ai"]
+    <<: *app
+    command: ["python", "-m", "app.enrichment"]
+    environment:
+      PGHOST: db
+      PGDATABASE: platform
+      PGUSER: dp_app
+      PGPASSWORD: ${APP_DB_PASSWORD}
+    depends_on:
+      model:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
   scheduler:
     <<: *app
     command: ["python", "-m", "app.scheduling"]

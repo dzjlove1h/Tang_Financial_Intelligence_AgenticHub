@@ -41,7 +41,13 @@ def read(content_id: UUID, actor: CurrentActor, version: int | None = None) -> d
     with database() as db:
         db.execute(
             f"""SELECT c.id,c.platform,c.author_name,v.version,CASE WHEN data.body_visible(c.source_id,c.id,v.version)
-                       THEN v.snapshot ELSE jsonb_set(v.snapshot,'{{body_text}}',to_jsonb(''::text)) END AS snapshot FROM data.contents c
+                       THEN v.snapshot ELSE jsonb_set(v.snapshot,'{{body_text}}',to_jsonb(''::text)) END AS snapshot,
+                       coalesce((SELECT r.processing_status FROM data.content_processing_runs r
+                          JOIN data.retention_policies p ON p.source_id=c.source_id AND p.kind='summary' AND p.storage_allowed
+                          WHERE r.content_id=c.id AND r.input_content_version=v.version
+                            AND data.body_visible(c.source_id,c.id,v.version)
+                            AND (p.retention_days IS NULL OR v.created_at+make_interval(days=>p.retention_days)>now())
+                          ORDER BY r.created_at DESC LIMIT 1),'unprocessed') AS summary_status FROM data.contents c
                 JOIN data.content_versions v ON v.content_id=c.id AND v.version=coalesce(%s,c.version)
                 WHERE c.id=%s AND c.status='active' AND {VISIBILITY}""",
             (version,str(content_id),actor.org_id,actor.user_id))
@@ -50,4 +56,4 @@ def read(content_id: UUID, actor: CurrentActor, version: int | None = None) -> d
             raise HTTPException(404,"Content not found")
     doc = row.pop("snapshot")
     paragraphs = [{"id":f"p{i}","text":text} for i,text in enumerate(doc["body_text"].splitlines(),1) if text]
-    return {**row,**doc,"paragraphs":paragraphs,"summary_status":"pending"}
+    return {**row,**doc,"paragraphs":paragraphs}
