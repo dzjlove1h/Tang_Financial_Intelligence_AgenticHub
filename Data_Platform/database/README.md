@@ -1,0 +1,25 @@
+# 数据库表结构
+
+[已落地表的字段、主外键、约束与索引](表字段索引.md)由运行中的 PostgreSQL 导出。迁移后运行 scripts/export-schema.ps1 更新，使用 -Check 验证文档与数据库一致。
+
+从[表关系图、数据字典和迁移顺序](003-表结构与数据字典.md)查找设计。运行中的实际结构由 [SQL 迁移](migrations/) 决定，按文件名前缀递增，执行后的文件保留原校验和。
+
+| 版本 | 已落地的结构 | 验证与恢复 |
+| --- | --- | --- |
+| 001 | [基础结构](migrations/001_foundation.sql)、data 业务 schema、dp_app 运行角色；dp_meta.migrations 记录文件名、SHA-256 和应用时间 | 执行 scripts/check-foundation.ps1 验证重放与权限；事务失败自动回滚，已提交版本的恢复使用变更前备份或向前修复迁移 |
+| 002 | [平台与 Provider 预算、端点、尝试账单及人工输入](migrations/002_providers.sql) | 实测脚本 tests/check_providers.py 使用事务回滚样本 |
+| 003 | [组织与成员、账号、来源、订阅、配置、升级与操作记录](migrations/003_sources.sql) | 双用户 HTTP 验收 tests/check-sources.ps1 |
+| 004 | [来源级显示名称、分类及标签](migrations/004_source_management.sql) | 工作台按来源编辑及批量归类 |
+| 005 | [运行、同步进度、发现队列、统一内容、版本、授权关系和事件](migrations/005_content_ingestion.sql) | 本地分页、版本重放和 API 隔离 tests/check-ingestion.ps1 |
+| 006 | [人工输入的调度策略、认领租期、时间窗与对账记录](migrations/006_schedule.sql) | tests/check-schedule.ps1 |
+| 007 | [运行重试、心跳、死信与失败明细](migrations/007_run_recovery.sql) | tests/check_recovery.py |
+| 008–009 | [全文索引、保留、版本对象与治理审计](migrations/008_storage.sql)；[正文撤权](migrations/009_body_retention.sql) | tests/check-storage.ps1 |
+| 010 | [按内容版本保存加工运行、模型、提示词及结构化摘要](migrations/010_processing.sql) | tests/check_enrichment.py、实际后台运行 |
+| 011 | [按对象、模型与输入版本跟踪 OCR 和 ASR](migrations/011_media_processing.sql) | tests/check-media.ps1 |
+| 012 | [按版本、语音引擎、语言和音色缓存语音对象](migrations/012_speech_assets.sql) | tests/check-speech.ps1 -Browser |
+| 013 | [来源引文许可、版本摘录快照与撤回记录](migrations/013_reference_grants.sql) | tests/check-references.ps1 |
+| 014 | [记录成员工具调用及请求 ID](migrations/014_agent_tool_calls.sql) | tests/check-tools.ps1 |
+| 015 | [可选向量产物的输入、段落与模型版本](migrations/015_embedding_versions.sql) | 当前为预留表，应用角色无读写权限，启用前单独授权 |
+| 016 | [调用费用的账单依据和确认时间](migrations/016_usage_settlement.sql) | 011/budget、011/billing；历史调用继续使用原有计费状态 |
+
+| 018 | [订阅关注状态](migrations/018_subscription_status.sql) | `source_subscriptions.is_following` 保留取消关注记录，已有订阅默认关注 |

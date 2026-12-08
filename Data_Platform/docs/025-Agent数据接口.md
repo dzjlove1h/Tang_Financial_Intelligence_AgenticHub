@@ -1,0 +1,14 @@
+# 025 Agent 可调用的数据中台接口
+
+调用者在 Authorization 中传递实际成员凭据。数据中台从凭据确定组织和成员。文章全文在正文展示授权范围内可读。
+
+| 方法与路径 | 输入 | 成功结果 |
+| --- | --- | --- |
+| POST /v1/tools/search_contents | query，可选 platform、cursor、limit | 当前成员可见文章及下一页游标 |
+| POST /v1/tools/get_content | content_id，可选 version | 正文、段落及对应引文定位。每个定位包含内容 ID、版本、平台、作者、原始链接与段落 ID |
+| POST /v1/tools/generate_content_summary | content_id，可选 version | 授权版本的摘要运行及状态，完成后返回摘要；新任务可再次调用查看进度 |
+| GET /v1/tools/index-health | 成员凭据 | PostgreSQL 全文索引的有效和就绪状态 |
+
+工具请求的成员、组织、工具名、内容 ID、HTTP 状态和时间可在 data.agent_tool_calls 查询。检索词、全文与令牌不进入该表。当前启用 PostgreSQL 全文检索和中文子串匹配。可选向量产物的模型版本、输入版本、段落、维度及时间位于 data.content_embeddings；当前尚未启用向量生成或查询。
+
+2026-12-08，tests/check-tools.ps1 以两名权限不同的成员查询同一句话，核对一个结果与零个结果、原文段落链接、受限摘要、索引就绪与拒绝审计。Agent 的真实工具调用、报告引用呈现，以及知识社区的划线、收藏、帖子和评论检索仍待跨项目联调。
