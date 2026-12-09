@@ -13,9 +13,16 @@
 
 search 返回公众号候选列表。latest 返回公众号标识、文章标题、发布时间、链接和可读取的正文。
 遇到同名账号，可以追加认证主体关键词。
-命令标准输出为 UTF-8 JSON。latest 取到链接或正文后会关闭本次打开的微信页签。
+命令标准输出为 UTF-8 JSON。latest 结束时尝试关闭此次打开且已确认归属的微信页签。
+成功和失败都会清理已识别的页签，原有页签继续保留。清理不完整时在标准错误中输出提示。
 可串行调用各个公众号。
 
 源码文件 WeixinMp.py 也包含在压缩包里，可用 uv 运行：
 
   uv run --python 3.12 .\WeixinMp.py latest "腾讯科技"
+
+在本目录使用 Windows x64 与 uv 重新打包：
+
+  uv run --no-project --python 3.12 --with pyinstaller==6.22.3 --with pyinstaller-hooks-contrib==2026.11 --with pythonnet==3.2.1 pyinstaller --onefile --noupx --name WeixinMp-Python --collect-all pythonnet --collect-all clr_loader .\WeixinMp.py
+
+验证 dist\WeixinMp-Python.exe --help 后，再替换本目录的可执行文件。

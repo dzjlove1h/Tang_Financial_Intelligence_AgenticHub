@@ -8,7 +8,7 @@
 | --- | --- |
 | 按编号查进度与验收证据 | [实施计划](docs/01-数据中台0.1实施计划与进度.md) |
 | 需求与边界 | [V0.1 需求](docs/数据中台0.1需求文档.md) |
-| 首批账号 | [四平台结构化清单](docs/初始关注文档.json) |
+| 初始关注清单 | [四平台结构化清单，含 57 个公众号](docs/初始关注文档.json) |
 | 数据库结构与迁移 | [字段、主外键与索引](database/表字段索引.md) · [迁移目录](database/README.md) |
 | 开发、文件与提交约定 | [维护规范](AGENTS.md) · [运行格式和进度检查](scripts/check-project.ps1) |
 | 环境版本与启动条件 | [环境盘点](docs/001-环境盘点.md) |
@@ -35,6 +35,8 @@
    ```
 
 2. 把令牌粘贴到“本机成员令牌”，点“进入工作台”。在“批量导入”选择 [初始关注文档.json](docs/初始关注文档.json)，选“个人”或“企业公共”，先“预览文件”，核对后“确认导入有效行”。同一个管理员身份可维护这两种来源。归属按本次导入选择。
+   已有公众号订阅时，先按名称和平台账号标识对照现有来源，再修改名称、添加或取消关注。更新版清单重新整批导入可能为仅有名称的公众号重复创建来源。[导入核验说明](docs/005-导入核验.md)
+
 3. 要读到第一篇文章，打开 [FastAPI 交互文档](http://127.0.0.1:18761/docs)，点 Authorize 并粘贴令牌本身。先在 GET /v1/sources 点 Try it out → Execute，找到目标来源的 id 和 platform。再执行 POST /v1/sources/{source_id}/inputs，路径填该 id。下面是请求体示例，operation_id 可在 PowerShell 用 `[guid]::NewGuid()` 生成，platform 与所选来源保持一致。
 
    ```json
@@ -116,6 +118,26 @@ docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api py
 ```powershell
 docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api python -m scripts.archive_x_media
 ```
+
+## 微信公众号最新文章采集
+
+在 Windows 的 Data_Platform 目录运行。需要已启动并完成迁移的 Compose 数据中台，以及已登录的 Windows 微信 4.2.1.52。来源须处于活跃关注状态，且已允许保存正文和原始快照。用 `GET /v1/sources` 返回的公众号来源 ID 指定任务。
+
+```powershell
+uv run --no-project --python 3.12 python -m scripts.collect_weixinmp --source-id <来源UUID> --run-weixinmp
+```
+
+该命令调用 `tools/WeixinMp-Python-Windows-x64` 内的采集程序，会操作当前登录会话中的微信窗口。每个来源读取最新一篇，保留微信原文链接。网页或匹配的订阅源提供的正文入 PostgreSQL，原始快照和可下载媒体入 RustFS。视频播放器保留引用。需要按初始清单跑全部 57 个公众号时，在同一目录运行下方命令。恢复时沿用同一个检查点目录，每次新采集使用新目录。[015 采集说明](docs/015-本地增量与对账.md#windows-微信公众号采集)
+
+```powershell
+uv run --no-project --python 3.12 python -m scripts.weixinmp_batch --checkpoint .local/weixinmp/latest
+```
+
+微信窗口被遮挡或未登录时，批次会保存进度并暂停，恢复后从同一目录续跑。
+采集成功或异常退出时，程序会尝试关闭本次打开且能确认归属的微信页签。清理失败会输出提示。
+
+仅重跑失败账号时，沿用原检查点目录并加 `--retry-failed`。可用 `--attempts` 调整每个账号的尝试上限，默认 2 次。
+公众号在微信里的实际写法可通过清单中的 `采集名称` 指定。原清单名称用于对应已有来源和任务记录。
 
 ## 回填微信公众号历史文章
 
