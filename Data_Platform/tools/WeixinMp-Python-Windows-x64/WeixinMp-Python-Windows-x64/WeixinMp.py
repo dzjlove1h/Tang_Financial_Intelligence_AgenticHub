@@ -1,0 +1,640 @@
+# /// script
+# requires-python = ">=3.12,<3.15"
+# dependencies = ["pythonnet==3.2.1"]
+# ///
+"""Search WeChat Official Accounts and read their latest article on Windows."""
+
+import argparse
+from contextlib import contextmanager
+import ctypes
+from ctypes import wintypes
+from dataclasses import dataclass
+from datetime import date, timedelta
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import time
+import unicodedata
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+
+WEIXIN_VERSION = "4.2.1.52"
+SEARCH_INPUT_ID = "weixin-search-input"
+SEARCH_PAGE = "weixin://resourceid/Search/app.html"
+PROFILE_PAGE = "weixin://resourceid/SubscriptionProfile/profile.html"
+ARTICLE_PAGE = "https://mp.weixin.qq.com/s"
+REQUEST_TIMEOUT = 14
+ACCOUNT_DESCRIPTION = re.compile(r"\s+(?:账号描述|帐号描述)\s*[：:]")
+CARD_DATE = re.compile(r"^(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日(?:\s|$)")
+ARTICLE_DATE = re.compile(r"\d{4}年\d{1,2}月\d{1,2}日(?:\s+\d{1,2}:\d{2})?")
+PUBLIC_LINK_KEYS = {"__biz", "mid", "idx", "sn"}
+
+
+def public_article_url(value):
+    try:
+        url = urlsplit(value)
+    except ValueError:
+        return None
+    if url.scheme != "https" or url.netloc != "mp.weixin.qq.com":
+        return None
+    if re.fullmatch(r"/s/[A-Za-z0-9_-]+", url.path):
+        return urlunsplit((url.scheme, url.netloc, url.path, "", ""))
+    if url.path not in ("/s", "/s/index.html"):
+        return None
+    pairs = [(key, item) for key, item in parse_qsl(url.query) if key in PUBLIC_LINK_KEYS]
+    if len(pairs) == 4 and {key for key, _ in pairs} == PUBLIC_LINK_KEYS:
+        return urlunsplit((url.scheme, url.netloc, "/s", urlencode(pairs), ""))
+    return None
+
+
+def normalized_text(value):
+    return re.sub(r"[\s\u200b\u200c\u200d\ufeff]+", "", unicodedata.normalize("NFKC", value))
+
+
+def published_day(label):
+    today = date.today()
+    if re.match(r"^(?:今天|刚刚|\d+(?:分钟|小时)前)(?:\s|$)", label):
+        return today
+    if re.match(r"^昨天(?:\s|$)", label):
+        return today - timedelta(days=1)
+    if re.match(r"^前天(?:\s|$)", label):
+        return today - timedelta(days=2)
+    relative = re.match(r"^(\d{1,3})天前(?:\s|$)", label)
+    if relative:
+        return today - timedelta(days=int(relative[1]))
+    match = CARD_DATE.match(label)
+    if not match:
+        return None
+    year, month, day = match.groups()
+    try:
+        value = date(int(year) if year else today.year, int(month), int(day))
+        return value.replace(year=value.year - 1) if not year and value > today else value
+    except ValueError:
+        return None
+
+
+class KeyboardInput(ctypes.Structure):
+    _fields_ = [("vk", wintypes.WORD), ("scan", wintypes.WORD), ("flags", wintypes.DWORD),
+                ("time", wintypes.DWORD), ("extra", ctypes.c_size_t)]
+
+
+class MouseInput(ctypes.Structure):
+    _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG), ("data", wintypes.DWORD),
+                ("flags", wintypes.DWORD), ("time", wintypes.DWORD), ("extra", ctypes.c_size_t)]
+
+
+class InputData(ctypes.Union):
+    _fields_ = [("keyboard", KeyboardInput), ("mouse", MouseInput)]
+
+
+class Input(ctypes.Structure):
+    _fields_ = [("type", wintypes.DWORD), ("data", InputData)]
+
+
+class Win32:
+    def __init__(self):
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
+        hwnd, boolean, dword = wintypes.HWND, wintypes.BOOL, wintypes.DWORD
+        signatures = (
+            (user32, "GetForegroundWindow", hwnd, ()),
+            (user32, "GetAncestor", hwnd, (hwnd, wintypes.UINT)),
+            (user32, "GetWindowThreadProcessId", dword, (hwnd, ctypes.POINTER(dword))),
+            (user32, "SetProcessDpiAwarenessContext", boolean, (wintypes.HANDLE,)),
+            (user32, "SetForegroundWindow", boolean, (hwnd,)),
+            (user32, "IsIconic", boolean, (hwnd,)),
+            (user32, "IsWindow", boolean, (hwnd,)),
+            (user32, "IsWindowVisible", boolean, (hwnd,)),
+            (user32, "ShowWindowAsync", boolean, (hwnd, ctypes.c_int)),
+            (user32, "AttachThreadInput", boolean, (dword, dword, boolean)),
+            (user32, "GetDpiForWindow", wintypes.UINT, (hwnd,)),
+            (user32, "GetClipboardSequenceNumber", dword, ()),
+            (user32, "SetCursorPos", boolean, (ctypes.c_int, ctypes.c_int)),
+            (user32, "WindowFromPoint", hwnd, (wintypes.POINT,)),
+            (user32, "FindWindowW", hwnd, (wintypes.LPCWSTR, wintypes.LPCWSTR)),
+            (user32, "SendInput", wintypes.UINT, (wintypes.UINT, ctypes.POINTER(Input), ctypes.c_int)),
+            (kernel32, "GetCurrentThreadId", dword, ()),
+            (dwmapi, "DwmGetWindowAttribute", wintypes.LONG,
+             (hwnd, dword, ctypes.POINTER(wintypes.RECT), dword)),
+        )
+        for library, name, result, arguments in signatures:
+            function = getattr(library, name)
+            function.restype = result
+            function.argtypes = arguments
+            setattr(self, name, function)
+        self.enum_proc = ctypes.WINFUNCTYPE(boolean, hwnd, wintypes.LPARAM)
+        self.enum_windows = user32.EnumWindows
+        self.enum_windows.argtypes = (self.enum_proc, wintypes.LPARAM)
+        self.enum_windows.restype = boolean
+        self.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+
+    def foreground(self):
+        return self.GetAncestor(self.GetForegroundWindow(), 2)
+
+    def process_id(self, handle):
+        process = wintypes.DWORD()
+        if handle:
+            self.GetWindowThreadProcessId(handle, ctypes.byref(process))
+        return process.value
+
+    def visible_windows(self, process_ids):
+        handles = []
+
+        @self.enum_proc
+        def add_window(handle, _):
+            if self.IsWindowVisible(handle) and self.process_id(handle) in process_ids:
+                handles.append(handle)
+            return True
+
+        self.enum_windows(add_window, 0)
+        return handles
+
+    def activate(self, handle):
+        if self.IsIconic(handle):
+            self.ShowWindowAsync(handle, 9)
+        if self.foreground() == handle:
+            return
+        self.SetForegroundWindow(handle)
+        if self.foreground() != handle:
+            foreground_thread = self.GetWindowThreadProcessId(self.GetForegroundWindow(), None)
+            current_thread = self.GetCurrentThreadId()
+            attached = (foreground_thread and foreground_thread != current_thread
+                        and self.AttachThreadInput(current_thread, foreground_thread, True))
+            try:
+                self.SetForegroundWindow(handle)
+            finally:
+                if attached:
+                    self.AttachThreadInput(current_thread, foreground_thread, False)
+        time.sleep(0.2)
+
+    def send(self, events):
+        inputs = (Input * len(events))(*events)
+        if self.SendInput(len(events), inputs, ctypes.sizeof(Input)) != len(events):
+            raise RuntimeError("微信窗口未接受输入。")
+
+    def click(self, x, y, host):
+        hit = self.WindowFromPoint(wintypes.POINT(x, y))
+        if not host or host not in (self.GetAncestor(hit, 2), self.GetAncestor(hit, 3)):
+            raise RuntimeError("目标控件被其他窗口遮挡。")
+        if not self.SetCursorPos(x, y):
+            raise RuntimeError("无法定位微信控件。")
+        self.send([Input(0, InputData(mouse=MouseInput(flags=flag))) for flag in (2, 4)])
+
+    def click_window_point(self, host, x, y):
+        bounds = wintypes.RECT()
+        if self.DwmGetWindowAttribute(host, 9, ctypes.byref(bounds), ctypes.sizeof(bounds)):
+            raise RuntimeError("无法读取微信窗口的位置。")
+        scale = self.GetDpiForWindow(host) / 96
+        self.click(bounds.left + round(x * scale), bounds.top + round(y * scale), host)
+
+    def enter_query(self, query):
+        def key(vk, scan=0, flags=0):
+            return Input(1, InputData(keyboard=KeyboardInput(vk, scan, flags)))
+
+        keys = [key(0x11), key(0x41), key(0x41, flags=2), key(0x11, flags=2)]
+        encoded = query.encode("utf-16-le")
+        for index in range(0, len(encoded), 2):
+            unit = int.from_bytes(encoded[index:index + 2], "little")
+            keys.extend((key(0, unit, 4), key(0, unit, 6)))
+        keys.extend((key(0x0d), key(0x0d, flags=2)))
+        self.send(keys)
+
+
+@dataclass(frozen=True)
+class BrowserTab:
+    host: int
+    runtime_id: tuple[int, ...]
+
+
+class WeixinAutomation:
+    def __init__(self):
+        from pythonnet import load
+
+        load("netfx")
+        import clr
+
+        wpf = Path(os.environ["WINDIR"]) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "WPF"
+        for assembly in ("WindowsBase", "UIAutomationTypes", "UIAutomationClient"):
+            clr.AddReference(str(wpf / f"{assembly}.dll"))
+        clr.AddReference("System.Windows.Forms")
+
+        import System.Windows.Automation as automation
+        from System import Array, IntPtr, InvalidOperationException
+        from System.Diagnostics import Process
+        from System.Runtime.InteropServices import ExternalException
+        from System.Threading import AbandonedMutexException, Mutex
+        from System.Windows.Forms import Clipboard
+
+        self.ui = automation
+        self.element = automation.AutomationElement
+        self.types = automation.ControlType
+        self.array = Array[automation.Condition]
+        self.scope = automation.TreeScope
+        self.int_ptr = IntPtr
+        self.process = Process
+        self.mutex = Mutex
+        self.clipboard = Clipboard
+        self.abandoned_mutex = AbandonedMutexException
+        self.invocation_error = InvalidOperationException
+        self.ui_errors = (automation.ElementNotAvailableException, ExternalException, InvalidOperationException)
+        self.win = Win32()
+
+    @contextmanager
+    def exclusive(self):
+        mutex = self.mutex(False, r"Local\WeixinMp-InteractiveSearch")
+        try:
+            try:
+                acquired = mutex.WaitOne(0)
+            except self.abandoned_mutex:
+                acquired = True
+            if not acquired:
+                raise RuntimeError("已有一个 WeixinMp 命令在运行。")
+            try:
+                yield
+            finally:
+                mutex.ReleaseMutex()
+        finally:
+            mutex.Dispose()
+
+    def wait(self, read, message=None, seconds=REQUEST_TIMEOUT):
+        until = time.monotonic() + seconds
+        while time.monotonic() < until:
+            try:
+                result = read()
+                if result is not None:
+                    return result
+            except self.ui_errors:
+                pass
+            time.sleep(0.16)
+        if message:
+            raise RuntimeError(message)
+        return None
+
+    def root(self, handle):
+        return self.element.FromHandle(self.int_ptr(handle))
+
+    def condition(self, *properties):
+        conditions = [self.ui.PropertyCondition(key, value) for key, value in properties]
+        return self.ui.AndCondition(self.array(conditions)) if len(conditions) != 1 else conditions[0]
+
+    def find(self, root, key, value, kind=None, visible=True, children=False):
+        properties = [(key, value)]
+        if kind is not None:
+            properties.append((self.element.ControlTypeProperty, kind))
+        if visible:
+            properties.append((self.element.IsOffscreenProperty, False))
+        return root.FindFirst(self.scope.Children if children else self.scope.Descendants,
+                              self.condition(*properties))
+
+    def elements(self, root, kind):
+        return root.FindAll(self.scope.Descendants, self.condition((self.element.ControlTypeProperty, kind)))
+
+    @staticmethod
+    def pattern(item, pattern_id):
+        supported, pattern = item.TryGetCurrentPattern(pattern_id)
+        return pattern if supported else None
+
+    def value(self, item):
+        pattern = self.pattern(item, self.ui.ValuePattern.Pattern)
+        if pattern is None:
+            return ""
+        return pattern.Current.Value or ""
+
+    def click(self, item, host):
+        invoke = self.pattern(item, self.ui.InvokePattern.Pattern)
+        if invoke is not None:
+            invoke.Invoke()
+            return
+        rect = item.Current.BoundingRectangle
+        if rect.IsEmpty or rect.Width < 1 or rect.Height < 1:
+            scroll = self.pattern(item, self.ui.ScrollItemPattern.Pattern)
+            if scroll is not None:
+                scroll.ScrollIntoView()
+                time.sleep(0.2)
+                rect = item.Current.BoundingRectangle
+        if rect.IsEmpty or rect.Width < 1 or rect.Height < 1:
+            raise RuntimeError("微信控件已经离开可见区域。")
+        self.win.click(int(rect.X + rect.Width / 2), int(rect.Y + rect.Height / 2), host)
+
+    def weixin_window(self):
+        process = next((proc for proc in self.process.GetProcessesByName("Weixin")
+                        if proc.MainWindowHandle.ToInt64()), None)
+        if process is None:
+            raise RuntimeError("请先启动并登录电脑微信。")
+        if process.MainModule.FileVersionInfo.FileVersion != WEIXIN_VERSION:
+            raise RuntimeError(f"此脚本按电脑微信 {WEIXIN_VERSION} 的界面定位控件。")
+        handle = int(process.MainWindowHandle.ToInt64())
+        self.win.activate(handle)
+        if self.win.foreground() != handle:
+            taskbar = self.win.FindWindowW("Shell_TrayWnd", None)
+            if taskbar:
+                buttons = [button for button in self.elements(self.root(taskbar), self.types.Button)
+                           if re.match(r"^微信(?:\s*-|\s*[（(]|$)", button.Current.Name or "")
+                           and not button.Current.IsOffscreen]
+                if len(buttons) == 1 and self.win.foreground() != handle:
+                    self.click(buttons[0], taskbar)
+        self.wait(lambda: handle if self.win.foreground() == handle and not self.win.IsIconic(handle) else None,
+                  "微信主窗口未能切到前台。", seconds=2.5)
+        return handle, self.root(handle)
+
+    def find_page(self, root, prefix, **query):
+        for doc in self.elements(root, self.types.Document):
+            if doc.Current.IsOffscreen:
+                continue
+            value = self.value(doc)
+            if not value.casefold().startswith(prefix.casefold()):
+                continue
+            params = {key.casefold(): item.casefold() for key, item in parse_qsl(urlsplit(value).query)}
+            if all(params.get(key.casefold()) == item.casefold() for key, item in query.items()):
+                return doc
+        return None
+
+    def browser_pages(self, prefix, **query):
+        pids = {int(proc.Id) for name in ("Weixin", "WeChatAppEx") for proc in self.process.GetProcessesByName(name)}
+        foreground = self.win.foreground()
+        handles = self.win.visible_windows(pids)
+        if foreground in handles:
+            handles.remove(foreground)
+            handles.insert(0, foreground)
+        for handle in handles:
+            page = self.find_page(self.root(handle), prefix, **query)
+            if page is not None:
+                yield handle, page
+
+    def search_input(self, window):
+        return self.find(window, self.element.AutomationIdProperty, SEARCH_INPUT_ID)
+
+    def open_search(self, handle, window):
+        if self.search_input(window) is not None:
+            return
+        self.win.click_window_point(handle, 31, 255)
+        time.sleep(0.4)
+        self.win.click_window_point(handle, 125, 200)
+        self.wait(lambda: self.search_input(window), "找不到搜一搜的输入框。")
+
+    def account_search_selected(self, window):
+        field = self.search_input(window)
+        return (field is not None and field.Current.HelpText == "搜索公众号"
+                or self.find_page(window, SEARCH_PAGE, type="51") is not None)
+
+    def account_cards(self, document):
+        cards = [(button, button.Current.Name or "") for button in self.elements(document, self.types.Button)]
+        return [(button, label) for button, label in cards if ACCOUNT_DESCRIPTION.search(label)]
+
+    def search(self, query):
+        handle, window = self.weixin_window()
+        self.open_search(handle, window)
+
+        def account_category():
+            return self.find(window, self.element.NameProperty, "公众号", self.types.Button)
+
+        if not self.account_search_selected(window):
+            if account_category() is None:
+                back = self.find(window, self.element.HelpTextProperty, "返回发现页")
+                if back is not None:
+                    self.click(back, handle)
+                    time.sleep(0.3)
+                    self.open_search(handle, window)
+            if not self.account_search_selected(window):
+                target = self.wait(lambda: self.search_input(window) if self.account_search_selected(window)
+                                   else account_category(), "找不到公众号分类。")
+                if target.Current.ControlType == self.types.Button:
+                    self.click(target, handle)
+
+        field = self.wait(lambda: self.search_input(window), "找不到公众号搜索框。")
+        previous = self.find_page(window, SEARCH_PAGE, type="51")
+        old_labels = [label for _, label in self.account_cards(previous)] if previous is not None else []
+        try:
+            field.SetFocus()
+        except self.invocation_error:
+            self.click(field, handle)
+        if self.win.foreground() != handle:
+            raise RuntimeError("微信窗口没有保持在前台。")
+        self.win.enter_query(query)
+        sent = time.monotonic()
+
+        def results():
+            page = self.find_page(window, SEARCH_PAGE, type="51", query=query)
+            if page is None:
+                return None
+            cards = self.account_cards(page)
+            if cards and ([label for _, label in cards] != old_labels or time.monotonic() - sent >= 2.5):
+                return handle, cards
+            if any(re.search(r"没有找到|暂无结果|未找到相关|没有相关结果", item.Current.Name or "")
+                   for item in self.elements(page, self.types.Text)):
+                return handle, []
+            return None
+
+        return self.wait(results, "公众号搜索结果没有加载完成。")
+
+    def newest_card(self, profile):
+        properties = self.element.ControlTypeProperty
+        condition = self.ui.OrCondition(self.condition((properties, self.types.Text)),
+                                        self.condition((properties, self.types.Button)))
+        current_day, best = None, None
+        for item in profile.FindAll(self.scope.Descendants, condition):
+            label = (item.Current.Name or "").strip()
+            if item.Current.ControlType == self.types.Text:
+                current_day = published_day(label) or current_day
+            elif current_day and item.Current.IsEnabled and label and label not in ("更多", "查看更多", "查看全部"):
+                if best is None or current_day > best[1]:
+                    best = item, current_day
+        return best
+
+    def copy_link(self, host):
+        window = self.root(host)
+        sequence = self.win.GetClipboardSequenceNumber()
+        more = self.wait(lambda: self.find(window, self.element.NameProperty, "更多", self.types.Button),
+                         "找不到文章菜单。", seconds=1.8)
+        self.click(more, host)
+        copy = self.wait(lambda: self.find(window, self.element.NameProperty, "复制链接", self.types.MenuItem),
+                         "文章菜单没有出现复制链接。", seconds=1.8)
+        self.click(copy, host)
+
+        def read_link():
+            if self.win.GetClipboardSequenceNumber() != sequence:
+                return public_article_url(self.clipboard.GetText().strip())
+            return None
+
+        return self.wait(read_link, "没有收到公众号文章的分享链接。", seconds=1.8)
+
+    def article_text(self, document):
+        body = self.find(document, self.element.AutomationIdProperty, "js_content", visible=False)
+        if body is None:
+            return None
+        pattern = self.pattern(document, self.ui.TextPattern.Pattern)
+        if pattern is not None:
+            try:
+                article_range = pattern.RangeFromChild(body)
+                if article_range is not None:
+                    content = article_range.GetText(-1).replace("\ufffc", "").strip()
+                    if content:
+                        return content
+            except self.ui_errors:
+                pass
+        return "\n".join(item.Current.Name for item in self.elements(body, self.types.Text)
+                         if (item.Current.Name or "").strip()) or None
+
+    def latest(self, query, subject):
+        search_host, cards = self.search(query)
+        prefix = query.casefold()
+        matches = [button for button, label in cards
+                   if (label.casefold() == prefix or label.casefold().startswith(prefix + " "))
+                   and subject.casefold() in label.casefold()]
+        if not matches:
+            raise RuntimeError("没有找到名称匹配的公众号。可先运行 search 查看候选。")
+        if len(matches) > 1:
+            raise RuntimeError("名称匹配到多个公众号。请补充认证主体关键词。")
+        self.click(matches[0], search_host)
+        profile_host, profile = self.wait(lambda: next(self.browser_pages(PROFILE_PAGE, showName=query), None),
+                                          "公众号主页没有打开。")
+        profile_tab = self.wait(lambda: self.capture_tab(profile_host), seconds=0.8)
+        account_id = dict(parse_qsl(urlsplit(self.value(profile)).query)).get("userName", "")
+        articles = self.wait(lambda: self.find(profile, self.element.NameProperty, "文章", self.types.TabItem),
+                             "公众号主页没有可见的文章标签。")
+        if self.win.foreground() != profile_host:
+            self.win.activate(profile_host)
+        self.click(articles, profile_host)
+        newest, card_day = self.wait(lambda: self.newest_card(profile), "没有读取到带发布日期的文章卡片。")
+        expected = re.sub(r"\s+(?:阅读|赞)\s+.*$", "", newest.Current.Name).strip()
+        normalized_title = normalized_text(expected)
+        normalized_account = normalized_text(query).casefold()
+        before = {public_article_url(self.value(doc)) for _, doc in self.browser_pages(ARTICLE_PAGE)}
+        self.click(newest, profile_host)
+        opened = time.monotonic()
+
+        def loaded_article():
+            for host, doc in self.browser_pages(ARTICLE_PAGE):
+                heading = self.find(doc, self.element.AutomationIdProperty, "activity-name", visible=False)
+                publisher = self.find(doc, self.element.AutomationIdProperty, "js_name", visible=False)
+                address = public_article_url(self.value(doc))
+                title = (heading.Current.Name or "").strip() if heading is not None else ""
+                new_address = address is not None and address not in before
+                same_publisher = (publisher is not None
+                                  and normalized_text(publisher.Current.Name or "").casefold() == normalized_account)
+                actual = normalized_text(title)
+                same_title = bool(actual and (actual == normalized_title
+                                  or len(actual) >= 4 and normalized_title.startswith(actual)))
+                if same_title or (new_address and same_publisher):
+                    return host, doc, title or expected
+                if (new_address and not title and publisher is None and host == self.win.foreground()
+                        and time.monotonic() - opened >= 2.8):
+                    return host, doc, expected
+            return None
+
+        host, content, title = self.wait(loaded_article, "图文没有加载完成。")
+        article_tab = self.wait(lambda: self.capture_tab(host), seconds=0.8)
+        url = public_article_url(self.value(content))
+        try:
+            if self.win.foreground() == host:
+                url = self.copy_link(host) or url
+        except (RuntimeError, *self.ui_errors):
+            pass
+        text = self.wait(lambda: self.article_text(content), seconds=5)
+        published = next((name.strip() for name in (item.Current.Name for item in self.elements(content, self.types.Text))
+                          if name and ARTICLE_DATE.fullmatch(name.strip())), None)
+        url = url or public_article_url(self.value(content))
+        if not url and not text:
+            raise RuntimeError("文章已打开，但未读取到链接或正文。")
+        result = dict(account=query, accountId=account_id, title=title, publishedAt=published or card_day.isoformat(),
+                      url=url, text=text)
+        self.close_tabs(article_tab, profile_tab)
+        return result
+
+    def tab_strip(self, host):
+        if host and self.win.IsWindow(host):
+            return self.find(self.root(host), self.element.ClassNameProperty, "FlueTabContainer")
+        return None
+
+    def tab_button(self, tab, label):
+        return self.find(tab, self.element.NameProperty, label, self.types.Button, children=True)
+
+    def capture_tab(self, host):
+        strip = self.tab_strip(host)
+        if strip is None:
+            return None
+        buttons = strip.FindAll(self.scope.Descendants, self.condition(
+            (self.element.ControlTypeProperty, self.types.Button),
+            (self.element.NameProperty, "关闭"), (self.element.IsOffscreenProperty, False)))
+        active = [tab for tab in (self.ui.TreeWalker.RawViewWalker.GetParent(button) for button in buttons)
+                  if tab is not None and tab.Current.ClassName == "Tab" and self.tab_button(tab, "更多") is not None]
+        return BrowserTab(host, tuple(active[0].GetRuntimeId())) if len(active) == 1 else None
+
+    def find_tab(self, target):
+        strip = self.tab_strip(target.host)
+        if strip is None:
+            return None
+        tabs = strip.FindAll(self.scope.Children, self.condition((self.element.ClassNameProperty, "Tab")))
+        return next((tab for tab in tabs if tuple(tab.GetRuntimeId()) == target.runtime_id), None)
+
+    def close_tab(self, target):
+        if target is None:
+            return False
+        tab = self.find_tab(target)
+        if tab is None:
+            return True
+        close = self.tab_button(tab, "关闭")
+        invoke = self.pattern(close, self.ui.InvokePattern.Pattern) if close is not None else None
+        if invoke is None:
+            return False
+        invoke.Invoke()
+        return self.wait(lambda: target if self.find_tab(target) is None else None, seconds=2.2) is not None
+
+    def close_tabs(self, article, profile):
+        try:
+            if self.close_tab(article) and (not profile or profile == article or self.close_tab(profile)):
+                return
+        except self.ui_errors:
+            pass
+        print("已获取文章，微信标签页未能自动关闭。", file=sys.stderr)
+
+
+def parse_args(argv):
+    parser = argparse.ArgumentParser(description="搜索微信公众号或读取该账号最新文章，输出 JSON。")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("search", help="搜索公众号候选").add_argument("account", metavar="关键词")
+    latest = commands.add_parser("latest", help="取最新文章并关闭微信页签")
+    latest.add_argument("account", metavar="公众号名")
+    latest.add_argument("subject", nargs="?", default="", metavar="认证主体")
+    args = parser.parse_args(argv)
+    args.account = args.account.strip()
+    if not args.account or any(unicodedata.category(char) == "Cc" for char in args.account):
+        parser.error("请输入公众号名称或关键词。")
+    return args
+
+
+def main(argv=None):
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
+    args = parse_args(argv)
+    if sys.platform != "win32" or ctypes.sizeof(ctypes.c_void_p) != 8:
+        print("此脚本需要 64 位 Windows Python。", file=sys.stderr)
+        return 1
+    ole = ctypes.WinDLL("ole32")
+    if ole.CoInitializeEx(None, 2) < 0:
+        print("无法初始化 Windows UI Automation 所需的 STA 线程。", file=sys.stderr)
+        return 1
+    try:
+        automation = WeixinAutomation()
+        with automation.exclusive():
+            if args.command == "search":
+                _, cards = automation.search(args.account)
+                result = [label for _, label in cards]
+            else:
+                result = automation.latest(args.account, args.subject.strip())
+        print(json.dumps(result, ensure_ascii=False))
+        return 0
+    except ImportError:
+        print("请通过 uv run WeixinMp.py 运行，或先安装 pythonnet 3.2.1。", file=sys.stderr)
+    except Exception as error:
+        print(str(error).splitlines()[0], file=sys.stderr)
+    finally:
+        ole.CoUninitialize()
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
