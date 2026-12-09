@@ -9,7 +9,8 @@ from unittest.mock import MagicMock, Mock, patch
 
 from botocore.exceptions import ClientError
 
-from scripts.archive_wechat_media import BUCKET, digest, process_media, restore_media
+from scripts.archive_wechat_media import BUCKET, digest, process_media
+from scripts.collect_wechat_history import main
 from scripts.persist_wechat_history import _stage_article
 from scripts.wechat_articles import rss_articles
 from scripts.wechat_media import article_media, downloadable
@@ -45,6 +46,12 @@ class WechatMediaTests(unittest.TestCase):
             again, changed = _stage_article(cur, source, "post", {"rss": row})
             self.assertFalse(changed)
             self.assertEqual(jobs, again)
+            self.assertEqual(imported.call_count, 1)
+            cur.fetchone.side_effect = [prior, content]
+            legacy = {k: v for k, v in row.items() if k not in {"assets", "media_version"}}
+            legacy_jobs, changed = _stage_article(cur, source, "post", {"rss": legacy})
+            self.assertFalse(changed)
+            self.assertEqual([job.asset for job in legacy_jobs], [job.asset for job in jobs])
             self.assertEqual(imported.call_count, 1)
             cur.fetchone.side_effect = [prior, {**content, "version": 2}]
             _, changed = _stage_article(cur, source, "post", {"rss": {**row, "assets": []}})
@@ -109,25 +116,33 @@ class WechatMediaTests(unittest.TestCase):
         self.assertFalse(downloadable("https://mpvideo.qpic.cn.invalid/1.mp4", "video"))
         self.assertFalse(downloadable("https://mpvideo.qpic.cn/list.m3u8", "video"))
 
-    def test_old_observation_recovers_only_its_own_media(self):
-        url = "https://example.org/feed"
-        xml = """<rss xmlns:media="http://search.yahoo.com/mrss/"><channel><title>A</title>
-        <item><link>https://mp.weixin.qq.com/s/first</link><title>One</title>
-        <media:thumbnail url="https://mmbiz.qpic.cn/cover"/></item>
-        <item><link>https://mp.weixin.qq.com/s/other</link><title>Two</title>
-        <enclosure type="video/mp4" url="https://mpvideo.qpic.cn/other.mp4"/></item></channel></rss>"""
-        obs = rss_articles(xml, "A")[0]
-        obs.pop("assets")
-        obs.pop("media_version")
-        obs["index_url"] = url
-        state = {"account": "A", "articles": {"first": {"observations": {"rss": obs}}}}
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "state.json"
-            client = Mock()
-            client.fetch.return_value = xml
-            self.assertEqual(restore_media(state, path, {"https://example.org": client}, url), {})
-            saved = json.loads(path.read_text("utf-8"))
-            self.assertEqual(list(saved["articles"]), ["first"])
-            self.assertEqual([a["role"] for a in obs["assets"]], ["cover"])
-            restore_media(state, path, {"https://example.org": client}, url)
-            client.fetch.assert_called_once()
+    def test_replay_uses_local_observations_without_fetching_old_index(self):
+        article = rss_articles(
+            "<rss><channel><title>A</title><item><title>One</title>"
+            "<link>https://mp.weixin.qq.com/s/first</link></item></channel></rss>",
+            "A",
+        )[0]
+        article.pop("assets")
+        article.pop("media_version")
+        article["index_url"] = "https://example.org/retired-feed"
+        state = {"account": "A", "articles": {"first": {"observations": {"rss": article}}}}
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch(
+                "sys.argv",
+                ["collect_wechat_history", "--media-only", "--references-only", "--output", folder],
+            ),
+            patch("scripts.collect_wechat_history.followed_accounts", return_value=["A"]),
+            patch(
+                "scripts.collect_wechat_history.persist", return_value={"ready": {}, "failures": []}
+            ) as persist,
+            patch(
+                "scripts.x_public_io.PublicIndex.fetch",
+                side_effect=AssertionError("network access"),
+            ),
+        ):
+            checkpoint = Path(folder) / (digest("A")[:24] + ".json")
+            checkpoint.write_text(json.dumps(state), encoding="utf-8")
+            main()
+            self.assertEqual(json.loads(checkpoint.read_text(encoding="utf-8")), state)
+            persist.assert_called_once_with(state, True, None, retry_missing=False)

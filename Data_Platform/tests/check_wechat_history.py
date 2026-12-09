@@ -1,13 +1,9 @@
-"""Incremental checks for WeChat identity, discovery and durable archive paging."""
+"""Verify WeChat identity and compatibility with historical observations."""
 
 import json
-import tempfile
 import unittest
-from pathlib import Path
-from unittest.mock import Mock, patch
-from urllib.parse import parse_qs, urlsplit
+from unittest.mock import patch
 
-from scripts.collect_wechat_history import backfill, discover_feed
 from scripts.wechat_articles import archive_page, rss_articles
 from scripts.x_public_io import PublicIndex
 
@@ -42,52 +38,6 @@ class WechatHistoryTests(unittest.TestCase):
     def test_different_feed_cannot_supply_articles(self):
         with self.assertRaisesRegex(ValueError, "archive_stream_mismatch"):
             archive_page(json.dumps({"id": "feed/" + FEED, "items": [{"origin": {}}]}), "A", FEED)
-
-    def test_archive_resumes_at_boundary_and_deduplicates(self):
-        def page(ids):
-            return json.dumps(
-                {
-                    "id": "feed/" + FEED,
-                    "items": [
-                        {
-                            "published": i * 1000,
-                            "originId": LINK.replace("42", str(i)),
-                            "origin": {"title": "A", "streamId": "feed/" + FEED},
-                            "title": "Title",
-                        }
-                        for i in ids
-                    ],
-                }
-            )
-
-        client = Mock()
-        client.fetch.side_effect = [page([1, 2]), page([2, 3]), page([2, 3])]
-        state = {"feed_url": FEED, "account": "A", "articles": {}, "indexes": {}}
-        with (
-            tempfile.TemporaryDirectory() as folder,
-            patch("scripts.collect_wechat_history.PAGE_SIZE", 2),
-        ):
-            path = Path(folder) / "state.json"
-            backfill(state, path, client, 1)
-            state = json.loads(path.read_text("utf-8"))
-            backfill(state, path, client, 2)
-        url = client.fetch.call_args_list[1].args[0]
-        self.assertEqual(parse_qs(urlsplit(url).query)["newerThan"], ["1999"])
-        self.assertEqual(len(state["articles"]), 3)
-        self.assertEqual(state["indexes"]["feedly"]["result"], "stalled_cursor")
-
-    def test_ambiguous_sources_require_manual_mapping(self):
-        client = Mock()
-        client.fetch.return_value = json.dumps(
-            {
-                "results": [
-                    {"title": "A", "feedId": f"feed/https://{x}/wechat/a.xml"}
-                    for x in ("a.org", "b.org")
-                ]
-            }
-        )
-        with self.assertRaisesRegex(ValueError, "ambiguous_feed"):
-            discover_feed("A", client)
 
     def test_longest_robots_rule_for_public_stream(self):
         client = PublicIndex("https://example.org")
