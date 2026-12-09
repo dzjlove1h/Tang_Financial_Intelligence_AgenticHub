@@ -25,6 +25,12 @@ SEARCH_PAGE = "weixin://resourceid/Search/app.html"
 PROFILE_PAGE = "weixin://resourceid/SubscriptionProfile/profile.html"
 ARTICLE_PAGE = "https://mp.weixin.qq.com/s"
 REQUEST_TIMEOUT = 14
+SW_SHOWNOACTIVATE = 4
+CWP_SKIP_UNUSABLE = 7  # Invisible, disabled and transparent child windows.
+WM_MOUSEMOVE = 0x0200
+WM_LBUTTONDOWN = 0x0201
+WM_LBUTTONUP = 0x0202
+MK_LBUTTON = 1
 ACCOUNT_DESCRIPTION = re.compile(r"\s+(?:账号描述|帐号描述)\s*[：:]")
 CARD_DATE = re.compile(r"^(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日(?:\s|$)")
 ARTICLE_DATE = re.compile(r"\d{4}年\d{1,2}月\d{1,2}日(?:\s+\d{1,2}:\d{2})?")
@@ -93,7 +99,8 @@ class Input(ctypes.Structure):
 
 
 class Win32:
-    def __init__(self):
+    def __init__(self, no_mouse=False):
+        self.no_mouse = no_mouse
         user32 = ctypes.WinDLL("user32", use_last_error=True)
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
@@ -113,6 +120,11 @@ class Win32:
             (user32, "GetClipboardSequenceNumber", dword, ()),
             (user32, "SetCursorPos", boolean, (ctypes.c_int, ctypes.c_int)),
             (user32, "WindowFromPoint", hwnd, (wintypes.POINT,)),
+            (user32, "IsChild", boolean, (hwnd, hwnd)),
+            (user32, "ScreenToClient", boolean, (hwnd, ctypes.POINTER(wintypes.POINT))),
+            (user32, "GetClientRect", boolean, (hwnd, ctypes.POINTER(wintypes.RECT))),
+            (user32, "ChildWindowFromPointEx", hwnd, (hwnd, wintypes.POINT, wintypes.UINT)),
+            (user32, "PostMessageW", boolean, (hwnd, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)),
             (user32, "FindWindowW", hwnd, (wintypes.LPCWSTR, wintypes.LPCWSTR)),
             (user32, "SendInput", wintypes.UINT, (wintypes.UINT, ctypes.POINTER(Input), ctypes.c_int)),
             (kernel32, "GetCurrentThreadId", dword, ()),
@@ -152,6 +164,8 @@ class Win32:
         return handles
 
     def activate(self, handle):
+        if self.no_mouse:
+            raise RuntimeError("不抢鼠标模式禁止主动激活微信窗口。")
         if self.IsIconic(handle):
             self.ShowWindowAsync(handle, 9)
         if self.foreground() == handle:
@@ -160,8 +174,11 @@ class Win32:
         if self.foreground() != handle:
             foreground_thread = self.GetWindowThreadProcessId(self.GetForegroundWindow(), None)
             current_thread = self.GetCurrentThreadId()
-            attached = (foreground_thread and foreground_thread != current_thread
-                        and self.AttachThreadInput(current_thread, foreground_thread, True))
+            attached = (
+                foreground_thread
+                and foreground_thread != current_thread
+                and self.AttachThreadInput(current_thread, foreground_thread, True)
+            )
             try:
                 self.SetForegroundWindow(handle)
             finally:
@@ -170,17 +187,67 @@ class Win32:
         time.sleep(0.2)
 
     def send(self, events):
+        if self.no_mouse:
+            raise RuntimeError("不抢鼠标模式禁止发送全局键鼠输入。")
         inputs = (Input * len(events))(*events)
         if self.SendInput(len(events), inputs, ctypes.sizeof(Input)) != len(events):
             raise RuntimeError("微信窗口未接受输入。")
 
     def click(self, x, y, host):
+        if self.no_mouse:
+            self.post_click(x, y, host)
+            return
         hit = self.WindowFromPoint(wintypes.POINT(x, y))
         if not host or host not in (self.GetAncestor(hit, 2), self.GetAncestor(hit, 3)):
             raise RuntimeError("目标控件被其他窗口遮挡。")
         if not self.SetCursorPos(x, y):
             raise RuntimeError("无法定位微信控件。")
         self.send([Input(0, InputData(mouse=MouseInput(flags=flag))) for flag in (2, 4)])
+
+    def post_click(self, x: int, y: int, host: int) -> None:
+        """Post a client-area click inside the verified window or raise RuntimeError."""
+        if not host or not self.IsWindow(host):
+            raise RuntimeError("目标微信窗口已关闭。")
+        owner = self.process_id(host)
+        if not owner:
+            raise RuntimeError("无法确认目标微信窗口。")
+
+        def belongs(handle):
+            return handle and (handle == host or self.IsChild(host, handle))
+
+        def client_point(handle):
+            point = wintypes.POINT(x, y)
+            bounds = wintypes.RECT()
+            if not self.ScreenToClient(handle, ctypes.byref(point)):
+                raise RuntimeError("无法计算目标窗口中的位置。")
+            if not self.GetClientRect(handle, ctypes.byref(bounds)) or not (
+                bounds.left <= point.x < bounds.right and bounds.top <= point.y < bounds.bottom
+            ):
+                raise RuntimeError("点击位置不在目标微信窗口内。")
+            return point
+
+        point = client_point(host)
+        target = self.WindowFromPoint(wintypes.POINT(x, y))
+        if not belongs(target):
+            # The screen hit can be an unrelated window covering WeChat.
+            target = host
+            while True:
+                child = self.ChildWindowFromPointEx(target, point, CWP_SKIP_UNUSABLE)
+                if not child or child == target:
+                    break
+                if not belongs(child) or not self.IsChild(target, child):
+                    raise RuntimeError("目标控件不属于预期微信窗口。")
+                target = child
+                point = client_point(target)
+        if not self.IsWindow(target) or not belongs(target) or self.process_id(host) != owner:
+            raise RuntimeError("目标控件不属于预期微信窗口。")
+        point = client_point(target)
+        if not (0 <= point.x <= 0x7FFF and 0 <= point.y <= 0x7FFF):
+            raise RuntimeError("点击位置超出窗口消息的坐标范围。")
+        position = point.x | (point.y << 16)
+        for message, keys in ((WM_MOUSEMOVE, 0), (WM_LBUTTONDOWN, MK_LBUTTON), (WM_LBUTTONUP, 0)):
+            if not self.PostMessageW(target, message, keys, position):
+                raise RuntimeError("微信窗口未接受定向点击。")
 
     def click_window_point(self, host, x, y):
         bounds = wintypes.RECT()
@@ -209,7 +276,7 @@ class BrowserTab:
 
 
 class WeixinAutomation:
-    def __init__(self):
+    def __init__(self, no_mouse=False):
         from pythonnet import load
 
         load("netfx")
@@ -239,7 +306,7 @@ class WeixinAutomation:
         self.abandoned_mutex = AbandonedMutexException
         self.invocation_error = InvalidOperationException
         self.ui_errors = (automation.ElementNotAvailableException, ExternalException, InvalidOperationException)
-        self.win = Win32()
+        self.win = Win32(no_mouse=no_mouse)
 
     @contextmanager
     def exclusive(self):
@@ -302,41 +369,73 @@ class WeixinAutomation:
             return ""
         return pattern.Current.Value or ""
 
+    @staticmethod
+    def clickable_bounds(item):
+        rect = item.Current.BoundingRectangle
+        return None if rect.IsEmpty or rect.Width < 1 or rect.Height < 1 else rect
+
     def click(self, item, host):
         invoke = self.pattern(item, self.ui.InvokePattern.Pattern)
         if invoke is not None:
             invoke.Invoke()
             return
-        rect = item.Current.BoundingRectangle
-        if rect.IsEmpty or rect.Width < 1 or rect.Height < 1:
+        rect = self.clickable_bounds(item)
+        if rect is None:
             scroll = self.pattern(item, self.ui.ScrollItemPattern.Pattern)
             if scroll is not None:
                 scroll.ScrollIntoView()
                 time.sleep(0.2)
-                rect = item.Current.BoundingRectangle
-        if rect.IsEmpty or rect.Width < 1 or rect.Height < 1:
+                rect = self.clickable_bounds(item)
+        if rect is None and self.win.no_mouse:
+            rect = self.wait(lambda: self.clickable_bounds(item), seconds=1.3)
+        if rect is None:
             raise RuntimeError("微信控件已经离开可见区域。")
         self.win.click(int(rect.X + rect.Width / 2), int(rect.Y + rect.Height / 2), host)
 
     def weixin_window(self):
-        process = next((proc for proc in self.process.GetProcessesByName("Weixin")
-                        if proc.MainWindowHandle.ToInt64()), None)
+        process = next(
+            (
+                proc
+                for proc in self.process.GetProcessesByName("Weixin")
+                if proc.MainWindowHandle.ToInt64()
+            ),
+            None,
+        )
         if process is None:
             raise RuntimeError("请先启动并登录电脑微信。")
         if process.MainModule.FileVersionInfo.FileVersion != WEIXIN_VERSION:
             raise RuntimeError(f"此脚本按电脑微信 {WEIXIN_VERSION} 的界面定位控件。")
         handle = int(process.MainWindowHandle.ToInt64())
+        if self.win.no_mouse:
+            if self.win.IsIconic(handle) or not self.win.IsWindowVisible(handle):
+                self.win.ShowWindowAsync(handle, SW_SHOWNOACTIVATE)
+            self.wait(
+                lambda: handle
+                if self.win.IsWindowVisible(handle) and not self.win.IsIconic(handle)
+                else None,
+                "微信主窗口未能恢复。",
+                seconds=2.5,
+            )
+            return handle, self.root(handle)
         self.win.activate(handle)
         if self.win.foreground() != handle:
             taskbar = self.win.FindWindowW("Shell_TrayWnd", None)
             if taskbar:
-                buttons = [button for button in self.elements(self.root(taskbar), self.types.Button)
-                           if re.match(r"^微信(?:\s*-|\s*[（(]|$)", button.Current.Name or "")
-                           and not button.Current.IsOffscreen]
+                buttons = [
+                    button
+                    for button in self.elements(self.root(taskbar), self.types.Button)
+                    if re.match(r"^微信(?:\s*-|\s*[（(]|$)", button.Current.Name or "")
+                    and not button.Current.IsOffscreen
+                ]
                 if len(buttons) == 1 and self.win.foreground() != handle:
                     self.click(buttons[0], taskbar)
-        self.wait(lambda: handle if self.win.foreground() == handle and not self.win.IsIconic(handle) else None,
-                  "微信主窗口未能切到前台。", seconds=2.5)
+        self.wait(
+            lambda: handle
+            if self.win.foreground() == handle and not self.win.IsIconic(handle)
+            else None,
+            "微信主窗口未能切到前台。",
+            seconds=2.5,
+        )
         return handle, self.root(handle)
 
     def find_page(self, root, prefix, **query):
@@ -376,9 +475,23 @@ class WeixinAutomation:
     def open_search(self, handle, window):
         if self.search_input(window) is not None:
             return
+        if self.win.no_mouse:
+            search = self.find(window, self.element.NameProperty, "搜一搜", self.types.Button)
+            if search is not None:
+                self.click(search, handle)
+                self.wait(lambda: self.search_input(window), "找不到搜一搜的输入框。")
+                return
         self.win.click_window_point(handle, 31, 255)
-        time.sleep(0.4)
-        self.win.click_window_point(handle, 125, 200)
+        time.sleep(0.65 if self.win.no_mouse else 0.4)
+        search = (
+            self.find(window, self.element.NameProperty, "搜一搜", self.types.Button)
+            if self.win.no_mouse
+            else None
+        )
+        if search is not None:
+            self.click(search, handle)
+        else:
+            self.win.click_window_point(handle, 125, 200)
         self.wait(lambda: self.search_input(window), "找不到搜一搜的输入框。")
 
     def account_search_selected(self, window):
@@ -389,6 +502,32 @@ class WeixinAutomation:
     def account_cards(self, document):
         cards = [(button, button.Current.Name or "") for button in self.elements(document, self.types.Button)]
         return [(button, label) for button, label in cards if ACCOUNT_DESCRIPTION.search(label)]
+
+    def submit_search(self, handle, window, field, query):
+        if self.win.no_mouse:
+            value = self.pattern(field, self.ui.ValuePattern.Pattern)
+            if value is None or value.Current.IsReadOnly:
+                raise RuntimeError("微信搜索框暂时不支持直接输入。")
+            value.SetValue(query)
+
+            def search_action():
+                button = self.find(window, self.element.NameProperty, "搜索", self.types.Button)
+                return (
+                    self.pattern(button, self.ui.InvokePattern.Pattern)
+                    if button is not None
+                    else None
+                )
+
+            invoke = self.wait(search_action, "微信搜索按钮未提供 UI Automation 调用。")
+            invoke.Invoke()
+            return
+        try:
+            field.SetFocus()
+        except self.invocation_error:
+            self.click(field, handle)
+        if self.win.foreground() != handle:
+            raise RuntimeError("微信窗口没有保持在前台。")
+        self.win.enter_query(query)
 
     def search(self, query):
         handle, window = self.weixin_window()
@@ -413,13 +552,7 @@ class WeixinAutomation:
         field = self.wait(lambda: self.search_input(window), "找不到公众号搜索框。")
         previous = self.find_page(window, SEARCH_PAGE, type="51")
         old_labels = [label for _, label in self.account_cards(previous)] if previous is not None else []
-        try:
-            field.SetFocus()
-        except self.invocation_error:
-            self.click(field, handle)
-        if self.win.foreground() != handle:
-            raise RuntimeError("微信窗口没有保持在前台。")
-        self.win.enter_query(query)
+        self.submit_search(handle, window, field, query)
         sent = time.monotonic()
 
         def results():
@@ -515,7 +648,7 @@ class WeixinAutomation:
             lambda: self.find(profile, self.element.NameProperty, "文章", self.types.TabItem),
             "公众号主页没有可见的文章标签。",
         )
-        if self.win.foreground() != profile_host:
+        if not self.win.no_mouse and self.win.foreground() != profile_host:
             self.win.activate(profile_host)
         self.click(articles, profile_host)
         newest, card_day = self.wait(
@@ -580,7 +713,7 @@ class WeixinAutomation:
         )
         url = public_article_url(self.value(content))
         try:
-            if self.win.foreground() == host:
+            if (not self.win.no_mouse or not url) and self.win.foreground() == host:
                 url = self.copy_link(host) or url
         except (RuntimeError, *self.ui_errors):
             pass
@@ -710,10 +843,13 @@ class WeixinAutomation:
 def parse_args(argv):
     parser = argparse.ArgumentParser(description="搜索微信公众号或读取该账号最新文章，输出 JSON。")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("search", help="搜索公众号候选").add_argument("account", metavar="关键词")
+    search = commands.add_parser("search", help="搜索公众号候选")
+    search.add_argument("account", metavar="关键词")
     latest = commands.add_parser("latest", help="取最新文章并关闭微信页签")
     latest.add_argument("account", metavar="公众号名")
     latest.add_argument("subject", nargs="?", default="", metavar="认证主体")
+    for command in (search, latest):
+        command.add_argument("--no-mouse", action="store_true", help="不移动鼠标或发送全局键鼠输入")
     args = parser.parse_args(argv)
     args.account = args.account.strip()
     if not args.account or any(unicodedata.category(char) == "Cc" for char in args.account):
@@ -733,7 +869,7 @@ def main(argv=None):
         print("无法初始化 Windows UI Automation 所需的 STA 线程。", file=sys.stderr)
         return 1
     try:
-        automation = WeixinAutomation()
+        automation = WeixinAutomation(no_mouse=args.no_mouse)
         with automation.exclusive():
             if args.command == "search":
                 _, cards = automation.search(args.account)

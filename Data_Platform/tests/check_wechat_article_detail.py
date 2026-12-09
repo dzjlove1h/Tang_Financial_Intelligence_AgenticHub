@@ -77,7 +77,7 @@ class LinkDetailTest(unittest.TestCase):
         ):
             folder = Path(path)
             self.assertEqual(run(folder, replay=False, discover_only=False), 1)
-            latest.assert_called_once_with(ACCOUNT, "")
+            latest.assert_called_once_with(ACCOUNT, "", no_mouse=False)
             report = json.loads((folder / "collection.json").read_text(encoding="utf-8"))
             self.assertEqual(report[ACCOUNT]["status"], "detail_pending")
             self.assertEqual(report[ACCOUNT]["article_url"], link)
@@ -100,7 +100,7 @@ class LinkDetailTest(unittest.TestCase):
         ):
             folder = Path(path)
             self.assertEqual(run(folder, replay=False, discover_only=True), 1)
-            latest.assert_called_once_with(ACCOUNT, "")
+            latest.assert_called_once_with(ACCOUNT, "", no_mouse=False)
             report = json.loads((folder / "collection.json").read_text(encoding="utf-8"))
             self.assertEqual(report[ACCOUNT]["error"], "weixinmp_window_obstructed")
             self.assertNotIn("第二个账号", report)

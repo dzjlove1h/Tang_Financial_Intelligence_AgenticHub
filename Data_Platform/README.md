@@ -139,6 +139,8 @@ uv run --no-project --python 3.12 python -m scripts.weixinmp_batch --checkpoint 
 仅重跑失败账号时，沿用原检查点目录并加 `--retry-failed`。可用 `--attempts` 调整每个账号的尝试上限，默认 2 次。
 公众号在微信里的实际写法可通过清单中的 `采集名称` 指定。原清单名称用于对应已有来源和任务记录。
 
+单账号或批量命令可以加 `--no-mouse`。脚本用 Windows UI Automation 和微信窗口内的定向消息，微信客户端仍可能自行弹窗或切换焦点。[运行和验证](docs/015-本地增量与对账.md#不抢鼠标模式)
+
 ## 回填微信公众号历史文章
 
 从 Data_Platform 目录运行，依赖 Compose 的应用镜像和已迁移的 PostgreSQL。程序读取当前有效关注的公众号，按名称核对 RSS 频道和公开历史索引，保留微信文章链接。可以用 `--account` 指定账号，省略时检查全部有效关注。
