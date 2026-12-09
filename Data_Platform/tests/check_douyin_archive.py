@@ -33,4 +33,4 @@ class ArchiveTests(unittest.TestCase):
         }
         state = {"profile_id": "expected", "posts": {key: {"observations": {"douyin": work}}}}
         with self.assertRaisesRegex(ValueError, "identity"):
-            list(verified_works({"公开主页ID": "expected"}, state))
+            list(verified_works("expected", state))

@@ -8,8 +8,11 @@ from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import Page
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
-BASE = "https://www.douyin.com"
-PROFILE_ID = re.compile(r"MS4w[A-Za-z0-9_-]{8,160}")
+if __package__:
+    from .douyin_sources import BASE
+else:
+    from douyin_sources import BASE
+
 WORK_PATH = re.compile(r"/(video|note)/([0-9]{15,20})/?")
 POST_LIST = '[data-e2e="user-post-list"]'
 

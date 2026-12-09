@@ -78,9 +78,11 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m playwright install chromium
 ```
 
-采集程序只处理[初始关注清单](docs/初始关注文档.json)中已配置公开主页 ID 且在数据库中仍有有效关注的抖音作者。程序先检查作者主页「作品」栏，再打开每个候选作品的详情页，按作品 ID 和作者主页核对文案。主页异常时，仍可处理清单里的历史作品样本以及命令行补充的公开链接。
+通过 `POST /v1/sources` 添加来源时，把 `platform` 设为 `douyin`，在 `home_url` 填写作者的 `https://www.douyin.com/user/MS4w…` 公开主页。新增来源会创建数据中台本地订阅，下次运行采集脚本时进入采集列表。暂停或取消该来源的最后一条本地订阅后，下次运行会跳过它。[请求示例和旧来源匹配规则](docs/015-本地增量与对账.md#按已关注的抖音主页采集)
 
-首次启用本机存储时，管理员在项目根目录初始化这批来源缺少的文案、原文快照、图片和视频留存策略。已有策略优先，新增策略默认关闭导出。本机这四个来源已经完成初始化。
+程序先检查作者主页「作品」栏，再打开候选作品详情页核对作品 ID 和作者主页。主页异常时，仍可处理[初始关注清单](docs/初始关注文档.json)中对应作者的历史样本或命令行补充的公开链接。
+
+首次为新来源启用本机存储时，管理员在项目根目录初始化缺少的文案、原文快照、图片和视频留存策略。可用 `--handle "博主名称"` 只处理指定名称。已有策略优先，新增策略默认关闭导出。
 
 ```powershell
 docker compose run --rm --no-deps -T -v "${PWD}:/workspace:ro" -w /workspace --entrypoint python migrate -m scripts.archive_douyin_history --enable-storage

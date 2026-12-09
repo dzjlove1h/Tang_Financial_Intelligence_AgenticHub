@@ -17,25 +17,20 @@ from app.douyin_archive import archive_asset
 from app.ingestion import checksum, get_source, process_run
 from app.providers import ManualInput, import_manual
 from app.storage import audit
+from scripts.douyin_sources import FOLLOWED_DOUYIN, DouyinSource, resolve_accounts
 from scripts.x_public_io import ROOT, write_json
 
 BASIS = "Operator-requested local archive of followed public Douyin works"
 OPERATOR = str(uuid5(NAMESPACE_URL, "tang-data-platform/local-douyin-archive"))
 
 
-def source_for(cur: RealDictCursor, name: str) -> dict | None:
-    """Find the active followed source, raising ValueError for ambiguous names."""
-    cur.execute(
-        """SELECT s.id FROM data.sources s JOIN data.source_accounts a ON a.id=s.account_id
-           WHERE a.platform='douyin' AND lower(a.display_name)=lower(%s) AND s.business_status='active'
-             AND EXISTS(SELECT 1 FROM data.source_subscriptions f WHERE f.source_id=s.id AND f.is_following)
-           FOR UPDATE OF s""",
-        (name,),
-    )
-    rows = cur.fetchall()
-    if len(rows) > 1:
-        raise ValueError("ambiguous_followed_source")
-    return get_source(cur, str(rows[0]["id"])) if rows else None
+def source_for(cur: RealDictCursor, account: DouyinSource) -> dict | None:
+    """Lock the selected source and recheck its subscription and author before writing."""
+    cur.execute(FOLLOWED_DOUYIN + " AND s.id=%s FOR UPDATE OF s", (account.id,))
+    current = resolve_accounts(cur.fetchall())
+    if current and current[0].profile_id == account.profile_id:
+        return get_source(cur, account.id)
+    return None
 
 
 def enable_storage(cur: RealDictCursor, source: dict) -> None:
@@ -54,9 +49,8 @@ def enable_storage(cur: RealDictCursor, source: dict) -> None:
             audit(cur, source["id"], None, OPERATOR, "policy_" + kind, BASIS)
 
 
-def verified_works(account: dict, state: dict) -> Iterator[dict]:
+def verified_works(profile: str, state: dict) -> Iterator[dict]:
     """Yield works with matching identities or raise ValueError for an invalid checkpoint."""
-    profile = account["公开主页ID"]
     if state["profile_id"] != profile:
         raise ValueError("checkpoint_profile_mismatch")
     for key, row in state["posts"].items():
@@ -72,10 +66,10 @@ def verified_works(account: dict, state: dict) -> Iterator[dict]:
         yield work
 
 
-def ingest(name: str, works: list[dict]) -> dict[str, dict]:
+def ingest(account: DouyinSource, works: list[dict]) -> dict[str, dict]:
     """Return the saved versions by post ID, raising on an incomplete synchronization."""
     with database() as cur:
-        source = source_for(cur, name)
+        source = source_for(cur, account)
         if not source:
             return {}
         ids = []
@@ -161,6 +155,7 @@ def archive_work(work: dict, content: dict) -> dict:
     return {
         "post_id": work["post_id"],
         "content_id": content["id"],
+        "source_id": content["source_id"],
         "version": content["version"],
         "media_checked": "assets" in work,
         "objects": receipts,
@@ -176,32 +171,41 @@ def main() -> None:
         "--enable-storage", action="store_true", help="initialize missing media policies only"
     )
     args = parser.parse_args()
-    seed = json.loads((ROOT / "docs/初始关注文档.json").read_text(encoding="utf-8"))
+    names = {name.casefold() for name in args.handle or ()}
+    with database() as cur:
+        cur.execute(FOLLOWED_DOUYIN)
+        accounts = [
+            a for a in resolve_accounts(cur.fetchall()) if not names or a.name.casefold() in names
+        ]
+    if names - {a.name.casefold() for a in accounts}:
+        parser.error("creator needs an active Douyin follow and a known public profile")
     report = {}
+    by_profile = {}
     if not args.enable_storage:
         object_store.ensure_bucket()
-    for account in seed["平台"]["抖音"]["账号"]:
-        name = account["博主名称"]
-        if args.handle and name.casefold() not in {s.casefold() for s in args.handle}:
-            continue
+    for account in accounts:
         if args.enable_storage:
             with database() as cur:
-                source = source_for(cur, name)
+                source = source_for(cur, account)
                 if source:
                     enable_storage(cur, source)
             continue
-        path = args.output / (account["公开主页ID"] + ".json")
+        profile = account.profile_id
+        path = args.output / f"{profile}.json"
         if not path.exists():
             continue
-        works = list(verified_works(account, json.loads(path.read_text(encoding="utf-8"))))
-        contents = ingest(name, works)
+        works = list(verified_works(profile, json.loads(path.read_text(encoding="utf-8"))))
+        contents = ingest(account, works)
         if not contents:
             continue
         with ThreadPoolExecutor(max_workers=3) as pool:
             jobs = [pool.submit(archive_work, w, contents[w["post_id"]]) for w in works]
-            report[name] = [job.result() for job in jobs]
-        write_json(args.output / f"archive-{account['公开主页ID']}.json", report[name])
-        print(f"{name}: {len(contents)} PostgreSQL works", flush=True)
+            receipts = [job.result() for job in jobs]
+        report.setdefault(account.name, []).extend(receipts)
+        profile_receipts = by_profile.setdefault(profile, [])
+        profile_receipts.extend(receipts)
+        write_json(args.output / f"archive-{profile}.json", profile_receipts)
+        print(f"{account.name}: {len(contents)} PostgreSQL works", flush=True)
     if not args.enable_storage:
         aggregate = args.output / "archive.json"
         if args.handle:
