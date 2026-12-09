@@ -1,4 +1,4 @@
-"""Recover media for existing observations and archive files with per-article receipts."""
+"""Archive known media from saved observations with per-article receipts."""
 
 import hashlib
 import os
@@ -8,16 +8,14 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from http.client import HTTPException
 from pathlib import Path
-from urllib.parse import urlsplit
-from xml.etree.ElementTree import ParseError
 
 from botocore.exceptions import BotoCoreError, ClientError
 
 from app import object_store
 from app.media_archive import archive_asset
-from scripts.wechat_articles import MEDIA_VERSION, archive_page, checked_assets, rss_articles
+from scripts.wechat_articles import checked_assets
 from scripts.wechat_media import downloadable
-from scripts.x_public_io import PublicIndex, write_json
+from scripts.x_public_io import write_json
 
 BUCKET = "tang-wechat-media-local"
 
@@ -40,50 +38,6 @@ def account_lock(path: Path) -> Iterator[None]:
 
             flock(stream, LOCK_EX)
         yield
-
-
-def restore_media(
-    state: dict, path: Path, clients: dict, curated_feed: str | None, selected_id: str | None = None
-) -> dict[str, str]:
-    """Restore attachments by article ID and return per-source failures; disk errors may propagate."""
-    pending = {}
-    for key, entry in state["articles"].items():
-        if selected_id and key != selected_id:
-            continue
-        for index, obs in entry["observations"].items():
-            if obs.get("media_version") != MEDIA_VERSION:
-                pending.setdefault((index, obs["index_url"]), set()).add(key)
-    errors = {}
-    for (index, url), keys in pending.items():
-        origin = "https://" + urlsplit(url).netloc
-        if not (
-            (index == "rss" and url == curated_feed)
-            or (
-                index == "feedly"
-                and url.startswith("https://cloud.feedly.com/v3/streams/contents?")
-            )
-        ):
-            errors[url] = "unverified_index"
-            continue
-        if origin not in clients:
-            clients[origin] = PublicIndex(origin)
-        try:
-            raw = clients[origin].fetch(url)
-            if index == "rss":
-                rows = rss_articles(raw, state["account"])
-            else:
-                rows, _, _ = archive_page(raw, state["account"], state["feed_url"])
-            for row in rows:
-                if row and row["article_id"] in keys:
-                    obs = state["articles"][row["article_id"]]["observations"][index]
-                    obs.update(assets=row["assets"], media_version=MEDIA_VERSION)
-                    keys.discard(row["article_id"])
-            if keys:
-                errors[url] = "article_no_longer_in_window"
-            write_json(path, state)
-        except (OSError, HTTPException, ValueError, ParseError, KeyError) as exc:
-            errors[url] = str(exc)
-    return errors
 
 
 def process_media(

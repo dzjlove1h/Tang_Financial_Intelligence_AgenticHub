@@ -127,7 +127,7 @@ docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api py
 uv run --no-project --python 3.12 python -m scripts.collect_weixinmp --source-id <来源UUID> --run-weixinmp
 ```
 
-该命令调用 `tools/WeixinMp-Python-Windows-x64` 内的采集程序，会操作当前登录会话中的微信窗口。每个来源读取最新一篇，保留微信原文链接。网页或匹配的订阅源提供的正文入 PostgreSQL，原始快照和可下载媒体入 RustFS。视频播放器保留引用。需要按初始清单跑全部 57 个公众号时，在同一目录运行下方命令。恢复时沿用同一个检查点目录，每次新采集使用新目录。[015 采集说明](docs/015-本地增量与对账.md#windows-微信公众号采集)
+新文章统一由本地 Windows 微信发现。采集程序从当前登录会话读取每个来源的最新一篇，保存原文链接和可读取的正文。入库时可从该链接的微信原文页补全正文或媒体。原文页不可读时保留本地导出及详情状态。正文入 PostgreSQL，快照和可下载媒体入 RustFS。批量采集使用下方命令，恢复时沿用同一个检查点目录，每次新采集使用新目录。[015 采集说明](docs/015-本地增量与对账.md#windows-微信公众号采集)
 
 ```powershell
 uv run --no-project --python 3.12 python -m scripts.weixinmp_batch --checkpoint .local/weixinmp/latest
@@ -142,17 +142,9 @@ uv run --no-project --python 3.12 python -m scripts.weixinmp_batch --checkpoint 
 单账号或批量命令可以加 `--no-mouse`。脚本用 Windows UI Automation 和微信窗口内的定向消息，微信客户端仍可能自行弹窗或切换焦点。[运行和验证](docs/015-本地增量与对账.md#不抢鼠标模式)
 首次真机抽测前 10 个公众号，全部取得原文链接，其中 4 个取得正文。
 
-## 回填微信公众号历史文章
+## 重放微信公众号历史检查点
 
-从 Data_Platform 目录运行，依赖 Compose 的应用镜像和已迁移的 PostgreSQL。程序读取当前有效关注的公众号，按名称核对 RSS 频道和公开历史索引，保留微信文章链接。可以用 `--account` 指定账号，省略时检查全部有效关注。
-
-```powershell
-docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api python -m scripts.collect_wechat_history --account "慢雾科技" --max-pages 2
-```
-
-每次每个账号默认最多读取 5 页历史记录，每页请求 20 条。重复运行会从已保存的位置继续，加 `--resume` 可跳过已检查完的窗口。要从最早一页重新核对，加 `--from-start`。本机 Docker 需要使用系统代理时，可在 `-v` 前传 `-e https_proxy=http://host.docker.internal:端口`，端口取自本机代理设置。
-
-用于重放的文章副本和采集断点保存在 `.local/wechat-history/`。全量关注报告为 `summary.json`，指定账号时为 `summary-selected.json`。报告中的 `file` 指向该名称的文章文件。`distinct_articles` 表示本地已发现的微信文章标识数，`with_public_text` 统计非空文本。判断覆盖范围时请同时查看各索引的停止原因及原文链接中的公众号标识。每篇分别记录标题、微信原文链接、来源提供的发布时间、正文和摘要。扩展已核实的 RSS 地址时编辑[公众号订阅源映射](docs/wechat-feeds.json)。[004 实测范围与字段口径](docs/004-接入可行性.md)
+从 Data_Platform 目录运行，依赖 Compose 的应用镜像、已迁移的 PostgreSQL 和 RustFS。该入口只处理 `.local/wechat-history/` 中已经保存的文章和媒体引用。可以用 `--account` 指定一个有效关注的账号，省略时处理所有仍有效关注的账号。
 
 公众号文章入 PostgreSQL 的 `data.contents`，版本和媒体引用入 `data.content_versions`。RustFS 的 `tang-content` 桶保存逐篇 JSON 快照、正文配图、封面和有文件直链的视频。`data.content_objects` 通过内容 ID、版本、对象键和 SHA-256 关联文件，首次写入后回读校验。播放器和直播预约只登记引用。此前抽验的两张图片保留在旧桶 `tang-wechat-media-local`。
 
