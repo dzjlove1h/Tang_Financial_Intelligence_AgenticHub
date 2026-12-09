@@ -5,20 +5,19 @@
 """Search WeChat Official Accounts and read their latest article on Windows."""
 
 import argparse
-from contextlib import contextmanager
 import ctypes
-from ctypes import wintypes
-from dataclasses import dataclass
-from datetime import date, timedelta
 import json
 import os
-from pathlib import Path
 import re
 import sys
 import time
 import unicodedata
+from contextlib import contextmanager
+from ctypes import wintypes
+from dataclasses import dataclass
+from datetime import date, timedelta
+from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
-
 
 WEIXIN_VERSION = "4.2.1.52"
 SEARCH_INPUT_ID = "weixin-search-input"
@@ -352,14 +351,21 @@ class WeixinAutomation:
                 return doc
         return None
 
-    def browser_pages(self, prefix, **query):
-        pids = {int(proc.Id) for name in ("Weixin", "WeChatAppEx") for proc in self.process.GetProcessesByName(name)}
+    def browser_hosts(self):
+        pids = {
+            int(proc.Id)
+            for name in ("Weixin", "WeChatAppEx")
+            for proc in self.process.GetProcessesByName(name)
+        }
         foreground = self.win.foreground()
         handles = self.win.visible_windows(pids)
         if foreground in handles:
             handles.remove(foreground)
             handles.insert(0, foreground)
-        for handle in handles:
+        return handles
+
+    def browser_pages(self, prefix, **query):
+        for handle in self.browser_hosts():
             page = self.find_page(self.root(handle), prefix, **query)
             if page is not None:
                 yield handle, page
@@ -479,54 +485,99 @@ class WeixinAutomation:
                          if (item.Current.Name or "").strip()) or None
 
     def latest(self, query, subject):
+        owned_tabs = []
+        try:
+            return self.read_latest(query, subject, owned_tabs)
+        finally:
+            self.close_tabs(owned_tabs)
+
+    def read_latest(self, query, subject, owned_tabs):
         search_host, cards = self.search(query)
         prefix = query.casefold()
-        matches = [button for button, label in cards
-                   if (label.casefold() == prefix or label.casefold().startswith(prefix + " "))
-                   and subject.casefold() in label.casefold()]
+        matches = [
+            button
+            for button, label in cards
+            if (label.casefold() == prefix or label.casefold().startswith(prefix + " "))
+            and subject.casefold() in label.casefold()
+        ]
         if not matches:
             raise RuntimeError("没有找到名称匹配的公众号。可先运行 search 查看候选。")
         if len(matches) > 1:
             raise RuntimeError("名称匹配到多个公众号。请补充认证主体关键词。")
-        self.click(matches[0], search_host)
-        profile_host, profile = self.wait(lambda: next(self.browser_pages(PROFILE_PAGE, showName=query), None),
-                                          "公众号主页没有打开。")
-        profile_tab = self.wait(lambda: self.capture_tab(profile_host), seconds=0.8)
+        profile_host, profile = self.open_tab(
+            lambda: self.click(matches[0], search_host),
+            lambda: next(self.browser_pages(PROFILE_PAGE, showName=query), None),
+            "公众号主页没有打开。",
+            owned_tabs,
+        )
         account_id = dict(parse_qsl(urlsplit(self.value(profile)).query)).get("userName", "")
-        articles = self.wait(lambda: self.find(profile, self.element.NameProperty, "文章", self.types.TabItem),
-                             "公众号主页没有可见的文章标签。")
+        articles = self.wait(
+            lambda: self.find(profile, self.element.NameProperty, "文章", self.types.TabItem),
+            "公众号主页没有可见的文章标签。",
+        )
         if self.win.foreground() != profile_host:
             self.win.activate(profile_host)
         self.click(articles, profile_host)
-        newest, card_day = self.wait(lambda: self.newest_card(profile), "没有读取到带发布日期的文章卡片。")
+        newest, card_day = self.wait(
+            lambda: self.newest_card(profile), "没有读取到带发布日期的文章卡片。"
+        )
         expected = re.sub(r"\s+(?:阅读|赞)\s+.*$", "", newest.Current.Name).strip()
         normalized_title = normalized_text(expected)
         normalized_account = normalized_text(query).casefold()
-        before = {public_article_url(self.value(doc)) for _, doc in self.browser_pages(ARTICLE_PAGE)}
-        self.click(newest, profile_host)
-        opened = time.monotonic()
+        before = {
+            public_article_url(self.value(doc)) for _, doc in self.browser_pages(ARTICLE_PAGE)
+        }
+        opened = None
+
+        def open_article():
+            nonlocal opened
+            opened = time.monotonic()
+            self.click(newest, profile_host)
 
         def loaded_article():
             for host, doc in self.browser_pages(ARTICLE_PAGE):
-                heading = self.find(doc, self.element.AutomationIdProperty, "activity-name", visible=False)
-                publisher = self.find(doc, self.element.AutomationIdProperty, "js_name", visible=False)
+                heading = self.find(
+                    doc, self.element.AutomationIdProperty, "activity-name", visible=False
+                )
+                publisher = self.find(
+                    doc, self.element.AutomationIdProperty, "js_name", visible=False
+                )
                 address = public_article_url(self.value(doc))
                 title = (heading.Current.Name or "").strip() if heading is not None else ""
                 new_address = address is not None and address not in before
-                same_publisher = (publisher is not None
-                                  and normalized_text(publisher.Current.Name or "").casefold() == normalized_account)
+                same_publisher = (
+                    publisher is not None
+                    and normalized_text(publisher.Current.Name or "").casefold()
+                    == normalized_account
+                )
                 actual = normalized_text(title)
-                same_title = bool(actual and (actual == normalized_title
-                                  or len(actual) >= 4 and normalized_title.startswith(actual)))
+                same_title = bool(
+                    actual
+                    and (
+                        actual == normalized_title
+                        or len(actual) >= 4
+                        and normalized_title.startswith(actual)
+                    )
+                )
                 if same_title or (new_address and same_publisher):
                     return host, doc, title or expected
-                if (new_address and not title and publisher is None and host == self.win.foreground()
-                        and time.monotonic() - opened >= 2.8):
+                if (
+                    new_address
+                    and not title
+                    and publisher is None
+                    and host == self.win.foreground()
+                    and opened is not None
+                    and time.monotonic() - opened >= 2.8
+                ):
                     return host, doc, expected
             return None
 
-        host, content, title = self.wait(loaded_article, "图文没有加载完成。")
-        article_tab = self.wait(lambda: self.capture_tab(host), seconds=0.8)
+        host, content, title = self.open_tab(
+            open_article,
+            loaded_article,
+            "图文没有加载完成。",
+            owned_tabs,
+        )
         url = public_article_url(self.value(content))
         try:
             if self.win.foreground() == host:
@@ -534,62 +585,126 @@ class WeixinAutomation:
         except (RuntimeError, *self.ui_errors):
             pass
         text = self.wait(lambda: self.article_text(content), seconds=5)
-        published = next((name.strip() for name in (item.Current.Name for item in self.elements(content, self.types.Text))
-                          if name and ARTICLE_DATE.fullmatch(name.strip())), None)
+        published = next(
+            (
+                name.strip()
+                for name in (item.Current.Name for item in self.elements(content, self.types.Text))
+                if name and ARTICLE_DATE.fullmatch(name.strip())
+            ),
+            None,
+        )
         url = url or public_article_url(self.value(content))
         if not url and not text:
             raise RuntimeError("文章已打开，但未读取到链接或正文。")
-        result = dict(account=query, accountId=account_id, title=title, publishedAt=published or card_day.isoformat(),
-                      url=url, text=text)
-        self.close_tabs(article_tab, profile_tab)
-        return result
+        return dict(
+            account=query,
+            accountId=account_id,
+            title=title,
+            publishedAt=published or card_day.isoformat(),
+            url=url,
+            text=text,
+        )
+
+    def open_tab(self, click, locate, message, owned_tabs):
+        before = {host: self.browser_tabs(host) for host in self.browser_hosts()}
+        page = None
+        try:
+            click()
+            page = self.wait(locate, message)
+            return page
+        finally:
+            try:
+                # A page can become available while an input error or a timeout unwinds.
+                page = page or locate()
+                if page:
+                    host = page[0]
+                    previous = before.get(host, ())
+                    if previous is None:
+                        print("微信页签归属未能确认。", file=sys.stderr)
+                    else:
+                        known = {target for target, _ in previous}
+
+                        def owned_tab():
+                            current = locate()
+                            if current and current[0] == host:
+                                return self.capture_new_tab(host, known)
+                            return None
+
+                        tab = self.wait(owned_tab, seconds=0.8)
+                        if tab is not None:
+                            owned_tabs.append(tab)
+                        elif any(key not in known for key, _ in (self.browser_tabs(host) or ())):
+                            print("微信页签归属未能确认。", file=sys.stderr)
+            except self.ui_errors:
+                print("微信页签归属未能确认。", file=sys.stderr)
 
     def tab_strip(self, host):
         if host and self.win.IsWindow(host):
             return self.find(self.root(host), self.element.ClassNameProperty, "FlueTabContainer")
         return None
 
-    def tab_button(self, tab, label):
-        return self.find(tab, self.element.NameProperty, label, self.types.Button, children=True)
+    def tab_button(self, tab, label, *, visible=True):
+        return self.find(tab, self.element.NameProperty, label, self.types.Button, visible=visible)
 
-    def capture_tab(self, host):
+    def browser_tabs(self, host):
         strip = self.tab_strip(host)
         if strip is None:
             return None
-        buttons = strip.FindAll(self.scope.Descendants, self.condition(
-            (self.element.ControlTypeProperty, self.types.Button),
-            (self.element.NameProperty, "关闭"), (self.element.IsOffscreenProperty, False)))
-        active = [tab for tab in (self.ui.TreeWalker.RawViewWalker.GetParent(button) for button in buttons)
-                  if tab is not None and tab.Current.ClassName == "Tab" and self.tab_button(tab, "更多") is not None]
-        return BrowserTab(host, tuple(active[0].GetRuntimeId())) if len(active) == 1 else None
+        tabs = strip.FindAll(
+            self.scope.Descendants, self.condition((self.element.ClassNameProperty, "Tab"))
+        )
+        return [(BrowserTab(host, tuple(tab.GetRuntimeId())), tab) for tab in tabs]
+
+    def capture_new_tab(self, host, before):
+        tabs = self.browser_tabs(host) or ()
+        selected, menus = [], []
+        for target, tab in tabs:
+            selection = self.pattern(tab, self.ui.SelectionItemPattern.Pattern)
+            if selection is not None and selection.Current.IsSelected:
+                selected.append(target)
+            elif self.tab_button(tab, "更多") is not None:
+                menus.append(target)
+        active = selected or menus
+        if len(active) == 1:
+            return active[0] if active[0] not in before else None
+        added = [target for target, _ in tabs if target not in before]
+        if not active and len(added) == 1 and self.win.foreground() == host:
+            return added[0]
+        return None
 
     def find_tab(self, target):
-        strip = self.tab_strip(target.host)
-        if strip is None:
-            return None
-        tabs = strip.FindAll(self.scope.Children, self.condition((self.element.ClassNameProperty, "Tab")))
-        return next((tab for tab in tabs if tuple(tab.GetRuntimeId()) == target.runtime_id), None)
+        tabs = self.browser_tabs(target.host) or ()
+        return next((tab for key, tab in tabs if key == target), None)
 
     def close_tab(self, target):
-        if target is None:
-            return False
         tab = self.find_tab(target)
         if tab is None:
-            return True
-        close = self.tab_button(tab, "关闭")
+            return not self.win.IsWindow(target.host) or self.tab_strip(target.host) is not None
+        close = self.tab_button(tab, "关闭", visible=False)
         invoke = self.pattern(close, self.ui.InvokePattern.Pattern) if close is not None else None
         if invoke is None:
             return False
         invoke.Invoke()
-        return self.wait(lambda: target if self.find_tab(target) is None else None, seconds=2.2) is not None
 
-    def close_tabs(self, article, profile):
-        try:
-            if self.close_tab(article) and (not profile or profile == article or self.close_tab(profile)):
-                return
-        except self.ui_errors:
-            pass
-        print("已获取文章，微信标签页未能自动关闭。", file=sys.stderr)
+        def closed():
+            if not self.win.IsWindow(target.host):
+                return target
+            if self.tab_strip(target.host) is not None and self.find_tab(target) is None:
+                return target
+            return None
+
+        return self.wait(closed, seconds=2.2) is not None
+
+    def close_tabs(self, owned_tabs):
+        incomplete = False
+        for tab in dict.fromkeys(reversed(owned_tabs)):
+            try:
+                if not self.close_tab(tab):
+                    incomplete = True
+            except self.ui_errors:
+                incomplete = True
+        if incomplete:
+            print("本次采集打开的微信页签未能全部关闭。", file=sys.stderr)
 
 
 def parse_args(argv):

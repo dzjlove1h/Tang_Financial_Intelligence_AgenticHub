@@ -63,8 +63,8 @@ def _latest(account: str, subject: str) -> bytes:
     if subject:
         args.append(subject)
     proc = subprocess.run(args, cwd=PACKAGE, capture_output=True, timeout=120, check=False)
+    output = proc.stderr.decode("utf-8", errors="replace")
     if proc.returncode:
-        output = proc.stderr.decode("utf-8", errors="replace")
         reason = next(
             (code for phrase, code in WINDOWS_FAILURES.items() if phrase in output),
             f"weixinmp_exit_{proc.returncode}",
@@ -72,6 +72,8 @@ def _latest(account: str, subject: str) -> bytes:
         raise RuntimeError(reason)
     if len(proc.stdout) > MAX_BYTES:
         raise RuntimeError("collector_output_too_large")
+    if "微信页签未能全部关闭" in output or "微信页签归属未能确认" in output:
+        print("本次采集仍有未关闭的微信页签。", file=sys.stderr)
     return proc.stdout
 
 

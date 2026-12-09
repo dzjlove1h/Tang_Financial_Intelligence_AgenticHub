@@ -134,6 +134,7 @@ uv run --no-project --python 3.12 python -m scripts.weixinmp_batch --checkpoint 
 ```
 
 微信窗口被遮挡或未登录时，批次会保存进度并暂停，恢复后从同一目录续跑。
+采集成功或异常退出时，程序会尝试关闭本次打开且能确认归属的微信页签。清理失败会输出提示。
 
 ## 回填微信公众号历史文章
 
