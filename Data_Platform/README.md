@@ -140,6 +140,7 @@ uv run --no-project --python 3.12 python -m scripts.weixinmp_batch --checkpoint 
 公众号在微信里的实际写法可通过清单中的 `采集名称` 指定。原清单名称用于对应已有来源和任务记录。
 
 单账号或批量命令可以加 `--no-mouse`。脚本用 Windows UI Automation 和微信窗口内的定向消息，微信客户端仍可能自行弹窗或切换焦点。[运行和验证](docs/015-本地增量与对账.md#不抢鼠标模式)
+首次真机抽测前 10 个公众号，全部取得原文链接，其中 4 个取得正文。
 
 ## 回填微信公众号历史文章
 
