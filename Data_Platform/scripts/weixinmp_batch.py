@@ -19,6 +19,11 @@ DESKTOP_ERRORS = {
     "weixinmp_login_required",
     "weixinmp_busy",
 }
+SKIP_DISCOVERY_RETRY = DESKTOP_ERRORS | {
+    "weixinmp_account_not_found",
+    "weixinmp_account_ambiguous",
+    "collector_output_too_large",
+}
 
 
 def followed_accounts() -> list[str]:
@@ -27,13 +32,29 @@ def followed_accounts() -> list[str]:
     return [item["公众号名称"] for item in doc["平台"]["微信公众号"]["账号"]]
 
 
-def run(folder: Path, *, replay: bool, discover_only: bool) -> int:
-    """Checkpoint collection results per account. Replay imports the saved exports."""
+def run(
+    folder: Path,
+    *,
+    replay: bool,
+    discover_only: bool,
+    retry_failed: bool = False,
+    attempts: int = 2,
+) -> int:
+    """Checkpoint each account, retry transient discovery errors and return the batch status."""
+    if not 1 <= attempts <= 5:
+        raise ValueError("Discovery attempts must be between 1 and 5")
+    report_path = folder / ("imports.json" if replay else "collection.json")
+    if retry_failed and not report_path.is_file():
+        raise ValueError("Retry needs an existing collection.json")
+    report = json.loads(report_path.read_bytes()) if report_path.exists() else {}
+    accounts = followed_accounts()
+    if retry_failed:
+        accounts = [name for name in accounts if report.get(name, {}).get("status") == "failed"]
+        if not accounts:
+            return 0
     folder.mkdir(parents=True, exist_ok=True)
     sources = {} if discover_only else _pipeline("followed", None, None)
-    report_path = folder / ("imports.json" if replay else "collection.json")
-    report = json.loads(report_path.read_bytes()) if report_path.exists() else {}
-    for account in followed_accounts():
+    for account in accounts:
         resume_status = report.get(account, {}).get("status")
         if not replay and resume_status not in {None, "failed", "discovered"}:
             continue
@@ -46,7 +67,7 @@ def run(folder: Path, *, replay: bool, discover_only: bool) -> int:
             elif replay:
                 continue
             else:
-                payload = json.loads(_latest(account, ""))
+                payload = _discover(account, result, attempts)
             article = observation(payload, account, None)
             result["article_url"] = article["article_url"]
             if not path.exists():
@@ -90,7 +111,25 @@ def run(folder: Path, *, replay: bool, discover_only: bool) -> int:
         print(json.dumps(result, ensure_ascii=True), flush=True)
         if result.get("error") in DESKTOP_ERRORS:
             return 1
-    return int(any(r["status"] not in {"stored", "discovered"} for r in report.values()))
+    return int(
+        any(
+            report[account]["status"] not in {"stored", "discovered"}
+            for account in accounts
+            if account in report
+        )
+    )
+
+
+def _discover(account: str, result: dict, attempts: int) -> dict:
+    """Return the collector export, retrying eligible failures with a short delay."""
+    for attempt in range(1, attempts + 1):
+        result["discovery_attempts"] = attempt
+        try:
+            return json.loads(_latest(account, ""))
+        except (RuntimeError, subprocess.TimeoutExpired, json.JSONDecodeError) as error:
+            if attempt == attempts or str(error) in SKIP_DISCOVERY_RETRY:
+                raise
+            time.sleep(2 ** (attempt - 1))
 
 
 def _save_report(path: Path, report: dict) -> None:
@@ -110,10 +149,20 @@ def main() -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--replay", action="store_true")
     mode.add_argument("--discover-only", action="store_true")
+    mode.add_argument("--retry-failed", action="store_true", help="Run only failed report entries")
+    parser.add_argument("--attempts", type=int, choices=range(1, 6), default=2)
     args = parser.parse_args()
     if not args.replay and sys.platform != "win32":
         parser.error("Discovery requires an interactive Windows session")
-    return run(args.checkpoint, replay=args.replay, discover_only=args.discover_only)
+    if args.retry_failed and not (args.checkpoint / "collection.json").is_file():
+        parser.error("--retry-failed requires an existing collection.json")
+    return run(
+        args.checkpoint,
+        replay=args.replay,
+        discover_only=args.discover_only,
+        retry_failed=args.retry_failed,
+        attempts=args.attempts,
+    )
 
 
 if __name__ == "__main__":
