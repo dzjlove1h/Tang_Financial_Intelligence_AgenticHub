@@ -122,38 +122,49 @@ def request_page(url: str, cookie: str) -> tuple[dict, int]:
         return {"state": "network_error"}, 0
 
 
-def probe(url: str, author: str, cookie: str, save: bool = False) -> dict:
-    """Check authorized read access. Save only a matching note when requested."""
+def profile_notes(page: dict) -> dict[str, str]:
+    """Return first-page note IDs and their published link tokens in page order."""
+    notes = {}
+    for batch in (page.get("user") or {}).get("notes") or []:
+        for row in batch if isinstance(batch, list) else [batch]:
+            if not isinstance(row, dict):
+                continue
+            card = row.get("noteCard")
+            if not isinstance(card, dict):
+                card = {}
+            key = row.get("id") or row.get("noteId") or card.get("noteId") or card.get("id")
+            if isinstance(key, str) and re.fullmatch(NATIVE_ID, key):
+                token = row.get("xsecToken") or card.get("xsecToken")
+                if not notes.get(key):
+                    notes[key] = token if isinstance(token, str) else ""
+    return notes
+
+
+def checked_page(url: str, cookie: str) -> tuple[dict, dict]:
+    """Return decoded data and public status without exposing request credentials."""
+    page, status = request_page(url, cookie)
+    if not 200 <= status < 300 or page.get("state") in ("invalid_page_data", "response_too_large"):
+        return {}, {**page, "http_status": status}
+    return page, {"http_status": status, "state": "page_has_no_selected_content"}
+
+
+def fetch_note(url: str, author: str, cookie: str) -> tuple[dict, dict | None]:
+    """Receive an observation only when the author and note both match the request."""
     if not re.fullmatch(NATIVE_ID, author):
         raise ValueError("invalid_author_id")
     note_id = target_note(url, author)
-    page, status = request_page(url, cookie)
-    if not 200 <= status < 300 or page.get("state") in ("invalid_page_data", "response_too_large"):
-        return {**page, "http_status": status}
-    result = {"http_status": status, "state": "page_has_no_selected_content"}
     if note_id is None:
-        profile = page.get("user") or {}
-        batches = profile.get("notes") or []
-        ids = [
-            card.get("id") or card.get("noteId")
-            for batch in batches
-            for card in (batch if isinstance(batch, list) else [batch])
-        ]
-        ids = list(
-            dict.fromkeys(
-                key for key in ids if isinstance(key, str) and re.fullmatch(NATIVE_ID, key)
-            )
-        )
-        return {**result, "state": "profile_notes" if ids else result["state"], "note_ids": ids}
+        raise ValueError("expected_note_url")
+    page, result = checked_page(url, cookie)
     detail = (page.get("note") or {}).get("noteDetailMap") or {}
     note = (detail.get(note_id) or {}).get("note")
     if not note:
-        return result
+        return result, None
     if (note.get("user") or {}).get("userId") != author:
-        return {**result, "state": "author_mismatch"}
+        return {**result, "state": "author_mismatch"}, None
     observation = note_observation(note, note_id)
     result = {
-        "http_status": status,
+        **result,
         "state": "note_detail",
         "note_id": note_id,
         "title": observation["title"],
@@ -162,19 +173,37 @@ def probe(url: str, author: str, cookie: str, save: bool = False) -> dict:
         "video_urls": len(observation["videos"]),
         "has_video_player": observation["has_video_player"],
     }
-    if save:
+    return result, observation
+
+
+def checkpoint(author: str, observations: dict[str, dict]) -> dict:
+    """Build a checkpoint compatible with the existing browser and HTTP importer."""
+    return {
+        "platform": "xiaohongshu",
+        "author_id": author,
+        "posts": {
+            key: {"post_id": key, "observations": {"xiaohongshu": item}}
+            for key, item in observations.items()
+        },
+    }
+
+
+def probe(url: str, author: str, cookie: str, save: bool = False) -> dict:
+    """Check authorized read access. Save only a matching note when requested."""
+    if not re.fullmatch(NATIVE_ID, author):
+        raise ValueError("invalid_author_id")
+    note_id = target_note(url, author)
+    if note_id is None:
+        page, result = checked_page(url, cookie)
+        if result["state"] != "page_has_no_selected_content":
+            return result
+        ids = list(profile_notes(page))
+        return {**result, "state": "profile_notes" if ids else result["state"], "note_ids": ids}
+    result, observation = fetch_note(url, author, cookie)
+    if save and observation is not None:
         file = ROOT / ".local" / "xiaohongshu-http" / author / f"{note_id}.json"
         file.parent.mkdir(parents=True, exist_ok=True)
-        write_json(
-            file,
-            {
-                "platform": "xiaohongshu",
-                "author_id": author,
-                "posts": {
-                    note_id: {"post_id": note_id, "observations": {"xiaohongshu": observation}}
-                },
-            },
-        )
+        write_json(file, checkpoint(author, {note_id: observation}))
         result["file"] = file.relative_to(ROOT).as_posix()
     return result
 

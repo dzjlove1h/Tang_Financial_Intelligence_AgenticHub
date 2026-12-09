@@ -171,6 +171,8 @@ docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api py
 
 用 `scripts.persist_xiaohongshu_history` 可将已采集的笔记和配图写入共用内容库，也可用 `--url` 在同一次运行中请求并入库。按来源及笔记 ID 去重，重跑时继续归档缺失附件。[014 小红书入库命令](docs/014-本地内容入库.md#小红书笔记入库)
 
+已有已关注的小红书来源时，可用 `--account "扯谈艺术家"` 按博主名发现并增量入库。结果含笔记标题、原文链接、内容 ID 和归档状态。[015 按博主名增量入库](docs/015-本地增量与对账.md#按小红书博主名增量入库)
+
 ## 增量测试
 
 按改动选择实施编号。例如预算调整用 `./scripts/check-local.ps1 -Feature 011 -Case budget`，划线定位用 `./scripts/check-local.ps1 -Feature 021`。添加 `-Preview` 可先查看用例。同一提交涉及多个功能时可指定多个相关编号。[用例选择与依赖](docs/026-本地验收与联调清单.md)

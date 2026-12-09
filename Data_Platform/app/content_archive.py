@@ -16,6 +16,11 @@ from .storage import audit
 MediaDownload = Callable[[list[str], str, str, BinaryIO], tuple[int, str, str]]
 
 
+def content_asset_id(platform: str, content_id: str, version: int, role: str, slot: int) -> str:
+    """Return the stable index ID for one slot of a content version."""
+    return str(uuid5(NAMESPACE_URL, f"{platform}/{content_id}/{version}/{role}/{slot}"))
+
+
 def _ready_receipt(store, base: dict, row: dict | None) -> dict | None:
     if not row or row["status"] != "ready":
         return None
@@ -36,9 +41,7 @@ def archive_content_asset(
     """Return an object receipt after policy checks and RustFS size verification."""
     role = asset["role"]
     kind = {"video": "video", "poster": "image", "image": "image", "raw": "raw"}[role]
-    oid = str(
-        uuid5(NAMESPACE_URL, f"{platform}/{content['id']}/{content['version']}/{role}/{slot}")
-    )
+    oid = content_asset_id(platform, content["id"], content["version"], role, slot)
     key = f"{platform}/{content['source_id']}/{content['external_content_id']}/v{content['version']}/{role}-{slot}"
     base = {"role": role, "object_id": oid, "key": key}
     store = object_store.client()

@@ -1,4 +1,4 @@
-"""Ingest a Xiaohongshu HTTP note or saved checkpoint into the data platform."""
+"""Ingest a followed Xiaohongshu account, note URL or checkpoint into the data platform."""
 
 import argparse
 import json
@@ -6,7 +6,7 @@ import os
 import re
 from collections import Counter
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 import psycopg2
@@ -15,15 +15,26 @@ from botocore.exceptions import BotoCoreError, ClientError
 from pydantic import BaseModel
 
 from app import object_store
+from app.content_archive import content_asset_id
 from app.db import database
 from app.ingestion import checksum, save_detail
 from app.providers import ManualInput, import_manual
 from app.storage import audit
 from app.xiaohongshu_archive import archive_asset
-from scripts.probe_xiaohongshu_http import AUTHOR, NATIVE_ID, ORIGIN, probe
+from scripts.probe_xiaohongshu_http import (
+    AUTHOR,
+    NATIVE_ID,
+    ORIGIN,
+    checked_page,
+    checkpoint,
+    fetch_note,
+    probe,
+    profile_notes,
+)
 from scripts.x_public_io import ROOT
 
 DEFAULT_BASIS = "Local archive of a followed Xiaohongshu source at the operator's request"
+STOP_STATES = {"login_required", "access_denied", "rate_limited", "cross_origin_redirect"}
 
 
 class Note(BaseModel):
@@ -100,6 +111,11 @@ def media_ids(urls: list[str]) -> list[str]:
     return [urlsplit(url).path.rsplit("/", 1)[-1].split("!", 1)[0] for url in urls]
 
 
+def note_identity(source_id: UUID | str, note_id: str) -> str:
+    """Return the shared manual-ingestion identity for this platform note and source."""
+    return f"manual:{source_id}:external:{note_id}"
+
+
 def stage_note(cursor, source: dict, key: str, note: Note, basis: str) -> tuple[dict, str | None]:
     """Save a changed note and return its content version plus any new intake ID."""
     item = ManualInput(
@@ -119,7 +135,7 @@ def stage_note(cursor, source: dict, key: str, note: Note, basis: str) -> tuple[
             "has_video_player": note.has_video_player,
         }
     }
-    identity = f"manual:{source['id']}:external:{key}"
+    identity = note_identity(source["id"], key)
     cursor.execute(
         """SELECT c.id,c.version,c.content_hash,c.status,v.body_erased_at,
                   data.body_visible(c.source_id,c.id,c.version) AS body_visible
@@ -263,29 +279,178 @@ def persist(report: dict, source_id: UUID, storage_basis: str | None = None) -> 
     }
 
 
+def resolve_account(name: str, source_id: UUID | None) -> tuple[UUID, str, str | None]:
+    """Find one followed source and its verified profile or raise ValueError."""
+    selected_id = str(source_id) if source_id else None
+    with database() as cursor:
+        cursor.execute(
+            """SELECT s.id,a.external_account_id,a.home_url,a.handle
+               FROM data.sources s JOIN data.source_accounts a ON a.id=s.account_id
+               WHERE a.platform='xiaohongshu' AND s.business_status='active'
+                 AND (%s::uuid IS NULL OR s.id=%s::uuid)
+                 AND (s.display_label=%s OR a.display_name=%s OR lower(a.handle)=lower(%s))
+                 AND EXISTS(SELECT 1 FROM data.source_subscriptions f
+                            WHERE f.source_id=s.id AND f.is_following)
+               LIMIT 2""",
+            (selected_id, selected_id, name, name, name.removeprefix("@")),
+        )
+        accounts = cursor.fetchall()
+        if len(accounts) != 1:
+            raise ValueError("ambiguous_source" if accounts else "account_not_configured")
+        account = accounts[0]
+        author = account["external_account_id"]
+        expected_handle = None
+        if author is None:
+            match = re.fullmatch(
+                rf"{re.escape(ORIGIN)}/user/profile/({NATIVE_ID})/?",
+                (account["home_url"] or "").split("?", 1)[0],
+            )
+            if match:
+                author = match[1]
+            elif (account["handle"] or "").lower() == "johndotcom":
+                author, expected_handle = AUTHOR, "johndotcom"
+        if not re.fullmatch(NATIVE_ID, author or ""):
+            raise ValueError("author_identity_unverified")
+        target = UUID(str(account["id"]))
+        source_for(cursor, target, author)
+    return target, author, expected_handle
+
+
+def existing_notes(source_id: UUID, ids: list[str]) -> dict[str, str]:
+    """Return completed or withdrawn notes. Missing archive slots remain eligible for retry."""
+    if not ids:
+        return {}
+    with database() as cursor:
+        cursor.execute(
+            """SELECT c.id,c.external_content_id,c.version,c.status,v.body_erased_at,
+                      data.body_visible(c.source_id,c.id,c.version) AS body_visible,
+                      v.snapshot->'xiaohongshu_media' AS media,
+                      ARRAY(SELECT o.id::text FROM data.content_objects o
+                            WHERE o.content_id=c.id AND o.version=c.version
+                              AND (o.status IN ('ready','deleting','deleted') OR o.expires_at<=now()))
+                        AS finished_objects
+               FROM data.contents c JOIN data.content_versions v ON v.content_id=c.id AND v.version=c.version
+               WHERE c.platform='xiaohongshu' AND c.identity_key=ANY(%s)""",
+            ([note_identity(source_id, note_id) for note_id in ids],),
+        )
+        rows = cursor.fetchall()
+    existing = {}
+    for row in rows:
+        key = row["external_content_id"]
+        if row["status"] != "active" or row["body_erased_at"] or not row["body_visible"]:
+            existing[key] = "withdrawn"
+            continue
+        media = row["media"]
+        if media is None:
+            existing[key] = "stored"
+            continue
+        counts = {"raw": 1, "image": len(media["images"]), "video": len(media["videos"])}
+        expected = {
+            content_asset_id("xiaohongshu", row["id"], row["version"], role, slot)
+            for role, count in counts.items()
+            for slot in range(count)
+        }
+        if expected.issubset(row["finished_objects"]):
+            existing[key] = "stored"
+    return existing
+
+
+def collect_account(
+    name: str, source_id: UUID | None, cookie: str, limit: int, storage_basis: str | None = None
+) -> dict:
+    """Ingest eligible notes from the verified profile's first page and report partial failures."""
+    target, author, handle = resolve_account(name, source_id)
+    profile_url = f"{ORIGIN}/user/profile/{author}"
+    page, status = checked_page(profile_url, cookie)
+    user = page.get("user") or {}
+    basic = (user.get("userPageData") or {}).get("basicInfo") or {}
+    if not page or not basic or not isinstance(user.get("notes"), list):
+        return {"account": name, "failures": [status]}
+    if (basic.get("userId") or author) != author or (
+        handle and str(basic.get("redId", "")).casefold() != handle
+    ):
+        raise ValueError("author_mismatch")
+    candidates = profile_notes(page)
+    known = existing_notes(target, list(candidates))
+    observations = {}
+    articles = []
+    failures = []
+    attempted = 0
+    for key, token in candidates.items():
+        if key in known:
+            continue
+        if attempted == limit:
+            break
+        if not token:
+            failures.append({"note_id": key, "state": "missing_profile_note_link"})
+            continue
+        query = urlencode({"xsec_token": token, "xsec_source": "pc_user"})
+        attempted += 1
+        status, observation = fetch_note(f"{profile_url}/{key}?{query}", author, cookie)
+        if observation is None:
+            failures.append({**status, "note_id": key})
+            if status["state"] in STOP_STATES:
+                break
+            continue
+        observations[key] = observation
+        articles.append({**status, "source_url": observation["source_url"]})
+    saved = (
+        persist(checkpoint(author, observations), target, storage_basis)
+        if observations
+        else {"notes": [], "new_versions": 0, "run_id": None, "ready": {}, "failures": []}
+    )
+    return {
+        **saved,
+        "account": name,
+        "source_id": target,
+        "scope": "profile_first_page",
+        "discovered": len(candidates),
+        "already_stored": sum(state == "stored" for state in known.values()),
+        "withdrawn": sum(state == "withdrawn" for state in known.values()),
+        "attempted": attempted,
+        "articles": articles,
+        "failures": failures + saved["failures"],
+    }
+
+
 def main() -> int:
-    """Accept a local checkpoint or fetch one detail URL, then write to PostgreSQL and RustFS."""
+    """Write an account's new notes, one note URL or a local checkpoint to shared storage."""
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--checkpoint", type=Path)
     source.add_argument("--url")
-    parser.add_argument("--source-id", type=UUID, required=True)
-    parser.add_argument("--author-id", default=AUTHOR)
+    source.add_argument("--account", help="exact name or handle of a followed Xiaohongshu account")
+    parser.add_argument("--source-id", type=UUID, help="required outside account mode")
+    parser.add_argument("--author-id", help="verified author ID for --url")
+    parser.add_argument(
+        "--limit", type=int, help="detail requests in account mode (default 5, 1–20)"
+    )
     parser.add_argument("--enable-storage", action="store_true")
     parser.add_argument("--basis", default=DEFAULT_BASIS)
     args = parser.parse_args()
-    path = args.checkpoint
+    if args.account is None and args.source_id is None:
+        parser.error("--source-id is required with --url or --checkpoint")
+    if args.account is not None and (not args.account.strip() or args.author_id is not None):
+        parser.error("--account requires a name and resolves the author from the followed source")
+    if args.limit is not None and (args.account is None or not 1 <= args.limit <= 20):
+        parser.error("--limit requires --account and must be between 1 and 20")
+    cookie = os.getenv("DP_XHS_COOKIE", "").strip()
+    basis = args.basis.strip() if args.enable_storage else None
     try:
-        if args.url:
-            result = probe(args.url, args.author_id, os.getenv("DP_XHS_COOKIE", ""), save=True)
-            if result["state"] != "note_detail":
-                print(json.dumps(result))
-                return 1
-            path = ROOT / result["file"]
-        report = json.loads(path.read_text(encoding="utf-8"))
-        result = persist(
-            report, args.source_id, args.basis.strip() if args.enable_storage else None
-        )
+        if args.account is not None:
+            result = collect_account(
+                args.account.strip(), args.source_id, cookie, args.limit or 5, basis
+            )
+        else:
+            path = args.checkpoint
+            if args.url:
+                result = probe(args.url, args.author_id or AUTHOR, cookie, save=True)
+                if result["state"] != "note_detail":
+                    print(json.dumps(result))
+                    return 1
+                path = ROOT / result["file"]
+            report = json.loads(path.read_text(encoding="utf-8"))
+            result = persist(report, args.source_id, basis)
     except (
         OSError,
         ValueError,
