@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 $casesByFeature = @{
     '003'='schema'; '010'='foundation'; '011'=@('budget','export','billing')
     '012'='sources'; '013'='management'; '014'='ingestion'; '015'='schedule'
-    '016'='recovery'; '017'='ingestion'; '018'='storage'; '020'=@('summary','media')
+    '016'=@('recovery','collectors'); '017'='ingestion'; '018'='storage'; '020'=@('summary','media')
     '021'='anchors'; '022'='speech'; '023'='references'; '025'='tools'
 }
 if (!$Feature) { throw 'Select the changed milestone with -Feature, e.g. -Feature 020 -Case media.' }
@@ -60,6 +60,10 @@ try {
             'budget' {
                 Get-Content -Raw -Encoding utf8 tests/check_providers.py | docker compose exec -T api python -
                 if ($LASTEXITCODE) { throw 'Budget check failed' }
+            }
+            'collectors' {
+                uv run --no-project --python 3.12 python -m tests.check_collectors
+                if ($LASTEXITCODE) { throw 'Collector API check failed' }
             }
             { $_ -in 'recovery','summary' } {
                 $test = if ($name -eq 'summary') { 'check_enrichment.py' } else { 'check_recovery.py' }

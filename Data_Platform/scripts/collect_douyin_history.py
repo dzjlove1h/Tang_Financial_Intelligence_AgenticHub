@@ -7,6 +7,7 @@ import subprocess
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import UUID
 
 from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import sync_playwright
@@ -130,6 +131,9 @@ def collect(page, account: DouyinSource, folder: Path, args) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--handle", action="append", help="followed source display name")
+    parser.add_argument(
+        "--source-id", type=UUID, help="limit collection and archive to this source"
+    )
     parser.add_argument("--output", type=Path, default=ROOT / ".local/douyin-history")
     parser.add_argument(
         "--max-pages", type=int, default=5, help="profile scroll batches per creator"
@@ -146,8 +150,8 @@ def main() -> None:
     if args.max_pages < 1 or (args.max_posts is not None and args.max_posts < 1):
         parser.error("limits must be positive")
     names = {name.casefold() for name in args.handle or ()}
-    if args.post_url and len(names) != 1:
-        parser.error("--post-url requires one --handle")
+    if args.post_url and not args.source_id and len(names) != 1:
+        parser.error("--post-url requires one --handle or a --source-id")
     for url in args.post_url:
         try:
             work_url(url)
@@ -156,7 +160,9 @@ def main() -> None:
     if args.archive_only and args.post_url:
         parser.error("--post-url requires a browser read")
     accounts = [a for a in followed_accounts() if not names or a.name.casefold() in names]
-    if names - {a.name.casefold() for a in accounts}:
+    if args.source_id:
+        accounts = [a for a in accounts if a.id == str(args.source_id)]
+    if (args.source_id and not accounts) or names - {a.name.casefold() for a in accounts}:
         parser.error("creator needs an active Douyin follow and a known public profile")
     if args.post_url and len({a.profile_id for a in accounts}) != 1:
         parser.error("--post-url requires a single matching public profile")
@@ -168,7 +174,9 @@ def main() -> None:
         if not args.archive_only:
             collect_selected(accounts, args, summary)
             write_json(
-                args.output / ("summary-selected.json" if names else "summary.json"), summary
+                args.output
+                / ("summary-selected.json" if names or args.source_id else "summary.json"),
+                summary,
             )
         command = [
             "docker",
@@ -192,6 +200,8 @@ def main() -> None:
         ]
         for name in args.handle or []:
             command.extend(["--handle", name])
+        if args.source_id:
+            command.extend(["--source-id", str(args.source_id)])
         raise SystemExit(subprocess.run(command, cwd=ROOT).returncode)
 
 

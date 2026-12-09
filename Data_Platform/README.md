@@ -68,6 +68,10 @@ docker compose up -d --wait
 
 API 仅监听本机，默认健康检查为 [GET /health](http://127.0.0.1:18761/health)。数据库仅在 Compose 网络内开放，密码在被 Git 忽略的本地 .env 中。使用 docker compose down 停止服务并保留命名卷。
 
+## 调度四个平台的本地采集
+
+启动 Compose 并应用迁移后，在 `Data_Platform` 目录运行 `.\.venv\Scripts\python.exe -m scripts.run_collectors`。由组织管理员开启对应平台，再设置来源的采集频率或手动提交任务。关闭平台会暂停派发该组织的新任务和重试。在已登录 Windows 微信的桌面运行公众号 worker，小红书 worker 使用本地注入的 `DP_XHS_COOKIE`。所有设置、运行历史和失败尝试都可通过 API 查询。[接口、重试和运行说明](docs/016-任务恢复.md#平台采集任务)
+
 ## 回填抖音作品文案和媒体
 
 从 `Data_Platform` 目录运行。需要正在运行的 Compose `api`、`objects`（RustFS）、已应用迁移的 PostgreSQL，以及主机 Python 3.12 或 3.13。首次准备本地浏览器环境可执行以下命令。

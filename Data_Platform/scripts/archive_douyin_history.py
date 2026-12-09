@@ -7,7 +7,7 @@ from collections import Counter
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from psycopg2.extras import RealDictCursor
 
@@ -167,6 +167,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / ".local/douyin-history")
     parser.add_argument("--handle", action="append")
+    parser.add_argument("--source-id", type=UUID)
     parser.add_argument(
         "--enable-storage", action="store_true", help="initialize missing media policies only"
     )
@@ -177,7 +178,9 @@ def main() -> None:
         accounts = [
             a for a in resolve_accounts(cur.fetchall()) if not names or a.name.casefold() in names
         ]
-    if names - {a.name.casefold() for a in accounts}:
+    if args.source_id:
+        accounts = [a for a in accounts if a.id == str(args.source_id)]
+    if (args.source_id and not accounts) or names - {a.name.casefold() for a in accounts}:
         parser.error("creator needs an active Douyin follow and a known public profile")
     report = {}
     by_profile = {}
@@ -208,7 +211,7 @@ def main() -> None:
         print(f"{account.name}: {len(contents)} PostgreSQL works", flush=True)
     if not args.enable_storage:
         aggregate = args.output / "archive.json"
-        if args.handle:
+        if args.handle or args.source_id:
             write_json(args.output / "archive-selected.json", report)
             if aggregate.exists():
                 previous = json.loads(aggregate.read_text(encoding="utf-8"))
