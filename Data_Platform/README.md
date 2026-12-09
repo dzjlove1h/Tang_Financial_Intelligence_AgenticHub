@@ -165,6 +165,14 @@ docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api py
 
 打开 Chrome 扩展管理页，启用开发者模式，选择「加载已解压的扩展程序」，选中 [browser/session-collector](browser/session-collector)。点击扩展图标即可开始，默认作者为扯谈艺术家。登录、续跑、导出与入库见[004 小红书浏览器采集](docs/004-小红书浏览器采集.md)。
 
+只需在终端试读一篇时，可在 Data_Platform 目录运行 `python -m scripts.probe_xiaohongshu_http`。已有获准使用的会话时，用 `--prompt-cookie` 在本机隐藏输入。[HTTP 试读与结果说明](docs/004-小红书浏览器采集.md#http-单页试读)
+
+带有效会话试读扯谈艺术家的一篇笔记已返回 HTTP 200，拿到 20 张图的地址。该篇正文排在图中，网页文字字段为空。[004 实测记录](docs/004-小红书浏览器采集.md#http-单页试读)
+
+用 `scripts.persist_xiaohongshu_history` 可将已采集的笔记和配图写入共用内容库，也可用 `--url` 在同一次运行中请求并入库。按来源及笔记 ID 去重，重跑时继续归档缺失附件。[014 小红书入库命令](docs/014-本地内容入库.md#小红书笔记入库)
+
+已有已关注的小红书来源时，可用 `--account "扯谈艺术家"` 按博主名发现并增量入库。结果含笔记标题、原文链接、内容 ID 和归档状态。[015 按博主名增量入库](docs/015-本地增量与对账.md#按小红书博主名增量入库)
+
 ## 增量测试
 
 按改动选择实施编号。例如预算调整用 `./scripts/check-local.ps1 -Feature 011 -Case budget`，划线定位用 `./scripts/check-local.ps1 -Feature 021`。添加 `-Preview` 可先查看用例。同一提交涉及多个功能时可指定多个相关编号。[用例选择与依赖](docs/026-本地验收与联调清单.md)
