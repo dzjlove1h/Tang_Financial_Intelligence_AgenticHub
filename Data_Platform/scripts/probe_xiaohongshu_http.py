@@ -19,7 +19,7 @@ AUTHOR = "5c0b18e451783a1a71a24960"
 SAMPLE = f"{ORIGIN}/explore/69f80c0100000000380353f0"
 NATIVE_ID = r"[0-9a-f]{24}"
 STATE = re.compile(r"window\.__INITIAL_STATE__\s*=\s*(.*?)</script\s*>", re.DOTALL)
-JS_LITERAL = re.compile(r'"(?:[^"\\]|\\.)*"|\bundefined\b')
+JS_LITERAL = re.compile(r'"(?:[^"\\]|\\.)*"|\bundefined\b|\bnew (?:Set|Map)\(\s*\[\s*\]\s*\)')
 
 
 def target_note(url: str, author: str) -> str | None:
@@ -43,7 +43,7 @@ def page_state(html: str) -> dict:
     if not match:
         return {}
     payload = JS_LITERAL.sub(
-        lambda token: "null" if token[0] == "undefined" else token[0],
+        lambda token: token[0] if token[0].startswith('"') else "null",
         match[1].strip().removesuffix(";"),
     )
     data = json.loads(payload)

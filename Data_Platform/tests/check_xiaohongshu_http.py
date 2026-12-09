@@ -55,7 +55,7 @@ class HttpProbeTests(unittest.TestCase):
     def test_note_output_can_be_read_by_existing_importer(self):
         note = {
             "title": "Example",
-            "desc": "undefined is plain text",
+            "desc": "undefined and new Set([]) are plain text",
             "user": {"userId": http.AUTHOR},
             "imageList": [{"urlDefault": "//example.invalid/pic"}],
             "video": {
@@ -63,7 +63,11 @@ class HttpProbeTests(unittest.TestCase):
             },
         }
         state = json.dumps({"note": {"noteDetailMap": {NOTE: {"note": note}}}})
-        html = '<script>window.__INITIAL_STATE__={"unused":undefined,' + state[1:] + ";</script>"
+        html = (
+            '<script>window.__INITIAL_STATE__={"unused":undefined,"emptySet":new Set([]),'
+            + state[1:]
+            + ";</script>"
+        )
         parsed = http.page_state(html)
         with tempfile.TemporaryDirectory() as tmp, patch.object(http, "ROOT", Path(tmp)):
             with patch.object(http, "request_page", return_value=(parsed, 200)):
@@ -75,7 +79,7 @@ class HttpProbeTests(unittest.TestCase):
                 self.assertEqual(prepare(export, uuid4(), "test record", path), 1)
                 [file] = path.glob("*.json")
                 [doc] = json.loads(file.read_text(encoding="utf-8"))["documents"]
-                self.assertEqual(doc["body_text"], "undefined is plain text")
+                self.assertEqual(doc["body_text"], "undefined and new Set([]) are plain text")
                 self.assertEqual(doc["external_content_id"], NOTE)
                 other = "0" * 24
                 self.assertEqual(
