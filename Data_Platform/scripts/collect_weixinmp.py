@@ -1,0 +1,108 @@
+"""Run the bundled Windows WeChat collector and transfer results into the Compose pipeline."""
+
+import argparse
+import json
+import subprocess
+import sys
+from pathlib import Path
+from uuid import UUID
+
+from scripts.weixinmp_adapter import MAX_BYTES
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = ROOT / "tools" / "WeixinMp-Python-Windows-x64" / "WeixinMp-Python-Windows-x64"
+
+
+def _pipeline(command: str, source_id: UUID, account_id: str | None, data: bytes = b"") -> dict:
+    args = [
+        "docker",
+        "compose",
+        "run",
+        "--rm",
+        "--no-deps",
+        "-T",
+        "-v",
+        f"{ROOT}:/workspace:ro",
+        "-w",
+        "/workspace",
+        "api",
+        "python",
+        "-m",
+        "scripts.persist_weixinmp",
+        command,
+        str(source_id),
+    ]
+    if account_id is not None:
+        args.extend(("--account-id", account_id))
+    proc = subprocess.run(args, cwd=ROOT, input=data, capture_output=True, timeout=600, check=False)
+    try:
+        result = json.loads(proc.stdout)
+    except ValueError as error:
+        raise RuntimeError("pipeline_process_failed") from error
+    if proc.returncode and not result.get("failures"):
+        raise RuntimeError(result.get("error", "pipeline_process_failed"))
+    return result
+
+
+def _latest(account: str, subject: str) -> bytes:
+    exe = PACKAGE / "WeixinMp-Python.exe"
+    args = [str(exe), "latest", account]
+    if subject:
+        args.append(subject)
+    proc = subprocess.run(args, cwd=PACKAGE, capture_output=True, timeout=120, check=False)
+    if proc.returncode:
+        raise RuntimeError(f"weixinmp_exit_{proc.returncode}")
+    if len(proc.stdout) > MAX_BYTES:
+        raise RuntimeError("collector_output_too_large")
+    return proc.stdout
+
+
+def main() -> int:
+    """Run one batch serially. An explicitly supplied export skips desktop collection."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source-id", type=UUID, nargs="+", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument(
+        "--run-weixinmp", action="store_true", help="Use the logged-in Windows desktop"
+    )
+    mode.add_argument("--json-file", type=Path, help="Reuse an existing UTF-8 latest export")
+    parser.add_argument("--subject", default="", help="Certification subject for one account")
+    parser.add_argument("--account-id", help="Expected WeChat account ID for one account")
+    args = parser.parse_args()
+    if len(args.source_id) > 1 and (args.json_file or args.subject or args.account_id):
+        parser.error("JSON replay, subject and account ID each require exactly one source")
+    if args.run_weixinmp and sys.platform != "win32":
+        parser.error("The bundled collector requires an interactive Windows session")
+    failed = False
+    for source_id in dict.fromkeys(args.source_id):
+        try:
+            if args.json_file:
+                with args.json_file.open("rb") as export:
+                    data = export.read(MAX_BYTES + 1)
+                if len(data) > MAX_BYTES:
+                    raise RuntimeError("collector_output_too_large")
+            else:
+                source = _pipeline("describe", source_id, args.account_id)
+                if (
+                    args.account_id
+                    and source["external_account_id"]
+                    and args.account_id != source["external_account_id"]
+                ):
+                    raise RuntimeError("configured_account_id_mismatch")
+                data = _latest(source["account"], args.subject)
+            result = _pipeline("ingest", source_id, args.account_id, data)
+            if result.get("failures"):
+                failed = True
+                result["failures"] = len(result["failures"])
+        except (OSError, subprocess.TimeoutExpired, RuntimeError) as error:
+            failed = True
+            result = {
+                "source_id": str(source_id),
+                "error": str(error) if isinstance(error, RuntimeError) else type(error).__name__,
+            }
+        print(json.dumps(result, ensure_ascii=True), flush=True)
+    return int(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

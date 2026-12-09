@@ -1,0 +1,91 @@
+"""Resolve a configured WeChat source and persist the Windows collector's JSON from stdin."""
+
+import argparse
+import json
+import sys
+from uuid import UUID
+
+from app.db import database
+from scripts.persist_wechat_history import persist
+from scripts.weixinmp_adapter import MAX_BYTES, observation
+
+
+def describe(source_id: str) -> dict:
+    """Resolve an active followed source or raise ValueError."""
+    with database() as cursor:
+        cursor.execute(
+            """SELECT a.display_name AS account,a.external_account_id,
+                      coalesce(p.storage_allowed,false) AS body_storage,
+                      coalesce(r.storage_allowed,false) AS raw_storage
+               FROM data.sources s JOIN data.source_accounts a ON a.id=s.account_id
+               LEFT JOIN data.retention_policies p ON p.source_id=s.id AND p.kind='body'
+               LEFT JOIN data.retention_policies r ON r.source_id=s.id AND r.kind='raw'
+               WHERE s.id=%s AND a.platform='wechat' AND s.business_status='active'
+                 AND EXISTS (SELECT 1 FROM data.source_subscriptions f WHERE f.source_id=s.id AND f.is_following)""",
+            (source_id,),
+        )
+        source = cursor.fetchone()
+    if not source:
+        raise ValueError("active_followed_wechat_source_required")
+    if not source.pop("body_storage") or not source.pop("raw_storage"):
+        raise ValueError("wechat_body_and_raw_storage_policies_required")
+    return dict(source)
+
+
+def ingest(source_id: str, payload: object, account_id: str | None = None) -> dict:
+    """Accept one export and return its collection run and archive result."""
+    source = describe(source_id)
+    stored_id = source["external_account_id"]
+    if stored_id and account_id and stored_id != account_id:
+        raise ValueError("configured_account_id_mismatch")
+    article = observation(payload, source["account"], stored_id or account_id)
+    key = article["article_id"]
+    state = {
+        "account": source["account"],
+        "articles": {key: {"observations": {"weixinmp": article}}},
+    }
+    result = persist(state, False, retry_missing=True, source_id=source_id)
+    return {
+        "source_id": source_id,
+        "article_id": key,
+        "body_available": bool(article["public_text"]),
+        "media_status": article["media_status"],
+        **result,
+    }
+
+
+def main() -> int:
+    """Read one bounded JSON document and emit a machine-readable result."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=("describe", "ingest"))
+    parser.add_argument("source_id", type=UUID)
+    parser.add_argument("--account-id")
+    args = parser.parse_args()
+    source_id = str(args.source_id)
+    try:
+        if args.command == "describe":
+            result = describe(source_id)
+        else:
+            data = sys.stdin.buffer.read(MAX_BYTES + 1)
+            if len(data) > MAX_BYTES:
+                raise ValueError("collector_output_too_large")
+            result = ingest(source_id, json.loads(data), args.account_id)
+    except (ValueError, UnicodeError) as error:
+        # Validation errors may contain the supplied article; emit only a safe reason.
+        reason = str(error)
+        print(
+            json.dumps(
+                {
+                    "error": reason
+                    if reason.isascii() and reason.isidentifier()
+                    else "invalid_export"
+                }
+            )
+        )
+        return 1
+    print(json.dumps(result, ensure_ascii=True))
+    return 1 if result.get("failures") else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

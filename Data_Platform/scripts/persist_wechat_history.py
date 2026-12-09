@@ -34,15 +34,16 @@ class ArticleObject(NamedTuple):
     snapshot: bytes | None
 
 
-def _source(cur, account):
+def _source(cur, account, source_id=None):
     cur.execute(
         """SELECT s.id,a.display_name,a.platform,cc.id AS config_id FROM data.sources s
            JOIN data.source_accounts a ON a.id=s.account_id
            JOIN data.collection_configs cc ON cc.source_id=s.id
            WHERE a.platform='wechat' AND a.display_name=%s AND s.business_status='active'
+             AND (%s::uuid IS NULL OR s.id=%s::uuid)
              AND EXISTS(SELECT 1 FROM data.source_subscriptions f WHERE f.source_id=s.id AND f.is_following)
            FOR UPDATE OF s""",
-        (account,),
+        (account, source_id, source_id),
     )
     rows = cur.fetchall()
     if len(rows) != 1:
@@ -92,6 +93,14 @@ def _stage_article(cur, source, key, observations):
     prior = cur.fetchone()
     if prior and (prior["body_erased_at"] or prior["status"] != "active"):
         raise ValueError("withdrawn_article")
+    if prior and "weixinmp" in observations:
+        # The Windows exporter supplies text only. Keep attachments from the existing version.
+        normalized = prior["media"] or []
+        previous = prior["payload"]
+        if len(previous.get("body_text") or "") >= len(payload["body_text"]):
+            payload = previous
+            item = ManualInput.model_validate(payload)
+    metadata = {"wechat_media": normalized}
     existing = prior is not None and prior["payload"] == payload and prior["media"] == normalized
     if not existing:
         attempt = uuid5(
@@ -102,7 +111,7 @@ def _stage_article(cur, source, key, observations):
             cur,
             {"id": str(attempt), "payload": payload},
             source,
-            metadata={"wechat_media": normalized},
+            metadata=metadata,
         )
         cur.execute(
             """INSERT INTO data.discovered_contents(config_id,input_id,first_run_id,state)
@@ -239,6 +248,7 @@ def persist(
     selected_id: str | None = None,
     *,
     retry_missing: bool = False,
+    source_id: str | None = None,
 ) -> dict:
     """Save one account's article versions and return object-level failures for incremental retry."""
     entries = {
@@ -250,7 +260,7 @@ def persist(
         return {"articles": 0, "ready": {}, "failures": []}
     ready = Counter()
     with database() as cur:
-        source = _source(cur, state["account"])
+        source = _source(cur, state["account"], source_id)
         cur.execute(
             "SELECT storage_allowed FROM data.retention_policies WHERE source_id=%s AND kind='body' FOR SHARE",
             (source["id"],),
@@ -274,7 +284,7 @@ def persist(
             jobs.extend(new_jobs)
             added += changed
         cur.execute(
-            """UPDATE data.collection_runs SET status='succeeded',finished_at=coalesce(finished_at,now()),
+            """UPDATE data.collection_runs SET status='succeeded',error_reason=NULL,finished_at=coalesce(finished_at,now()),
                        detail_count=greatest(detail_count,%s),discovered_count=greatest(discovered_count,%s) WHERE id=%s""",
             (added, added, source["run_id"]),
         )
@@ -327,4 +337,18 @@ def persist(
                         "error": str(exc)[:200],
                     }
                 )
+    if source_id is not None:
+        if failures:
+            with database() as cur:
+                cur.execute(
+                    "UPDATE data.collection_runs SET status='failed',error_reason='wechat_archive_incomplete' WHERE id=%s",
+                    (source["run_id"],),
+                )
+        return {
+            "articles": len(entries),
+            "new_versions": added,
+            "run_id": str(source["run_id"]),
+            "ready": dict(ready),
+            "failures": failures,
+        }
     return {"articles": len(entries), "ready": dict(ready), "failures": failures}

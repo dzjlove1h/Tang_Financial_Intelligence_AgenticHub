@@ -117,6 +117,16 @@ docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api py
 docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api python -m scripts.archive_x_media
 ```
 
+## 微信公众号最新文章采集
+
+在 Windows 的 Data_Platform 目录运行。需要已启动并完成迁移的 Compose 数据中台，以及已登录的 Windows 微信 4.2.1.52。来源须处于活跃关注状态，且已允许保存正文和原始快照。用 `GET /v1/sources` 返回的公众号来源 ID 指定任务。
+
+```powershell
+uv run --no-project --python 3.12 python -m scripts.collect_weixinmp --source-id <来源UUID> --run-weixinmp
+```
+
+该命令调用 `tools/WeixinMp-Python-Windows-x64` 内的采集程序，会操作当前登录会话中的微信窗口。每个来源读取最新一篇，按文章标识入 PostgreSQL，JSON 快照入 RustFS。多个来源可用空格分隔，按顺序执行。同名公众号可用 `--subject` 指定认证主体，或用 `--account-id` 校验账号标识。已有 JSON 可用 `--json-file <路径>` 导入。任务输出和定时运行方式见 [015 采集说明](docs/015-本地增量与对账.md#windows-微信公众号采集)。
+
 ## 回填微信公众号历史文章
 
 从 Data_Platform 目录运行，依赖 Compose 的应用镜像和已迁移的 PostgreSQL。程序读取当前有效关注的公众号，按名称核对 RSS 频道和公开历史索引，保留微信文章链接。可以用 `--account` 指定账号，省略时检查全部有效关注。
