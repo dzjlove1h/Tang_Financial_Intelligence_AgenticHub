@@ -13,6 +13,13 @@ from scripts.collect_weixinmp import ROOT, _latest, _pipeline
 from scripts.weixinmp_adapter import MAX_BYTES, observation
 from scripts.x_public_io import write_json
 
+DESKTOP_ERRORS = {
+    "weixinmp_window_obstructed",
+    "weixinmp_window_not_foreground",
+    "weixinmp_login_required",
+    "weixinmp_busy",
+}
+
 
 def followed_accounts() -> list[str]:
     """Return the maintained WeChat list in order."""
@@ -81,6 +88,8 @@ def run(folder: Path, *, replay: bool, discover_only: bool) -> int:
         report[account] = result
         _save_report(report_path, report)
         print(json.dumps(result, ensure_ascii=True), flush=True)
+        if result.get("error") in DESKTOP_ERRORS:
+            return 1
     return int(any(r["status"] not in {"stored", "discovered"} for r in report.values()))
 
 

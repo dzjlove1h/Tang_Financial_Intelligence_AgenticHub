@@ -133,6 +133,8 @@ uv run --no-project --python 3.12 python -m scripts.collect_weixinmp --source-id
 uv run --no-project --python 3.12 python -m scripts.weixinmp_batch --checkpoint .local/weixinmp/latest
 ```
 
+微信窗口被遮挡或未登录时，批次会保存进度并暂停，恢复后从同一目录续跑。
+
 ## 回填微信公众号历史文章
 
 从 Data_Platform 目录运行，依赖 Compose 的应用镜像和已迁移的 PostgreSQL。程序读取当前有效关注的公众号，按名称核对 RSS 频道和公开历史索引，保留微信文章链接。可以用 `--account` 指定账号，省略时检查全部有效关注。

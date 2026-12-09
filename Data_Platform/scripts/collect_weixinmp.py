@@ -16,6 +16,7 @@ WINDOWS_FAILURES = {
     "没有找到名称匹配": "weixinmp_account_not_found",
     "登录电脑微信": "weixinmp_login_required",
     "未能切到前台": "weixinmp_window_not_foreground",
+    "目标控件被其他窗口遮挡": "weixinmp_window_obstructed",
     "没有读取到带发布日期": "weixinmp_article_card_missing",
     "图文没有加载完成": "weixinmp_article_load_incomplete",
     "已有一个 WeixinMp": "weixinmp_busy",

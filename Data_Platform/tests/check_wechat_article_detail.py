@@ -85,3 +85,19 @@ class LinkDetailTest(unittest.TestCase):
             self.assertNotIn("text", json.loads(saved))
             self.assertEqual(run(folder, replay=False, discover_only=False), 1)
             self.assertEqual(latest.call_count, 1)
+
+    def test_batch_stops_on_blocked_desktop(self):
+        with (
+            TemporaryDirectory() as path,
+            patch("scripts.weixinmp_batch.followed_accounts", return_value=[ACCOUNT, "第二个账号"]),
+            patch(
+                "scripts.weixinmp_batch._latest",
+                side_effect=RuntimeError("weixinmp_window_obstructed"),
+            ) as latest,
+        ):
+            folder = Path(path)
+            self.assertEqual(run(folder, replay=False, discover_only=True), 1)
+            latest.assert_called_once_with(ACCOUNT, "")
+            report = json.loads((folder / "collection.json").read_text(encoding="utf-8"))
+            self.assertEqual(report[ACCOUNT]["error"], "weixinmp_window_obstructed")
+            self.assertNotIn("第二个账号", report)
