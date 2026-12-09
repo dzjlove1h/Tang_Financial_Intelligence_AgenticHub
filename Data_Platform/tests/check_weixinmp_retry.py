@@ -29,7 +29,7 @@ class WeixinMpRetryTests(unittest.TestCase):
             redirect_stdout(io.StringIO()),
             patch(
                 "scripts.weixinmp_batch.followed_accounts",
-                return_value=["已完成", "待重试", "未运行"],
+                return_value={"已完成": "已完成", "待重试": "待重试", "未运行": "未运行"},
             ),
             patch("scripts.weixinmp_batch._pipeline", return_value={}),
             patch(
@@ -68,7 +68,10 @@ class WeixinMpRetryTests(unittest.TestCase):
         with (
             TemporaryDirectory() as temporary,
             redirect_stdout(io.StringIO()),
-            patch("scripts.weixinmp_batch.followed_accounts", return_value=["第一个", "第二个"]),
+            patch(
+                "scripts.weixinmp_batch.followed_accounts",
+                return_value={"第一个": "第一个", "第二个": "第二个"},
+            ),
             patch("scripts.weixinmp_batch._pipeline", return_value={}),
             patch(
                 "scripts.weixinmp_batch._latest",
@@ -94,3 +97,31 @@ class WeixinMpRetryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "existing collection.json"):
                 run(Path(temporary), replay=False, discover_only=False, retry_failed=True)
             pipeline.assert_not_called()
+
+    def test_exact_search_name_preserves_the_existing_report_key(self):
+        original = "港股IPO咖啡馆"
+        searched = "港股IPO咖啡館"
+        payload = {
+            "account": searched,
+            "accountId": "gh_sample",
+            "title": "样本",
+            "publishedAt": "2026-12-09",
+            "url": "https://mp.weixin.qq.com/s/example",
+        }
+        with (
+            TemporaryDirectory() as temporary,
+            redirect_stdout(io.StringIO()),
+            patch("scripts.weixinmp_batch.followed_accounts", return_value={original: searched}),
+            patch(
+                "scripts.weixinmp_batch._latest", return_value=json.dumps(payload).encode()
+            ) as collect,
+        ):
+            folder = Path(temporary)
+            path = folder / "collection.json"
+            path.write_text(json.dumps({original: FAILED}), encoding="utf-8")
+            self.assertEqual(run(folder, replay=False, discover_only=True, retry_failed=True), 0)
+            collect.assert_called_once_with(searched, "")
+            saved = json.loads(path.read_bytes())
+            self.assertEqual(list(saved), [original])
+            self.assertEqual(saved[original]["searched_name"], searched)
+            self.assertEqual(saved[original]["article_url"], payload["url"])

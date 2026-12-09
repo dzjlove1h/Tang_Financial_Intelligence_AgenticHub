@@ -26,10 +26,13 @@ SKIP_DISCOVERY_RETRY = DESKTOP_ERRORS | {
 }
 
 
-def followed_accounts() -> list[str]:
-    """Return the maintained WeChat list in order."""
+def followed_accounts() -> dict[str, str]:
+    """Return the maintained source names and their exact WeChat search names in order."""
     doc = json.loads((ROOT / "docs" / "初始关注文档.json").read_text(encoding="utf-8"))
-    return [item["公众号名称"] for item in doc["平台"]["微信公众号"]["账号"]]
+    return {
+        item["公众号名称"]: item.get("采集名称", item["公众号名称"])
+        for item in doc["平台"]["微信公众号"]["账号"]
+    }
 
 
 def run(
@@ -47,7 +50,8 @@ def run(
     if retry_failed and not report_path.is_file():
         raise ValueError("Retry needs an existing collection.json")
     report = json.loads(report_path.read_bytes()) if report_path.exists() else {}
-    accounts = followed_accounts()
+    search_names = followed_accounts()
+    accounts = list(search_names)
     if retry_failed:
         accounts = [name for name in accounts if report.get(name, {}).get("status") == "failed"]
         if not accounts:
@@ -61,13 +65,20 @@ def run(
         key = hashlib.sha256(account.encode()).hexdigest()[:24]
         path = folder / f"{key}.json"
         result = {"account": account}
+        search_name = search_names[account]
+        if search_name != account:
+            result["searched_name"] = search_name
         try:
             if path.exists():
                 payload = json.loads(path.read_bytes())
             elif replay:
                 continue
             else:
-                payload = _discover(account, result, attempts)
+                payload = _discover(search_name, result, attempts)
+                if search_name != account:
+                    if not isinstance(payload, dict) or payload.get("account") != search_name:
+                        raise ValueError("account_mismatch")
+                    payload = {**payload, "account": account}
             article = observation(payload, account, None)
             result["article_url"] = article["article_url"]
             if not path.exists():

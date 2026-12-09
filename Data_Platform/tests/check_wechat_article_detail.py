@@ -66,7 +66,7 @@ class LinkDetailTest(unittest.TestCase):
         expected = {"article_url": link, "failures": [], "detail_error": "robots_disallowed"}
         with (
             TemporaryDirectory() as path,
-            patch("scripts.weixinmp_batch.followed_accounts", return_value=[ACCOUNT]),
+            patch("scripts.weixinmp_batch.followed_accounts", return_value={ACCOUNT: ACCOUNT}),
             patch(
                 "scripts.weixinmp_batch._latest", return_value=json.dumps(PAYLOAD).encode()
             ) as latest,
@@ -89,7 +89,10 @@ class LinkDetailTest(unittest.TestCase):
     def test_batch_stops_on_blocked_desktop(self):
         with (
             TemporaryDirectory() as path,
-            patch("scripts.weixinmp_batch.followed_accounts", return_value=[ACCOUNT, "第二个账号"]),
+            patch(
+                "scripts.weixinmp_batch.followed_accounts",
+                return_value={ACCOUNT: ACCOUNT, "第二个账号": "第二个账号"},
+            ),
             patch(
                 "scripts.weixinmp_batch._latest",
                 side_effect=RuntimeError("weixinmp_window_obstructed"),
