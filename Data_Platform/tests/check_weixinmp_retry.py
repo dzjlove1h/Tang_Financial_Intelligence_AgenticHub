@@ -7,7 +7,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from subprocess import TimeoutExpired
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from scripts.weixinmp_batch import _discover, run
 
@@ -47,7 +47,7 @@ class WeixinMpRetryTests(unittest.TestCase):
             self.assertNotIn("未运行", saved)
             self.assertEqual(saved["待重试"]["discovery_attempts"], 2)
             self.assertEqual(saved["待重试"]["article_url"], payload["url"])
-            self.assertEqual([call.args for call in collect.call_args_list], [("待重试", "")] * 2)
+            self.assertEqual(collect.call_args_list, [call("待重试", "", no_mouse=False)] * 2)
             pause.assert_called_once_with(1)
 
     def test_discovery_attempts_are_bounded(self):
@@ -86,7 +86,7 @@ class WeixinMpRetryTests(unittest.TestCase):
             saved = json.loads(path.read_bytes())
             self.assertEqual(saved["第一个"]["error"], "weixinmp_window_obstructed")
             self.assertEqual(saved["第二个"], FAILED)
-            collect.assert_called_once_with("第一个", "")
+            collect.assert_called_once_with("第一个", "", no_mouse=False)
             pause.assert_not_called()
 
     def test_missing_report_does_not_start_discovery(self):
@@ -120,7 +120,7 @@ class WeixinMpRetryTests(unittest.TestCase):
             path = folder / "collection.json"
             path.write_text(json.dumps({original: FAILED}), encoding="utf-8")
             self.assertEqual(run(folder, replay=False, discover_only=True, retry_failed=True), 0)
-            collect.assert_called_once_with(searched, "")
+            collect.assert_called_once_with(searched, "", no_mouse=False)
             saved = json.loads(path.read_bytes())
             self.assertEqual(list(saved), [original])
             self.assertEqual(saved[original]["searched_name"], searched)

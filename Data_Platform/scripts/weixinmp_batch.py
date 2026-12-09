@@ -42,6 +42,7 @@ def run(
     discover_only: bool,
     retry_failed: bool = False,
     attempts: int = 2,
+    no_mouse: bool = False,
 ) -> int:
     """Checkpoint each account, retry transient discovery errors and return the batch status."""
     if not 1 <= attempts <= 5:
@@ -74,7 +75,7 @@ def run(
             elif replay:
                 continue
             else:
-                payload = _discover(search_name, result, attempts)
+                payload = _discover(search_name, result, attempts, no_mouse=no_mouse)
                 if search_name != account:
                     if not isinstance(payload, dict) or payload.get("account") != search_name:
                         raise ValueError("account_mismatch")
@@ -131,12 +132,12 @@ def run(
     )
 
 
-def _discover(account: str, result: dict, attempts: int) -> dict:
+def _discover(account: str, result: dict, attempts: int, *, no_mouse: bool = False) -> dict:
     """Return the collector export, retrying eligible failures with a short delay."""
     for attempt in range(1, attempts + 1):
         result["discovery_attempts"] = attempt
         try:
-            return json.loads(_latest(account, ""))
+            return json.loads(_latest(account, "", no_mouse=no_mouse))
         except (RuntimeError, subprocess.TimeoutExpired, json.JSONDecodeError) as error:
             if attempt == attempts or str(error) in SKIP_DISCOVERY_RETRY:
                 raise
@@ -162,6 +163,9 @@ def main() -> int:
     mode.add_argument("--discover-only", action="store_true")
     mode.add_argument("--retry-failed", action="store_true", help="Run only failed report entries")
     parser.add_argument("--attempts", type=int, choices=range(1, 6), default=2)
+    parser.add_argument(
+        "--no-mouse", action="store_true", help="Do not use global mouse or keyboard input"
+    )
     args = parser.parse_args()
     if not args.replay and sys.platform != "win32":
         parser.error("Discovery requires an interactive Windows session")
@@ -173,6 +177,7 @@ def main() -> int:
         discover_only=args.discover_only,
         retry_failed=args.retry_failed,
         attempts=args.attempts,
+        no_mouse=args.no_mouse,
     )
 
 

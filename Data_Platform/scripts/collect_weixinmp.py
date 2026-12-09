@@ -58,9 +58,12 @@ def _pipeline(
     return result
 
 
-def _latest(account: str, subject: str) -> bytes:
+def _latest(account: str, subject: str, *, no_mouse: bool = False) -> bytes:
     exe = PACKAGE / "WeixinMp-Python.exe"
-    args = [str(exe), "latest", account]
+    args = [str(exe), "latest"]
+    if no_mouse:
+        args.append("--no-mouse")
+    args.append(account)
     if subject:
         args.append(subject)
     proc = subprocess.run(args, cwd=PACKAGE, capture_output=True, timeout=120, check=False)
@@ -89,6 +92,9 @@ def main() -> int:
     mode.add_argument("--json-file", type=Path, help="Reuse an existing UTF-8 latest export")
     parser.add_argument("--subject", default="", help="Certification subject for one account")
     parser.add_argument("--account-id", help="Expected WeChat account ID for one account")
+    parser.add_argument(
+        "--no-mouse", action="store_true", help="Do not use global mouse or keyboard input"
+    )
     args = parser.parse_args()
     if len(args.source_id) > 1 and (args.json_file or args.subject or args.account_id):
         parser.error("JSON replay, subject and account ID each require exactly one source")
@@ -110,7 +116,7 @@ def main() -> int:
                     and args.account_id != source["external_account_id"]
                 ):
                     raise RuntimeError("configured_account_id_mismatch")
-                data = _latest(source["account"], args.subject)
+                data = _latest(source["account"], args.subject, no_mouse=args.no_mouse)
             result = _pipeline("ingest", source_id, args.account_id, data)
             if result.get("failures"):
                 failed = True
