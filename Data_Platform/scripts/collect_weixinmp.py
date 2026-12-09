@@ -11,9 +11,20 @@ from scripts.weixinmp_adapter import MAX_BYTES
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "tools" / "WeixinMp-Python-Windows-x64" / "WeixinMp-Python-Windows-x64"
+WINDOWS_FAILURES = {
+    "多个公众号": "weixinmp_account_ambiguous",
+    "没有找到名称匹配": "weixinmp_account_not_found",
+    "登录电脑微信": "weixinmp_login_required",
+    "未能切到前台": "weixinmp_window_not_foreground",
+    "没有读取到带发布日期": "weixinmp_article_card_missing",
+    "图文没有加载完成": "weixinmp_article_load_incomplete",
+    "已有一个 WeixinMp": "weixinmp_busy",
+}
 
 
-def _pipeline(command: str, source_id: UUID, account_id: str | None, data: bytes = b"") -> dict:
+def _pipeline(
+    command: str, source_id: UUID | None, account_id: str | None, data: bytes = b""
+) -> dict:
     args = [
         "docker",
         "compose",
@@ -30,8 +41,9 @@ def _pipeline(command: str, source_id: UUID, account_id: str | None, data: bytes
         "-m",
         "scripts.persist_weixinmp",
         command,
-        str(source_id),
     ]
+    if source_id is not None:
+        args.append(str(source_id))
     if account_id is not None:
         args.extend(("--account-id", account_id))
     proc = subprocess.run(args, cwd=ROOT, input=data, capture_output=True, timeout=600, check=False)
@@ -51,7 +63,12 @@ def _latest(account: str, subject: str) -> bytes:
         args.append(subject)
     proc = subprocess.run(args, cwd=PACKAGE, capture_output=True, timeout=120, check=False)
     if proc.returncode:
-        raise RuntimeError(f"weixinmp_exit_{proc.returncode}")
+        output = proc.stderr.decode("utf-8", errors="replace")
+        reason = next(
+            (code for phrase, code in WINDOWS_FAILURES.items() if phrase in output),
+            f"weixinmp_exit_{proc.returncode}",
+        )
+        raise RuntimeError(reason)
     if len(proc.stdout) > MAX_BYTES:
         raise RuntimeError("collector_output_too_large")
     return proc.stdout

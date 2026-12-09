@@ -94,8 +94,12 @@ def _stage_article(cur, source, key, observations):
     if prior and (prior["body_erased_at"] or prior["status"] != "active"):
         raise ValueError("withdrawn_article")
     if prior and "weixinmp" in observations:
-        # The Windows exporter supplies text only. Keep attachments from the existing version.
-        normalized = prior["media"] or []
+        # A later link fetch can add attachments. Keep references from earlier observations.
+        assets = {
+            (asset["role"], asset["url"], asset["marker"]): asset
+            for asset in [*(prior["media"] or []), *normalized]
+        }
+        normalized = [assets[key] for key in sorted(assets)]
         previous = prior["payload"]
         if len(previous.get("body_text") or "") >= len(payload["body_text"]):
             payload = previous

@@ -127,7 +127,11 @@ docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api py
 uv run --no-project --python 3.12 python -m scripts.collect_weixinmp --source-id <来源UUID> --run-weixinmp
 ```
 
-该命令调用 `tools/WeixinMp-Python-Windows-x64` 内的采集程序，会操作当前登录会话中的微信窗口。每个来源读取最新一篇，按文章标识入 PostgreSQL，JSON 快照入 RustFS。多个来源可用空格分隔，按顺序执行。同名公众号可用 `--subject` 指定认证主体，或用 `--account-id` 校验账号标识。已有 JSON 可用 `--json-file <路径>` 导入。任务输出和定时运行方式见 [015 采集说明](docs/015-本地增量与对账.md#windows-微信公众号采集)。
+该命令调用 `tools/WeixinMp-Python-Windows-x64` 内的采集程序，会操作当前登录会话中的微信窗口。每个来源读取最新一篇，保留微信原文链接。网页或匹配的订阅源提供的正文入 PostgreSQL，原始快照和可下载媒体入 RustFS。视频播放器保留引用。需要按初始清单跑全部 57 个公众号时，在同一目录运行下方命令。恢复时沿用同一个检查点目录，每次新采集使用新目录。[015 采集说明](docs/015-本地增量与对账.md#windows-微信公众号采集)
+
+```powershell
+uv run --no-project --python 3.12 python -m scripts.weixinmp_batch --checkpoint .local/weixinmp/latest
+```
 
 ## 回填微信公众号历史文章
 

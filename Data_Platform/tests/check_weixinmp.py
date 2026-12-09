@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import unittest
+from io import BytesIO
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -78,14 +79,14 @@ class PipelineTest(unittest.TestCase):
                 "INSERT INTO data.collection_configs(source_id,provider_id) VALUES(%s,'manual-wechat')",
                 (source_id,),
             )
-            for kind in ("body", "raw"):
+            for kind in ("body", "raw", "image", "video"):
                 cur.execute(
                     """INSERT INTO data.retention_policies(source_id,kind,storage_allowed,basis,changed_by)
                        VALUES(%s,%s,true,'fixture',%s)""",
                     (source_id, kind, user),
                 )
         process = subprocess.run(
-            [sys.executable, "-m", "scripts.persist_weixinmp", "ingest", source_id],
+            [sys.executable, "-m", "scripts.persist_weixinmp", "ingest", source_id, "--no-detail"],
             input=json.dumps(payload, ensure_ascii=False).encode(),
             capture_output=True,
             check=True,
@@ -95,7 +96,7 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(first["new_versions"], 1)
         self.assertEqual(first["ready"], {"raw": 1})
         with patch.dict(os.environ, {"PGOPTIONS": "-c role=dp_app"}):
-            replay = ingest(source_id, payload)
+            replay = ingest(source_id, payload, resolve_detail=False)
             self.assertEqual(replay["new_versions"], 0)
             self.assertEqual(replay["run_id"], first["run_id"])
             existing = observation(
@@ -115,8 +116,40 @@ class PipelineTest(unittest.TestCase):
                 False,
                 source_id=source_id,
             )
-            skinny = ingest(source_id, {**payload, "url": existing["article_url"], "text": None})
+            skinny = ingest(
+                source_id,
+                {**payload, "url": existing["article_url"], "text": None},
+                resolve_detail=False,
+            )
             self.assertEqual(skinny["new_versions"], 0)
+            video_ref = "https://v.qq.com/iframe/player.html?vid=fixture"
+            html = f"""<a id="js_name">{ACCOUNT}</a><div id="js_content">
+                <p>原文正文</p><img data-src="https://mmbiz.qpic.cn/fixture.png">
+                <video src="https://mpvideo.qpic.cn/fixture.mp4"></video>
+                <iframe src="{video_ref}"></iframe></div>"""
+
+            def media_response(request, timeout):
+                data = (
+                    b"\x89PNG\r\n\x1a\nfixture"
+                    if request.full_url.endswith(".png")
+                    else b"\x00\x00\x00\x18ftypmp42fixture"
+                )
+                response = BytesIO(data)
+                response.status = 200
+                response.headers = {"Content-Length": str(len(data))}
+                return response
+
+            with (
+                patch("scripts.wechat_article_detail.INDEX.fetch", return_value=html),
+                patch("app.media_archive.build_opener") as opener,
+            ):
+                opener.return_value.open.side_effect = media_response
+                linked = ingest(
+                    source_id,
+                    {**payload, "url": "https://mp.weixin.qq.com/s/MediaFixture", "text": None},
+                )
+            self.assertEqual(linked["ready"], {"raw": 1, "image": 1, "video": 1})
+            self.assertEqual(linked["media_references"], 3)
         with database() as cur:
             cur.execute(
                 """SELECT c.body_text,c.version,o.object_key,o.sha256
@@ -139,3 +172,21 @@ class PipelineTest(unittest.TestCase):
             row = cur.fetchone()
             self.assertEqual(row["body_text"], payload["text"])
             self.assertEqual(row["media"], existing["assets"])
+            cur.execute(
+                """SELECT c.source_url,c.body_text,o.status,o.source_url AS asset_url,o.object_key,o.sha256
+                   FROM data.contents c JOIN data.content_objects o ON o.content_id=c.id
+                   WHERE c.source_id=%s AND c.external_content_id='MediaFixture'""",
+                (source_id,),
+            )
+            objects = cur.fetchall()
+            self.assertEqual({row["source_url"] for row in objects}, {linked["article_url"]})
+            self.assertEqual({row["body_text"] for row in objects}, {"原文正文"})
+            self.assertEqual(
+                [row["asset_url"] for row in objects if row["status"] == "reference"], [video_ref]
+            )
+            for row in objects:
+                if row["status"] == "ready":
+                    self.assertEqual(
+                        object_hash(object_store.client(), row["object_key"], object_store.BUCKET),
+                        row["sha256"],
+                    )
