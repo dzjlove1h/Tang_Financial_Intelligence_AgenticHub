@@ -1,0 +1,27 @@
+[hidden] { display: none !important; }
+
+#article-list { position: relative; padding-top: 2px; }
+.feed-controls { display: flex; gap: 12px; align-items: center; justify-content: flex-end; padding-top: 9px; }
+.has-feed-items .feed-controls { position: absolute; right: 0; top: 2px; }
+.has-feed-items .feed-day:first-child .feed-date { padding-right: 148px; min-height: 53px; }
+.feed-date { justify-content: flex-start; align-items: baseline; font: bold 18px/1.4 var(--heading-face); gap: 0; }
+.feed-date time { white-space: nowrap; }
+.feed-message { margin-top: 12px; color: var(--muted); }
+.feed-message:empty { display: none; }
+.has-feed-items #feed-message:not(:empty) { padding-top: 42px; }
+.more { display: block; width: 100%; margin-top: 8px; text-align: center; }
+
+.story-body { position: relative; min-width: 0; padding: 10px 0 11px 2px; border-bottom: 1px solid var(--line); }
+.story .story-title { font: bold 19px/1.45 var(--heading-face); }
+.story-title button, [data-theme="dark"] .story-title button { display: block; width: 100%; padding: 0; border: 0; overflow-wrap: anywhere; }
+.story-title button::after { content: ""; position: absolute; inset: 0; }
+[data-theme="dark"] .story-body { padding-block: 13px 15px; }
+[data-theme="dark"] .story .story-title { font-size: 1.125rem; font-weight: 650; }
+.platform-mark { display: inline-grid; place-items: center; border-radius: 3px; font: bold 10px/1 system-ui; color: white; background: #23252b; }
+.platform-mark[data-platform="wechat"] { background: #077541; }
+.platform-mark[data-platform="xiaohongshu"] { background: #b82338; }
+
+.sheet-head .icon-btn { flex: none; font-size: 26px; line-height: 1; }
+.detail h3 { overflow-wrap: anywhere; }
+.original-link { display: flex; align-items: center; justify-content: center; text-decoration: none; }
+.original-link:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
