@@ -158,7 +158,12 @@ export function createListenPlayback({ audio, api, changed, ended, delay = wait,
       } else {
         const fallback = mode === "article" && await versionReady(item, signal);
         const source = fallback || mode === "summary" ? "summary" : "article";
-        const format = mode === "article" ? "with_intro" : "plain";
+        let format = mode === "article" ? "with_intro" : "plain";
+        if (mode === "summary" && item.listen?.mode === "summary_fallback") {
+          const info = (await api.version(item, signal)).listen;
+          signal.throwIfAborted();
+          if (info?.ready_voices?.includes(voice)) format = "with_intro";
+        }
         if (fallback) {
           const [notice, summary] = await Promise.all([
             api.prompt(voice, signal),

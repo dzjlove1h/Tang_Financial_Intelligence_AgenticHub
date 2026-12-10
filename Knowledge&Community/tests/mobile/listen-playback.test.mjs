@@ -70,6 +70,27 @@ test("direct summary uses the ordinary audio and ignores late data when the trac
   playback.cancel();
 });
 
+test("direct media summary reuses the selected prepared voice without the notice", async () => {
+  const audio = new TestAudio();
+  const submitted = [];
+  const playback = createListenPlayback({
+    audio, changed: () => {}, ended: () => {},
+    api: {
+      version: async () => ({ listen: { mode: "summary_fallback", ready_voices: ["Vivian"] } }),
+      submit: async (_item, options) => { submitted.push(options); return { playback_url: "/cached" }; },
+      asset: async () => clip,
+      prompt: () => assert.fail("Direct summary must not play the media notice"),
+    },
+  });
+  const item = { id: "media", listen: { mode: "summary_fallback", ready_voices: [] } };
+  await playback.start(item, { mode: "summary", voice: "Vivian" });
+  assert.deepEqual(submitted[0], { source: "summary", format: "with_intro", voice: "Vivian" });
+  assert.equal(audio.plays, 1);
+  await playback.start(item, { mode: "summary", voice: "Serena" });
+  assert.deepEqual(submitted[1], { source: "summary", format: "plain", voice: "Serena" });
+  playback.cancel();
+});
+
 test("queued speech stays pending until the asset arrives and recovers from a blocked automatic play", async () => {
   const audio = new TestAudio();
   const originalPlay = audio.play.bind(audio);
