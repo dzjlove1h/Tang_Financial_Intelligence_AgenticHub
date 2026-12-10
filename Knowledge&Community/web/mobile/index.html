@@ -40,7 +40,11 @@
             <button type="button" id="next-page" class="text-btn more" hidden>加载更多</button>
           </div>
         </div>
-        <section id="summary" hidden><p class="empty">AI 摘要暂未开放。</p></section>
+        <section id="summary" aria-label="AI 摘要列表" hidden>
+          <p id="summary-status" class="feed-message" role="status"></p>
+          <ol id="summary-list" class="timeline"></ol>
+          <button type="button" id="summary-more" class="text-btn more" hidden>加载更多</button>
+        </section>
       </section>
       <section id="plaza" aria-labelledby="plaza-title" hidden>
         <h1 id="plaza-title" tabindex="-1">企业广场</h1>
@@ -48,7 +52,31 @@
       </section>
       <section id="listen" aria-labelledby="listen-title" hidden>
         <h1 id="listen-title" tabindex="-1">听模式</h1>
-        <p class="empty">听模式暂未开放。</p>
+        <section class="player" aria-label="朗读播放器">
+          <h2 id="listen-track" class="player-title">选择要朗读的内容</h2>
+          <div id="listen-meta" class="meta"></div>
+          <div id="listen-wave" class="wave" aria-hidden="true"></div>
+          <div id="listen-preparation" class="listen-preparation" hidden>
+            <div class="listen-progress" aria-hidden="true"><span></span></div>
+          </div>
+          <input type="range" class="seek" id="listen-seek" min="0" max="1" value="0" step=".1" aria-label="朗读进度" disabled>
+          <div class="clock"><span id="listen-elapsed">00:00</span><span id="listen-duration">—</span></div>
+          <div class="track-controls">
+            <button type="button" id="listen-prev" aria-label="上一条" disabled>⏮</button>
+            <button type="button" id="listen-play" class="round" aria-label="播放" disabled>▶</button>
+            <button type="button" id="listen-next" aria-label="下一条" disabled>⏭</button>
+          </div>
+        </section>
+        <h2 class="section-title">朗读内容</h2>
+        <div class="choices">
+          <button type="button" class="choice" data-listen-mode="article" aria-pressed="true">原文章</button>
+          <button type="button" class="choice" data-listen-mode="summary" aria-pressed="false">AI 摘要</button>
+          <button type="button" class="choice" data-listen-mode="plaza" aria-pressed="false">企业广场 · 演示数据</button>
+        </div>
+        <label class="voice-line"><b>音色</b><select id="listen-voice" aria-label="选择音色" disabled></select></label>
+        <button type="button" id="listen-toggle" class="primary block" disabled>开始朗读</button>
+        <p id="listen-status" class="hint" role="status" aria-live="polite"></p>
+        <audio id="listen-audio" preload="metadata" hidden></audio>
       </section>
     </main>
     <nav id="dock" aria-label="主导航">

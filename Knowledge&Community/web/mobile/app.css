@@ -37,3 +37,48 @@ a.article-action { border: 1px solid var(--line); }
 .article-gallery h3 { margin: 0 0 9px; font-size: 16px; }
 .article-gallery figure { margin: 0 0 12px; }
 .article-gallery img { display: block; max-width: 100%; height: auto; margin-inline: auto; border-radius: 6px; }
+
+.listen-preparation { display: grid; align-items: center; height: 45px; margin: 10px 0 3px; }
+.listen-progress { height: 3px; border-radius: 999px; overflow: hidden; background: #ffffff30; }
+.listen-progress > span { display: block; width: 100%; height: 100%; transform: scaleX(.05); transform-origin: left; background: #efe6dd; }
+.listen-progress.is-building > span { animation: listen-prepare 32s cubic-bezier(.13,.56,.36,1) forwards; }
+.listen-progress.is-ready > span { transform: scaleX(1); }
+@keyframes listen-prepare { to { transform: scaleX(.9); } }
+#listen-voice { max-width: 70%; color: var(--ink); background: var(--paper); }
+#listen-status { min-height: 1.6em; }
+#listen-status:empty { visibility: hidden; }
+#listen-status.media-notice {
+  position: fixed;
+  z-index: 3;
+  bottom: calc(var(--dock-height) + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  width: min(calc(100% - 32px), 420px);
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 14px;
+  text-align: center;
+  box-shadow: 0 4px 16px #0002;
+}
+#summary-list .story-title button::after { content: none; }
+#summary-list { padding: 0; list-style: none; }
+.summary-story { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.summary-story h3 { font: bold 19px/1.45 var(--heading-face); overflow-wrap: anywhere; }
+.summary-story button { padding: 0; text-align: left; }
+.summary-story .excerpt { margin-bottom: 0; }
+.summary-state { margin: 8px 0; color: var(--muted); font-size: 14px; }
+.summary-state:empty { display: none; }
+.article-action:disabled { color: var(--muted); }
+@media (prefers-reduced-motion: reduce) {
+  .listen-progress.is-building > span { animation: none; transform: scaleX(.35); }
+}
+@media (orientation: landscape) and (max-height: 540px) and (max-width: 960px) {
+  .phone:has(#listen .player) main { display: block; }
+  #listen:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 24px; }
+  #listen > h1 { grid-column: 1 / -1; }
+  #listen > :is(.section-title, .choices, .voice-line, .block, .hint) { grid-column: 2; }
+}

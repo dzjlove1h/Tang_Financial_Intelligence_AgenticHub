@@ -11,6 +11,7 @@ from .body_retention import erase_due_text
 from .db import database
 from .enrichment import purge_revoked
 from .ingestion import SyncInput, sync
+from .listen_preparation import prepare_once
 from .media import purge_media_text
 from .references import purge_expired_references
 from .sources import visible_source
@@ -139,7 +140,7 @@ def run_once() -> bool:
         return True
     row = claim()
     if not row:
-        return False
+        return prepare_once()
     error = None
     try:
         actor = Actor(row["org_id"], row["created_by"], row["role"])

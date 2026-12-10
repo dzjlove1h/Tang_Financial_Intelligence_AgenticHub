@@ -10,7 +10,7 @@ $casesByFeature = @{
     '003'='schema'; '010'='foundation'; '011'=@('budget','export','billing')
     '012'='sources'; '013'='management'; '014'='ingestion'; '015'='schedule'
     '016'=@('recovery','collectors'); '017'='ingestion'; '018'='storage'; '020'=@('summary','media')
-    '021'='anchors'; '022'=@('speech','qwen-speech'); '023'='references'; '025'='tools'
+    '021'='anchors'; '022'=@('speech','qwen-speech','listen-narration','listen-media'); '023'='references'; '025'='tools'
 }
 if (!$Feature) { throw 'Select the changed milestone with -Feature, e.g. -Feature 020 -Case media.' }
 $ids = @($Feature | ForEach-Object { '{0:D3}' -f $_ })
@@ -24,7 +24,7 @@ if ($Case) {
     }
     $selected = @($selected | Where-Object { $_ -in $Case })
 }
-if ($Browser -and 'speech' -notin $selected -and 'management' -notin $selected) {
+if ($Browser -and !($selected | Where-Object { $_ -in 'speech','qwen-speech','listen-media','management' })) {
     throw 'Browser verification applies to management and speech.'
 }
 Write-Output ("Selected {0}: {1}" -f ($ids -join ','),($selected -join ', '))
@@ -44,8 +44,8 @@ try {
     $env:TEST_BASE_URL = "http://127.0.0.1:$env:DP_PORT"
     $services = @('api')
     if ($selected | Where-Object { $_ -in 'schedule','recovery','references','storage' }) { $services += 'scheduler' }
-    if ($selected | Where-Object { $_ -in 'storage','speech','qwen-speech','media' }) { $services += 'objects' }
-    if ('qwen-speech' -in $selected) { $services += 'speech-worker' }
+    if ($selected | Where-Object { $_ -in 'storage','speech','qwen-speech','listen-narration','listen-media','media' }) { $services += 'objects' }
+    if ($selected | Where-Object { $_ -in 'qwen-speech','listen-narration','listen-media' }) { $services += 'speech-worker' }
     if ('summary' -in $selected) { $services += 'model' }
     if ('media' -in $selected) { $services += 'media' }
     docker compose up -d --wait --build @services
@@ -73,6 +73,7 @@ try {
             }
             'speech' { & ./tests/check-speech.ps1 -BaseUrl $env:TEST_BASE_URL -Browser:$Browser }
             'qwen-speech' { & ./tests/check-qwen-speech.ps1 -BaseUrl $env:TEST_BASE_URL -Browser:$Browser }
+            'listen-media' { & ./tests/check-listen-media.ps1 -BaseUrl $env:TEST_BASE_URL -Browser:$Browser }
             default { & "./tests/check-$name.ps1" -BaseUrl $env:TEST_BASE_URL }
         }
     }

@@ -19,6 +19,7 @@ const types = {
   ".css": "text/css; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".mjs": "text/javascript; charset=utf-8",
+  ".mp3": "audio/mpeg",
   ".svg": "image/svg+xml",
 };
 
@@ -30,20 +31,44 @@ function answer(response, status, code) {
   response.end(JSON.stringify({ code }));
 }
 
-async function proxyContents(response, upstreamUrl, authorization) {
+async function proxyContents(request, response, upstreamUrl, authorization) {
   const signal = new AbortController();
   response.once("close", () => signal.abort());
-  const headers = { Accept: upstreamUrl.pathname.includes("/images/") ? "image/*" : "application/json" };
+  const accepts = upstreamUrl.pathname.includes("/images/") ? "image/*" : "application/json, audio/*";
+  const audio = /\/speech\/[0-9a-f-]{36}$|^\/v1\/speech\/prompts\//i.test(upstreamUrl.pathname);
+  const headers = { Accept: accepts };
   if (authorization) headers.Authorization = authorization;
+  if (audio && /^bytes=(?:\d+-\d*|-\d+)$/.test(request.headers.range ?? "")) headers.Range = request.headers.range;
 
   try {
+    let body;
+    if (request.method === "POST") {
+      if (!/^application\/json(?:\s*;|$)/i.test(request.headers["content-type"] ?? "")) {
+        return answer(response, 415, "json_required");
+      }
+      const chunks = [];
+      let length = 0;
+      for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+        length += chunk.length;
+        if (length > 4096) {
+          request.resume();
+          return answer(response, 413, "body_too_large");
+        }
+        chunks.push(chunk);
+      }
+      body = Buffer.concat(chunks, length);
+      headers["Content-Type"] = "application/json";
+    }
     const upstream = await fetch(upstreamUrl, {
+      method: request.method,
       headers,
+      body,
       redirect: "error",
-      signal: AbortSignal.any([signal.signal, AbortSignal.timeout(15000)]),
+      signal: AbortSignal.any([signal.signal, AbortSignal.timeout(audio ? 60000 : 15000)]),
     });
     const forwarded = { "Cache-Control": "no-store" };
-    for (const name of ["content-type", "x-request-id", "retry-after", "x-content-type-options"]) {
+    for (const name of ["content-type", "x-request-id", "retry-after", "x-content-type-options",
+      "accept-ranges", "content-range", ...(audio ? ["content-length"] : [])]) {
       const value = upstream.headers.get(name);
       if (value) forwarded[name] = value;
     }
@@ -59,6 +84,8 @@ async function proxyContents(response, upstreamUrl, authorization) {
 
 const loopbackHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i;
 const contentsPath = /^\/v1\/contents(?:\/[0-9a-f-]{36}(?:\/images\/[0-9a-f-]{36})?)?$/i;
+const listeningPath = /^\/v1\/contents\/[0-9a-f-]{36}\/versions\/[1-9]\d*(?:\/processing|\/speech(?:\/(?:jobs\/)?[0-9a-f-]{36})?)?$/i;
+const audioPromptPath = /^\/v1\/speech\/prompts\/media-summary\/(?:Vivian|Serena|Uncle_Fu|Dylan)$/;
 
 export function createMobileServer({ upstream = "http://127.0.0.1:18761", previewToken,
   localFeedUrl, localFeedKey } = {}) {
@@ -70,22 +97,27 @@ export function createMobileServer({ upstream = "http://127.0.0.1:18761", previe
   return createServer(async (request, response) => {
     const url = new URL(request.url, "http://mobile.local");
     const path = url.pathname;
-    if (contentsPath.test(path)) {
-      if (request.method !== "GET") return answer(response, 405, "method_not_allowed");
-      const peer = request.socket.remoteAddress;
-      const localRequest = loopbackHost.test(request.headers.host ?? "") &&
-        ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(peer);
-      if (localFeed && !localRequest) return answer(response, 404, "not_found");
-      const localKey = localFeed ? localFeedKey : previewToken;
+    const peer = request.socket.remoteAddress;
+    const localRequest = loopbackHost.test(request.headers.host ?? "") &&
+      ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(peer);
+    const contentRead = contentsPath.test(path);
+    const listening = listeningPath.test(path) || audioPromptPath.test(path) || path === "/v1/speech/models/qwen3-tts";
+    if (contentRead || listening) {
+      const allowedMethod = listening && path.endsWith("/speech") ? "POST" : "GET";
+      if (request.method !== allowedMethod) return answer(response, 405, "method_not_allowed");
+      const useLocalFeed = localFeed && contentRead && url.searchParams.get("listen") !== "true";
+      if (useLocalFeed && !localRequest) return answer(response, 404, "not_found");
+      const localKey = useLocalFeed ? localFeedKey : previewToken;
       const authorization = localRequest && localKey ? `Bearer ${localKey}` : request.headers.authorization;
-      await proxyContents(response, new URL(path + url.search, localFeed?.origin ?? upstreamOrigin), authorization);
+      await proxyContents(request, response, new URL(path + url.search, useLocalFeed ? localFeed.origin : upstreamOrigin), authorization);
       return;
     }
 
     if (!["GET", "HEAD"].includes(request.method)) return answer(response, 405, "method_not_allowed");
+    const demoAudio = /^\/demo-audio\/((?:huihui|kangkang)-post-(?:cycle|ships|notes)\.mp3)$/.exec(path);
     const file = files.get(path) ?? (/^\/mobile\/[a-z-]+\.(mjs|css)$/.test(path)
       ? new URL(path.slice("/mobile/".length), appRoot)
-      : null);
+      : demoAudio ? new URL(`audio/${demoAudio[1]}`, previewRoot) : null);
     if (!file) return answer(response, 404, "not_found");
     try {
       const content = await readFile(file);

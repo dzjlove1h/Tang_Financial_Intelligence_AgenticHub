@@ -30,3 +30,6 @@
 | 021 | [平台采集尝试的执行与分阶段耗时](migrations/021_collector_timing.sql) | 既有尝试保留原时间戳，接口联调验证耗时、重试和租约过期 |
 | 022 | [Qwen TTS 组织开关、队列与正文及摘要资产](migrations/022_qwen_speech.sql) | `tests/check-qwen-speech.ps1` 验证真实合成及归档。已有语音资产继承正文类型并保持可读 |
 | 023 | [Qwen 源任务 ID 和持久化清理记录](migrations/023_speech_provider_tasks.sql) | 播报回归用真实 Qwen 按 ID 核验任务和临时 WAV 删除 |
+| 024 | [语音播报格式与讲稿有效性校验](migrations/024_speech_narration.sql) | `listen-narration` |
+| 025 | [版本媒体分类、摘要输入哈希及朗读状态](migrations/025_listen_media_summary.sql) | `listen-media` |
+| 026 | [后台预生成与点播优先级](migrations/026_listen_preparation.sql) | `listen-media` |

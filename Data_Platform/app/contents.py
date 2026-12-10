@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 from .auth import CurrentActor
 from .db import database
+from .qwen_tts import MODEL, VOICES
 
 router = APIRouter(prefix="/v1/contents", tags=["contents"])
 VISIBILITY = """EXISTS (SELECT 1 FROM data.source_contents l JOIN data.sources s ON s.id=l.source_id
@@ -20,6 +21,7 @@ def search(
     platform: str | None = None,
     cursor: UUID | None = None,
     limit: int = Query(default=30, ge=1, le=100),
+    listen: bool = False,
 ) -> dict:
     with database() as db:
         db.execute(
@@ -44,17 +46,13 @@ def search(
                    coalesce(summary.processing_status,'unprocessed') AS summary_status,
                    CASE WHEN summary.processing_status='succeeded' THEN left(summary.summary,300) END AS summary_preview,
                    ref.source_id AS reference_source_id,
-                   (ref.source_id IS NOT NULL) AS can_reference
+                   (ref.source_id IS NOT NULL) AS can_reference,
+                   CASE WHEN %s THEN data.listen_status(c.id,c.version,%s,%s) END AS listen
             FROM page c JOIN data.content_versions v ON v.content_id=c.id AND v.version=c.version
             LEFT JOIN LATERAL (
                 SELECT r.processing_status,cs.summary
-                FROM data.content_processing_runs r
-                JOIN data.retention_policies p ON p.source_id=c.source_id AND p.kind='summary' AND p.storage_allowed
-                LEFT JOIN data.content_summaries cs ON cs.run_id=r.id
-                WHERE r.content_id=c.id AND r.input_content_version=c.version
-                  AND v.body_erased_at IS NULL AND data.body_visible(c.source_id,c.id,c.version)
-                  AND (p.retention_days IS NULL OR v.created_at+make_interval(days=>p.retention_days)>now())
-                ORDER BY r.created_at DESC,r.id DESC LIMIT 1
+                FROM data.current_summary_run(c.id,c.version) r
+                LEFT JOIN data.content_summaries cs ON cs.run_id=r.id AND r.processing_status='succeeded'
             ) summary ON true
             LEFT JOIN LATERAL (
                 SELECT s.id AS source_id
@@ -78,6 +76,9 @@ def search(
                 actor.org_id,
                 actor.user_id,
                 limit + 1,
+                listen,
+                MODEL,
+                list(VOICES),
                 actor.org_id,
                 actor.user_id,
             ),
@@ -96,15 +97,13 @@ def read(content_id: UUID, actor: CurrentActor, version: int | None = None) -> d
         db.execute(
             f"""SELECT c.id,c.platform,c.author_name,v.version,CASE WHEN data.body_visible(c.source_id,c.id,v.version)
                        THEN v.snapshot ELSE jsonb_set(v.snapshot,'{{body_text}}',to_jsonb(''::text)) END AS snapshot,
-                       coalesce((SELECT r.processing_status FROM data.content_processing_runs r
-                          JOIN data.retention_policies p ON p.source_id=c.source_id AND p.kind='summary' AND p.storage_allowed
-                          WHERE r.content_id=c.id AND r.input_content_version=v.version
-                            AND data.body_visible(c.source_id,c.id,v.version)
-                            AND (p.retention_days IS NULL OR v.created_at+make_interval(days=>p.retention_days)>now())
-                          ORDER BY r.created_at DESC LIMIT 1),'unprocessed') AS summary_status FROM data.contents c
+                       coalesce((SELECT r.processing_status FROM data.current_summary_run(c.id,v.version) r),
+                           'unprocessed') AS summary_status,
+                       data.listen_status(c.id,v.version,%s,%s) AS listen
+                FROM data.contents c
                 JOIN data.content_versions v ON v.content_id=c.id AND v.version=coalesce(%s,c.version)
                 WHERE c.id=%s AND c.status='active' AND {VISIBILITY}""",
-            (version, str(content_id), actor.org_id, actor.user_id),
+            (MODEL, list(VOICES), version, str(content_id), actor.org_id, actor.user_id),
         )
         row = db.fetchone()
         if not row:

@@ -15,7 +15,7 @@ before(async () => {
   server = createMobileServer().listen(0, "127.0.0.1");
   await once(server, "listening");
   base = `http://127.0.0.1:${server.address().port}`;
-  browser = await chromium.launch();
+  browser = await chromium.launch({ args: ["--no-proxy-server"] });
 });
 
 after(async () => {
@@ -45,7 +45,7 @@ async function open(t, respond, device = "Pixel 7") {
 }
 
 async function previewFor(t, previewToken) {
-  const preview = createMobileServer({ previewToken }).listen(0, "127.0.0.1");
+  const preview = createMobileServer({ previewToken, upstream: process.env.MOBILE_TEST_API }).listen(0, "127.0.0.1");
   t.after(() => preview.close());
   await once(preview, "listening");
   return `http://127.0.0.1:${preview.address().port}`;
@@ -338,13 +338,17 @@ test("05 weak-network retries preserve pagination, distinguish empty, and recove
   assert.equal(await old.count(), 0);
 });
 
-test("06 placeholders and labeled plaza demos preserve the real feed", async (t) => {
-  const posts = Array.from({ length: 20 }, (_, index) => item(index + 1, { platform: "wechat" }));
+test("06 listening, summaries and labeled plaza demos preserve the real feed", async (t) => {
+  const posts = Array.from({ length: 20 }, (_, index) => item(index + 1, {
+    platform: "wechat", version: 1, summary_status: "succeeded", summary_preview: "验收摘要",
+  }));
   let feedCalls = 0;
   const page = await open(t, (route) => {
-    feedCalls++;
+    if (new URL(route.request().url()).searchParams.get("listen") !== "true") feedCalls++;
     return reply(route, posts);
   });
+  await page.route("**/v1/speech/models/qwen3-tts", (route) =>
+    route.fulfill({ json: { default_voice: "Serena", voices: [{ id: "Serena", label: "温柔女声" }] } }));
   await page.goto(base);
   assert.equal(await page.locator("script[src='/demo-samples.js']").count(), 0);
   const filter = page.getByLabel("按来源平台筛选");
@@ -353,15 +357,15 @@ test("06 placeholders and labeled plaza demos preserve the real feed", async (t)
   await page.getByRole("button", { name: posts[0].title, exact: true }).waitFor();
 
   await page.getByRole("button", { name: "AI 摘要" }).click();
-  await page.getByText("AI 摘要暂未开放。").waitFor();
+  await page.locator("#summary-list .excerpt").first().waitFor();
   await page.getByRole("button", { name: "原文章" }).click();
   await page.evaluate(() => scrollTo(0, 530));
   const position = await page.evaluate(() => scrollY);
   assert.ok(position > 0);
 
   await page.getByRole("button", { name: "听模式" }).click();
-  await page.getByText("听模式暂未开放。").waitFor();
-  await page.getByRole("button", { name: "企业广场" }).click();
+  await page.locator("#listen-track").getByText(posts[0].title, { exact: true }).waitFor();
+  await page.locator("#dock").getByRole("button", { name: "企业广场" }).click();
   await page.getByText("演示数据", { exact: true }).waitFor();
   assert.ok(await page.locator(".post").count() > 0);
   await page.getByRole("button", { name: "我的", exact: true }).click();
