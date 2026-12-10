@@ -21,6 +21,7 @@ from app.ingestion import checksum, save_detail
 from app.providers import ManualInput, import_manual
 from app.storage import audit
 from app.xiaohongshu_archive import archive_asset
+from scripts.collector_timing import measure_stage
 from scripts.probe_xiaohongshu_http import (
     AUTHOR,
     NATIVE_ID,
@@ -205,7 +206,7 @@ def record_run(cursor, source: dict, inputs: list[str]) -> str:
 def persist(report: dict, source_id: UUID, storage_basis: str | None = None) -> dict:
     """Persist verified notes and archive their assets, returning per-object outcomes."""
     author, notes = read_notes(report)
-    with database() as cursor:
+    with measure_stage("ingestion"), database() as cursor:
         source = source_for(cursor, source_id, author)
         if storage_basis:
             kinds = {"body", "raw"}
@@ -228,7 +229,8 @@ def persist(report: dict, source_id: UUID, storage_basis: str | None = None) -> 
         inputs = [input_id for _, input_id in staged.values() if input_id]
         run_id = record_run(cursor, source, inputs) if inputs else None
 
-    object_store.ensure_bucket()
+    with measure_stage("archive"):
+        object_store.ensure_bucket()
     counts = Counter()
     failures = []
     for key, note in notes.items():
@@ -248,7 +250,8 @@ def persist(report: dict, source_id: UUID, storage_basis: str | None = None) -> 
         for role, assets in groups.items():
             for slot, asset in enumerate(assets):
                 try:
-                    status = archive_asset(content, asset, slot)["status"]
+                    with measure_stage("archive"):
+                        status = archive_asset(content, asset, slot)["status"]
                 except (
                     OSError,
                     ValueError,
@@ -359,19 +362,20 @@ def collect_account(
     name: str, source_id: UUID | None, cookie: str, limit: int, storage_basis: str | None = None
 ) -> dict:
     """Ingest eligible notes from the verified profile's first page and report partial failures."""
-    target, author, handle = resolve_account(name, source_id)
-    profile_url = f"{ORIGIN}/user/profile/{author}"
-    page, status = checked_page(profile_url, cookie)
-    user = page.get("user") or {}
-    basic = (user.get("userPageData") or {}).get("basicInfo") or {}
-    if not page or not basic or not isinstance(user.get("notes"), list):
-        return {"account": name, "failures": [status]}
-    if (basic.get("userId") or author) != author or (
-        handle and str(basic.get("redId", "")).casefold() != handle
-    ):
-        raise ValueError("author_mismatch")
-    candidates = profile_notes(page)
-    known = existing_notes(target, list(candidates))
+    with measure_stage("discovery"):
+        target, author, handle = resolve_account(name, source_id)
+        profile_url = f"{ORIGIN}/user/profile/{author}"
+        page, status = checked_page(profile_url, cookie)
+        user = page.get("user") or {}
+        basic = (user.get("userPageData") or {}).get("basicInfo") or {}
+        if not page or not basic or not isinstance(user.get("notes"), list):
+            return {"account": name, "failures": [status]}
+        if (basic.get("userId") or author) != author or (
+            handle and str(basic.get("redId", "")).casefold() != handle
+        ):
+            raise ValueError("author_mismatch")
+        candidates = profile_notes(page)
+        known = existing_notes(target, list(candidates))
     observations = {}
     articles = []
     failures = []
@@ -386,7 +390,8 @@ def collect_account(
             continue
         query = urlencode({"xsec_token": token, "xsec_source": "pc_user"})
         attempted += 1
-        status, observation = fetch_note(f"{profile_url}/{key}?{query}", author, cookie)
+        with measure_stage("detail"):
+            status, observation = fetch_note(f"{profile_url}/{key}?{query}", author, cookie)
         if observation is None:
             failures.append({**status, "note_id": key})
             if status["state"] in STOP_STATES:

@@ -1,19 +1,28 @@
 """Platform switches, source schedules, collection jobs and failed attempts."""
 
-from typing import Annotated
+from datetime import datetime
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query
 from psycopg2.errors import UniqueViolation
-from pydantic import BaseModel, Field
+from psycopg2.extras import RealDictCursor
+from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
-from .auth import CurrentActor
+from .auth import Actor, CurrentActor
 from .collector_queue import ATTEMPT_LIMIT, ELIGIBLE, Platform
 from .db import database
 from .sources import visible_source
 
 router = APIRouter(prefix="/v1", tags=["platform collection"])
 Limit = Annotated[int, Query(ge=1, le=200)]
+JobStatus = Literal["queued", "running", "retrying", "succeeded", "failed"]
+JOB_SOURCE = """FROM data.collector_jobs j JOIN data.sources s ON s.id=j.source_id
+    JOIN data.source_accounts a ON a.id=s.account_id"""
+SOURCE_VISIBILITY = "s.org_id=%s AND (s.scope='organization' OR s.owner_id=%s)"
+JOB_TIMING = """j.*,
+    greatest(0,extract(epoch FROM (coalesce(j.finished_at,now())-j.created_at))*1000)::bigint AS elapsed_ms,
+    (SELECT sum(a.execution_ms)::bigint FROM data.collector_attempts a WHERE a.job_id=j.id) AS execution_ms"""
 
 
 class Switch(BaseModel):
@@ -26,6 +35,22 @@ class CollectionSchedule(Switch):
 
 class Trigger(BaseModel):
     operation_id: UUID
+
+
+class JobFilters(BaseModel):
+    platform: Platform | None = None
+    source_id: UUID | None = None
+    status: JobStatus | None = None
+    created_from: AwareDatetime | None = None
+    created_to: AwareDatetime | None = None
+    cursor: UUID | None = None
+    limit: int = Field(default=50, ge=1, le=200)
+
+    @model_validator(mode="after")
+    def validate_window(self) -> "JobFilters":
+        if self.created_from and self.created_to and self.created_from >= self.created_to:
+            raise ValueError("created_from must precede created_to")
+        return self
 
 
 @router.get("/collectors/{platform}/settings")
@@ -126,16 +151,69 @@ def trigger_collection(source_id: UUID, request: Trigger, actor: CurrentActor) -
         return job
 
 
+def query_jobs(cursor: RealDictCursor, actor: Actor, filters: JobFilters) -> list[dict]:
+    """Read one page of visible jobs and one extra row to detect a following page."""
+    anchor: datetime | None = None
+    after = str(filters.cursor) if filters.cursor else None
+    if after:
+        cursor.execute(
+            f"SELECT j.created_at {JOB_SOURCE} WHERE {SOURCE_VISIBILITY} AND j.id=%s",
+            (actor.org_id, actor.user_id, after),
+        )
+        row = cursor.fetchone()
+        if row is None:
+            raise HTTPException(422, "Cursor does not identify a visible collection job")
+        anchor = row["created_at"]
+    source_id = str(filters.source_id) if filters.source_id else None
+    cursor.execute(
+        f"""SELECT {JOB_TIMING}, a.platform,
+                   coalesce(s.display_label,a.display_name) AS display_name {JOB_SOURCE}
+            WHERE {SOURCE_VISIBILITY}
+              AND (%s::uuid IS NULL OR j.source_id=%s)
+              AND (%s::text IS NULL OR a.platform=%s)
+              AND (%s::text IS NULL OR j.status=%s)
+              AND (%s::timestamptz IS NULL OR j.created_at >= %s)
+              AND (%s::timestamptz IS NULL OR j.created_at < %s)
+              AND (%s::timestamptz IS NULL OR (j.created_at,j.id) < (%s,%s::uuid))
+            ORDER BY j.created_at DESC,j.id DESC LIMIT %s""",
+        (
+            actor.org_id,
+            actor.user_id,
+            source_id,
+            source_id,
+            filters.platform,
+            filters.platform,
+            filters.status,
+            filters.status,
+            filters.created_from,
+            filters.created_from,
+            filters.created_to,
+            filters.created_to,
+            anchor,
+            anchor,
+            after,
+            filters.limit + 1,
+        ),
+    )
+    return cursor.fetchall()
+
+
+@router.get("/collection-jobs")
+def list_collection_jobs(actor: CurrentActor, filters: Annotated[JobFilters, Query()]) -> dict:
+    """List collection jobs across visible sources, including job-level durations."""
+    with database() as cursor:
+        rows = query_jobs(cursor, actor, filters)
+    return {
+        "items": rows[: filters.limit],
+        "next_cursor": rows[filters.limit - 1]["id"] if len(rows) > filters.limit else None,
+    }
+
+
 @router.get("/sources/{source_id}/collection-jobs")
 def list_jobs(source_id: UUID, actor: CurrentActor, limit: Limit = 50) -> list[dict]:
     with database() as cursor:
         visible_source(cursor, actor, source_id)
-        cursor.execute(
-            """SELECT * FROM data.collector_jobs WHERE source_id=%s
-               ORDER BY created_at DESC,id DESC LIMIT %s""",
-            (str(source_id), limit),
-        )
-        return cursor.fetchall()
+        return query_jobs(cursor, actor, JobFilters(source_id=source_id, limit=limit))[:limit]
 
 
 @router.get("/sources/{source_id}/collection-jobs/{job_id}")
@@ -143,16 +221,16 @@ def job_details(source_id: UUID, job_id: UUID, actor: CurrentActor) -> dict:
     with database() as cursor:
         visible_source(cursor, actor, source_id)
         cursor.execute(
-            "SELECT * FROM data.collector_jobs WHERE source_id=%s AND id=%s",
+            f"""SELECT {JOB_TIMING},
+                coalesce((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.attempt)
+                          FROM data.collector_attempts a WHERE a.job_id=j.id), '[]') AS attempt_history
+                FROM data.collector_jobs j WHERE j.source_id=%s AND j.id=%s""",
             (str(source_id), str(job_id)),
         )
         job = cursor.fetchone()
         if not job:
             raise HTTPException(404, "Collection job not found")
-        cursor.execute(
-            "SELECT * FROM data.collector_attempts WHERE job_id=%s ORDER BY attempt", (str(job_id),)
-        )
-        return {**job, "attempt_history": cursor.fetchall()}
+        return job
 
 
 @router.post("/sources/{source_id}/collection-jobs/{job_id}/retry", status_code=202)
@@ -195,12 +273,12 @@ def failures(
     """List failed attempts, including failures later resolved by another attempt."""
     with database() as cursor:
         cursor.execute(
-            """SELECT f.*,j.source_id,j.status AS job_status,
+            f"""SELECT f.*,j.source_id,j.status AS job_status,
                       CASE WHEN j.status='retrying' THEN j.ready_at END AS next_retry_at,
                       a.platform,coalesce(s.display_label,a.display_name) AS display_name
                FROM data.collector_attempts f JOIN data.collector_jobs j ON j.id=f.job_id
                JOIN data.sources s ON s.id=j.source_id JOIN data.source_accounts a ON a.id=s.account_id
-               WHERE f.status='failed' AND s.org_id=%s AND (s.scope='organization' OR s.owner_id=%s)
+               WHERE f.status='failed' AND {SOURCE_VISIBILITY}
                  AND (%s::text IS NULL OR a.platform=%s) AND (%s::uuid IS NULL OR s.id=%s)
                  AND (NOT %s OR j.status<>'succeeded')
                ORDER BY f.finished_at DESC,f.job_id,f.attempt DESC LIMIT %s OFFSET %s""",

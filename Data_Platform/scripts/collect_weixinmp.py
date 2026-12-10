@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from uuid import UUID
 
+from scripts.collector_timing import TIMING_ENV, forward_timings, measure_stage
 from scripts.weixinmp_adapter import MAX_BYTES
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,6 +35,8 @@ def _pipeline(
         "--rm",
         "--no-deps",
         "-T",
+        "-e",
+        TIMING_ENV,
         "-v",
         f"{ROOT}:/workspace:ro",
         "-w",
@@ -48,7 +51,14 @@ def _pipeline(
         args.append(str(source_id))
     if account_id is not None:
         args.extend(("--account-id", account_id))
-    proc = subprocess.run(args, cwd=ROOT, input=data, capture_output=True, timeout=600, check=False)
+    try:
+        proc = subprocess.run(
+            args, cwd=ROOT, input=data, capture_output=True, timeout=600, check=False
+        )
+    except subprocess.TimeoutExpired as error:
+        forward_timings(error.stderr or b"")
+        raise
+    forward_timings(proc.stderr)
     try:
         result = json.loads(proc.stdout)
     except ValueError as error:
@@ -58,6 +68,7 @@ def _pipeline(
     return result
 
 
+@measure_stage("discovery")
 def _latest(account: str, subject: str, *, no_mouse: bool = False) -> bytes:
     exe = PACKAGE / "WeixinMp-Python.exe"
     args = [str(exe), "latest"]

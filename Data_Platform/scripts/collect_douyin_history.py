@@ -13,10 +13,12 @@ from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import sync_playwright
 
 if __package__:
+    from .collector_timing import TIMING_ENV, measure_stage
     from .douyin_public import profile_pages, read_work, work_url
     from .douyin_sources import BASE, FOLLOWED_DOUYIN, PROFILE_ID, DouyinSource, resolve_accounts
     from .x_public_io import ROOT, write_json
 else:
+    from collector_timing import TIMING_ENV, measure_stage
     from douyin_public import profile_pages, read_work, work_url
     from douyin_sources import BASE, FOLLOWED_DOUYIN, PROFILE_ID, DouyinSource, resolve_accounts
     from x_public_io import ROOT, write_json
@@ -74,11 +76,12 @@ def collect(page, account: DouyinSource, folder: Path, args) -> dict:
     index = state["indexes"].setdefault("douyin_profile", {})
     index.update(checked_at=datetime.now(UTC).isoformat(), index_url=profile_url)
     try:
-        for urls, result in profile_pages(page, profile, args.max_pages):
-            for url in urls:
-                discover(url, profile_url)
-            index["result"] = result
-            write_json(path, state)
+        with measure_stage("discovery"):
+            for urls, result in profile_pages(page, profile, args.max_pages):
+                for url in urls:
+                    discover(url, profile_url)
+                index["result"] = result
+                write_json(path, state)
     except (BrowserError, ValueError) as error:
         index["result"] = str(error) if isinstance(error, ValueError) else type(error).__name__
     write_json(path, state)
@@ -103,7 +106,8 @@ def collect(page, account: DouyinSource, folder: Path, args) -> dict:
         row["attempts"] += 1
         row["checked_at"] = datetime.now(UTC).isoformat()
         try:
-            work = read_work(page, row["url"], profile)
+            with measure_stage("detail"):
+                work = read_work(page, row["url"], profile)
         except (ValueError, BrowserError) as error:
             row["result"] = str(error) if isinstance(error, ValueError) else type(error).__name__
         else:
@@ -185,6 +189,8 @@ def main() -> None:
             "--rm",
             "--no-deps",
             "-T",
+            "-e",
+            TIMING_ENV,
             "-v",
             f"{ROOT}:/workspace:ro",
             "-v",

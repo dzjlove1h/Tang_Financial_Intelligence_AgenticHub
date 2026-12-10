@@ -1,5 +1,6 @@
 """Exercise real HTTP and PostgreSQL in an isolated Compose project with controlled collector responses."""
 
+import io
 import json
 import os
 import subprocess
@@ -7,13 +8,16 @@ import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from uuid import UUID, uuid4
 
 from scripts import run_collectors
+from scripts.collector_timing import TIMING_ENV, forward_timings, measure_stage, stage_durations_ms
 
 
 class CollectorApiTests(unittest.TestCase):
@@ -100,8 +104,8 @@ class CollectorApiTests(unittest.TestCase):
             timeout=20,
         )
 
-    def worker(self, output, response, code=0):
-        fixture = subprocess.CompletedProcess([], code, json.dumps(response).encode(), b"")
+    def worker(self, output, response, code=0, stderr=b""):
+        fixture = subprocess.CompletedProcess([], code, json.dumps(response).encode(), stderr)
         with (
             patch.object(run_collectors, "run_command", return_value=fixture) as process,
             patch.object(
@@ -157,7 +161,13 @@ class CollectorApiTests(unittest.TestCase):
                     {"role": "raw", "status": "archive_timeout", "note_id": "6b5678"},
                 ]
             }
-            launch = self.worker(output, failed, 1)
+            launch = self.worker(
+                output,
+                failed,
+                1,
+                b"DP_STAGE_NS discovery 4000000\nDP_STAGE_NS detail 5000000\n"
+                b"DP_STAGE_NS detail 2000000\n",
+            )
             self.assertIn("scripts.persist_xiaohongshu_history", launch.call_args.args[0])
             self.assertIn(source, launch.call_args.args[0])
             self.assertEqual(self.api("GET", work)["status"], "retrying")
@@ -165,10 +175,28 @@ class CollectorApiTests(unittest.TestCase):
             self.assertEqual(len(history), 1)
             self.assertEqual({e["stage"] for e in history[0]["errors"]}, {"detail", "archive"})
             self.assertIsNotNone(history[0]["retry_at"])
+            self.assertEqual(history[0]["stage_durations_ms"], {"discovery": 4, "detail": 7})
+            self.assertGreaterEqual(history[0]["execution_ms"], 0)
             self.assertIsNone(run_collectors.queue("claim", ["--platform", "xiaohongshu"]))
             self.clock_due("collector_jobs", "ready_at", "id", job_id)
-            self.worker(output, {"failures": []}).assert_called_once()
-            self.assertEqual(self.api("GET", work)["status"], "succeeded")
+            self.worker(
+                output,
+                {"failures": []},
+                stderr=b"DP_STAGE_NS ingestion 3000000\nDP_STAGE_NS archive 11000000\n",
+            ).assert_called_once()
+            finished = self.api("GET", work)
+            self.assertEqual(finished["status"], "succeeded")
+            attempts = finished["attempt_history"]
+            self.assertEqual(attempts[1]["stage_durations_ms"], {"ingestion": 3, "archive": 11})
+            self.assertEqual(finished["execution_ms"], sum(row["execution_ms"] for row in attempts))
+            self.assertGreaterEqual(finished["elapsed_ms"], finished["execution_ms"])
+            listed = self.api("GET", jobs)[0]
+            self.assertEqual(listed["elapsed_ms"], finished["elapsed_ms"])
+            self.assertEqual(listed["execution_ms"], finished["execution_ms"])
+            across_sources = self.api(
+                "GET", f"/collection-jobs?source_id={source}&status=succeeded"
+            )["items"][0]
+            self.assertEqual(across_sources, listed)
             self.assertEqual(len(self.api("GET", issues)), 1)
             self.assertEqual(self.api("GET", issues + "&unresolved_only=true"), [])
             self.assertEqual(self.api("GET", issues, token=self.member), [])
@@ -196,6 +224,10 @@ class CollectorApiTests(unittest.TestCase):
                 self.api("GET", second_path)["attempt_history"][0]["errors"][0]["reason"],
                 "worker_lease_expired",
             )
+            expired = self.api("GET", second_path)
+            self.assertIsNone(expired["execution_ms"])
+            self.assertIsNone(expired["attempt_history"][0]["execution_ms"])
+            self.assertEqual(expired["attempt_history"][0]["stage_durations_ms"], {})
             for _ in range(2):
                 self.clock_due("collector_jobs", "ready_at", "id", second)
                 self.worker(output, failed, 1).assert_called_once()
@@ -226,8 +258,85 @@ class CollectorApiTests(unittest.TestCase):
             self.clock_due("collector_schedules", "next_run_at", "source_id", source)
             self.worker(output, {"failures": []}).assert_not_called()
 
+    def test_cross_source_job_filters_cursor_and_visibility(self):
+        def submit(platform, scope):
+            self.api("PUT", f"/collectors/{platform}/settings", {"enabled": True})
+            source = self.api(
+                "POST",
+                "/sources",
+                {"platform": platform, "display_name": f"Jobs {scope}", "scope": scope},
+            )["id"]
+            return self.api(
+                "POST",
+                f"/sources/{source}/collection-jobs",
+                {"operation_id": str(uuid4())},
+                status=202,
+            )
+
+        private = submit("x", "personal")
+        public = submit("x", "organization")
+        other_platform = submit("douyin", "organization")
+        path = "/collection-jobs"
+        first = self.api("GET", path + "?platform=x&status=queued&limit=1")
+        self.assertEqual([j["id"] for j in first["items"]], [public["id"]])
+        self.assertEqual(first["items"][0]["display_name"], "Jobs organization")
+        self.assertEqual(first["items"][0]["platform"], "x")
+        self.assertIsNone(first["items"][0]["execution_ms"])
+        self.assertEqual(first["next_cursor"], public["id"])
+        second = self.api(
+            "GET", path + f"?platform=x&status=queued&limit=1&cursor={first['next_cursor']}"
+        )
+        self.assertEqual([j["id"] for j in second["items"]], [private["id"]])
+        self.assertIsNone(second["next_cursor"])
+
+        window = urlencode(
+            {"created_from": public["created_at"], "created_to": other_platform["created_at"]}
+        )
+        self.assertEqual(
+            [j["id"] for j in self.api("GET", path + "?" + window)["items"]], [public["id"]]
+        )
+        for key, value in (
+            ("platform", "invalid"),
+            ("limit", "201"),
+            ("status", "invalid"),
+            ("created_from", "2026-12-10T00:00:00"),
+        ):
+            self.api("GET", path + "?" + urlencode({key: value}), status=422)
+        invalid = urlencode(
+            {"created_from": public["created_at"], "created_to": private["created_at"]}
+        )
+        self.api("GET", path + "?" + invalid, status=422)
+
+        visible = self.api("GET", path + "?platform=x", token=self.member)
+        self.assertEqual([j["id"] for j in visible["items"]], [public["id"]])
+        self.assertEqual(self.api("GET", path + "?platform=x", token=self.other_org)["items"], [])
+        self.assertEqual(
+            self.api("GET", path + f"?source_id={private['source_id']}", token=self.member)[
+                "items"
+            ],
+            [],
+        )
+        self.api("GET", path + f"?cursor={private['id']}", token=self.member, status=422)
+        self.api("GET", path + f"?cursor={uuid4()}", status=422)
+
 
 class WorkerDispatchTests(unittest.TestCase):
+    def test_failed_stage_timing_survives_nested_collector_capture(self):
+        captured = io.StringIO()
+        with (
+            patch.dict(os.environ, {TIMING_ENV: "1"}),
+            patch("scripts.collector_timing.perf_counter_ns", side_effect=[1_000_000, 6_000_000]),
+            redirect_stderr(captured),
+            self.assertRaises(TimeoutError),
+            measure_stage("detail"),
+        ):
+            raise TimeoutError
+        forwarded = io.StringIO()
+        with redirect_stderr(forwarded):
+            forward_timings(b"ignored stderr\n" + captured.getvalue().encode())
+        self.assertEqual(stage_durations_ms(forwarded.getvalue().encode()), {"detail": 5})
+        self.assertNotIn("ignored stderr", forwarded.getvalue())
+
     def test_each_platform_uses_its_local_script_and_the_exact_source(self):
         source = str(uuid4())
         expected = {

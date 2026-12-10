@@ -19,6 +19,7 @@ from app.ingestion import checksum, save_detail
 from app.media_archive import archive_asset, media_key, object_hash
 from app.providers import ManualInput, import_manual
 from app.storage import audit
+from scripts.collector_timing import measure_stage
 from scripts.wechat_articles import checked_assets
 from scripts.wechat_media import downloadable
 
@@ -265,7 +266,7 @@ def persist(
     if not entries:
         return {"articles": 0, "ready": {}, "failures": []}
     ready = Counter()
-    with database() as cur:
+    with measure_stage("ingestion"), database() as cur:
         source = _source(cur, state["account"], source_id)
         cur.execute(
             "SELECT storage_allowed FROM data.retention_policies WHERE source_id=%s AND kind='body' FOR SHARE",
@@ -311,9 +312,14 @@ def persist(
             complete = {str(row["id"]) for row in cur.fetchall()}
             ready.update(job.asset["role"] for job in jobs if job.object_id in complete)
             jobs = [job for job in jobs if job.object_id not in complete]
-    object_store.ensure_bucket()
+    with measure_stage("archive"):
+        object_store.ensure_bucket()
     failures = []
-    with TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=12) as pool:
+    with (
+        measure_stage("archive"),
+        TemporaryDirectory() as tmp,
+        ThreadPoolExecutor(max_workers=12) as pool,
+    ):
         tasks = [
             (job, pool.submit(_transfer, job, Path(tmp)))
             for job in jobs

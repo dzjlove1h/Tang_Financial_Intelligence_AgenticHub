@@ -6,6 +6,7 @@ import sys
 from uuid import UUID
 
 from app.db import database
+from scripts.collector_timing import measure_stage
 from scripts.persist_wechat_history import persist
 from scripts.wechat_article_detail import fetch_detail
 from scripts.weixinmp_adapter import MAX_BYTES, observation
@@ -52,13 +53,14 @@ def ingest(
     source_id: str, payload: object, account_id: str | None = None, *, resolve_detail: bool = True
 ) -> dict:
     """Accept one export and return its collection run and archive result."""
-    source = describe(source_id)
-    stored_id = source["external_account_id"]
-    if stored_id and account_id and stored_id != account_id:
-        raise ValueError("configured_account_id_mismatch")
-    article = observation(payload, source["account"], stored_id or account_id)
-    if resolve_detail:
-        article = fetch_detail(article)
+    with measure_stage("detail"):
+        source = describe(source_id)
+        stored_id = source["external_account_id"]
+        if stored_id and account_id and stored_id != account_id:
+            raise ValueError("configured_account_id_mismatch")
+        article = observation(payload, source["account"], stored_id or account_id)
+        if resolve_detail:
+            article = fetch_detail(article)
     key = article["article_id"]
     state = {
         "account": source["account"],

@@ -18,6 +18,7 @@ from app.offline_imports import import_page
 from scripts.archive_x_media import archive_report
 from scripts.collect_x_history import INDEXES, collect
 from scripts.collect_x_media import inspect
+from scripts.collector_timing import measure_stage
 from scripts.x_post_media import BASE
 from scripts.x_public_io import PublicIndex
 
@@ -45,7 +46,7 @@ def collect_source(source_id: UUID, output: Path) -> dict:
     handle = source["handle"]
     actor = Actor(source["org_id"], source["created_by"], source["role"])
     state = {"indexes": {}, "posts": {}}
-    with TemporaryDirectory() as checkpoint:
+    with measure_stage("discovery"), TemporaryDirectory() as checkpoint:
         for index, base in INDEXES.items():
             collect(handle, index, PublicIndex(base), Path(checkpoint) / "index.json", state, 1)
     healthy = {"no_next_link", "no_matching_post_cards", "page_limit"}
@@ -57,7 +58,8 @@ def collect_source(source_id: UUID, output: Path) -> dict:
     for native_id in sorted(state["posts"], key=int, reverse=True)[:5]:
         observations = state["posts"][native_id]["observations"]
         public = next(iter(observations.values()))
-        detail = inspect(client, native_id, handle)
+        with measure_stage("detail"):
+            detail = inspect(client, native_id, handle)
         if detail["status"] not in ("no_media_exposed", "media_found"):
             errors.append(
                 {
@@ -88,8 +90,11 @@ def collect_source(source_id: UUID, output: Path) -> dict:
     if documents:
         key = uuid5(source_id, checksum(documents))
         try:
-            import_page(source_id, NormalizedExport(operation_id=key, documents=documents), actor)
-            result = sync(source_id, SyncInput(operation_id=key), actor)
+            with measure_stage("ingestion"):
+                import_page(
+                    source_id, NormalizedExport(operation_id=key, documents=documents), actor
+                )
+                result = sync(source_id, SyncInput(operation_id=key), actor)
             if result["status"] != "succeeded":
                 errors.append({"stage": "ingestion", "reason": "x_content_sync_failed"})
         except HTTPException as error:
@@ -100,7 +105,9 @@ def collect_source(source_id: UUID, output: Path) -> dict:
                     "retryable": error.status_code in (409, 429) or error.status_code >= 500,
                 }
             )
-        for item in archive_report(output, media):
+        with measure_stage("archive"):
+            archived = archive_report(output, media)
+        for item in archived:
             if item["status"] != "ready":
                 errors.append(
                     {

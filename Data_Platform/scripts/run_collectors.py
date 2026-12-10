@@ -11,6 +11,11 @@ import sys
 import time
 from pathlib import Path
 
+if __package__:
+    from .collector_timing import NS_PER_MS, TIMING_ENV, stage_durations_ms
+else:
+    from collector_timing import NS_PER_MS, TIMING_ENV, stage_durations_ms
+
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORMS = ("x", "wechat", "douyin", "xiaohongshu")
 PERMANENT = {
@@ -39,10 +44,11 @@ def run_command(args: list[str], timeout_seconds: int) -> subprocess.CompletedPr
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         start_new_session=os.name != "nt",
+        env={**os.environ, TIMING_ENV: "1"},
     ) as process:
         try:
             out, err = process.communicate(timeout=timeout_seconds)
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as error:
             if os.name == "nt":
                 subprocess.run(
                     ["taskkill", "/PID", str(process.pid), "/T", "/F"],
@@ -52,7 +58,7 @@ def run_command(args: list[str], timeout_seconds: int) -> subprocess.CompletedPr
             else:
                 os.killpg(process.pid, signal.SIGKILL)
             process.kill()
-            process.communicate()
+            _, error.stderr = process.communicate()
             raise
         return subprocess.CompletedProcess(args, process.returncode, out, err)
 
@@ -113,6 +119,8 @@ def command_for(job: dict, output: Path, container_name: str) -> list[str]:
         "-T",
         "--name",
         container_name,
+        "-e",
+        TIMING_ENV,
         "-v",
         f"{ROOT}:/workspace:ro",
         "-w",
@@ -212,21 +220,26 @@ def get_errors(platform: str, result: subprocess.CompletedProcess, output: Path)
     ]
 
 
-def execute(job: dict, root: Path) -> list[dict]:
-    """Return code-based diagnostics from the real adapter run."""
+def execute(job: dict, root: Path) -> tuple[list[dict], dict[str, int]]:
+    """Return code-based diagnostics and measured stage durations from the adapter run."""
     output = root / job["source_id"]
     platform = job["platform"]
     name = f"dp-collect-{job['id']}-{job['attempt']}"
+    stderr = b""
     try:
         output.mkdir(parents=True, exist_ok=True)
         if platform == "douyin":
             for report in ("summary-selected.json", "archive-selected.json"):
                 (output / report).unlink(missing_ok=True)
         if platform == "wechat" and sys.platform != "win32":
-            return [failure("launch", "unsupported_host")]
+            return [failure("launch", "unsupported_host")], {}
         result = run_command(command_for(job, output, name), job["timeout_seconds"])
+        stderr = result.stderr
         errors = get_errors(platform, result, output)
-    except subprocess.TimeoutExpired:
+        if result.returncode and not errors:
+            errors = [failure("launch", f"collector_exit_{abs(result.returncode)}")]
+    except subprocess.TimeoutExpired as error:
+        stderr = error.stderr or b""
         if platform in ("x", "xiaohongshu"):
             try:
                 subprocess.run(
@@ -234,12 +247,10 @@ def execute(job: dict, root: Path) -> list[dict]:
                 )
             except (OSError, subprocess.SubprocessError):
                 log.warning("Collector container cleanup deferred for job %s", job["id"])
-        return [failure("worker", "collector_timeout")]
+        errors = [failure("worker", "collector_timeout")]
     except (OSError, ValueError, KeyError, TypeError):
-        return [failure("worker", "collector_result_unavailable")]
-    if result.returncode and not errors:
-        errors = [failure("launch", f"collector_exit_{abs(result.returncode)}")]
-    return errors
+        errors = [failure("worker", "collector_result_unavailable")]
+    return errors, stage_durations_ms(stderr)
 
 
 def queue(command: str, args: list[str], data: dict | None = None) -> dict | None:
@@ -279,10 +290,14 @@ def main() -> None:
             if pending is None:
                 job = queue("claim", filters)
                 if job:
+                    started = time.perf_counter_ns()
+                    errors, durations = execute(job, args.output.resolve())
                     pending = {
                         "job_id": job["id"],
                         "attempt": job["attempt"],
-                        "errors": execute(job, args.output.resolve()),
+                        "errors": errors,
+                        "execution_ms": (time.perf_counter_ns() - started) // NS_PER_MS,
+                        "stage_durations_ms": durations,
                     }
             if pending:
                 saved = queue("complete", [], pending)

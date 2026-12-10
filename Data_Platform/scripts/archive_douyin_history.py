@@ -17,6 +17,7 @@ from app.douyin_archive import archive_asset
 from app.ingestion import checksum, get_source, process_run
 from app.providers import ManualInput, import_manual
 from app.storage import audit
+from scripts.collector_timing import measure_stage
 from scripts.douyin_sources import FOLLOWED_DOUYIN, DouyinSource, resolve_accounts
 from scripts.x_public_io import ROOT, write_json
 
@@ -66,6 +67,7 @@ def verified_works(profile: str, state: dict) -> Iterator[dict]:
         yield work
 
 
+@measure_stage("ingestion")
 def ingest(account: DouyinSource, works: list[dict]) -> dict[str, dict]:
     """Return the saved versions by post ID, raising on an incomplete synchronization."""
     with database() as cur:
@@ -185,7 +187,8 @@ def main() -> None:
     report = {}
     by_profile = {}
     if not args.enable_storage:
-        object_store.ensure_bucket()
+        with measure_stage("archive"):
+            object_store.ensure_bucket()
     for account in accounts:
         if args.enable_storage:
             with database() as cur:
@@ -201,7 +204,7 @@ def main() -> None:
         contents = ingest(account, works)
         if not contents:
             continue
-        with ThreadPoolExecutor(max_workers=3) as pool:
+        with measure_stage("archive"), ThreadPoolExecutor(max_workers=3) as pool:
             jobs = [pool.submit(archive_work, w, contents[w["post_id"]]) for w in works]
             receipts = [job.result() for job in jobs]
         report.setdefault(account.name, []).extend(receipts)
