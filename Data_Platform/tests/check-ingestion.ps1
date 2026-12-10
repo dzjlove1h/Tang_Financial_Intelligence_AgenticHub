@@ -22,6 +22,30 @@ if ($empty.mode -ne 'incremental' -or $empty.detail_count -ne 0) { throw 'Repeat
 $articles = Request GET contents $owner
 if ($articles.items.Count -ne 2) { throw 'Incorrect deduplication' }
 $changed = $articles.items | Where-Object version -eq 2
+$unchanged = $articles.items | Where-Object version -eq 1
+if ($changed.body_preview -ne '版本二' -or $changed.summary_status -ne 'unprocessed' -or
+    $changed.summary_preview -or $changed.reference_source_id -or $changed.can_reference -or
+    -not $changed.display_time -or $changed.display_time -ne $changed.collected_at) {
+    throw 'Feed fields do not match current content or authorization'
+}
+$sql = "UPDATE data.contents SET published_at='2020-01-02T03:04:05Z' WHERE id='$($unchanged.id)'"
+$sql | docker compose exec -T db psql -Xq -v ON_ERROR_STOP=1 -U postgres -d platform
+if ($LASTEXITCODE) { throw 'Could not set isolated publication time fixture' }
+$dated = (Request GET contents $owner).items | Where-Object id -eq $unchanged.id
+if ($dated.display_time -ne $dated.published_at -or -not $dated.collected_at) { throw 'Feed publication time mismatch' }
+$null = Request PUT "sources/$source/retention/summary" $owner @{storage_allowed=$true;basis='自有测试文章'}
+$runId = [guid]::NewGuid()
+$sql = "INSERT INTO data.content_processing_runs(id,content_id,input_content_version,model_name,prompt_version,processing_status) VALUES('$runId','$($changed.id)',2,'feed-test','v1','succeeded'); INSERT INTO data.content_summaries(run_id,summary,keywords,category,tags,entities,viewpoints) VALUES('$runId','摘要验收','{}','其他','{}','{}','{}');"
+$sql | docker compose exec -T db psql -Xq -v ON_ERROR_STOP=1 -U postgres -d platform
+if ($LASTEXITCODE) { throw 'Could not create isolated summary fixture' }
+$summarized = (Request GET contents $owner).items | Where-Object id -eq $changed.id
+if ($summarized.summary_status -ne 'succeeded' -or $summarized.summary_preview -ne '摘要验收') { throw 'Feed summary missing' }
+$null = Request PUT "sources/$source/retention/summary" $owner @{storage_allowed=$false;basis='撤销摘要'}
+$hidden = (Request GET contents $owner).items | Where-Object id -eq $changed.id
+if ($hidden.summary_preview -or $hidden.summary_status -ne 'unprocessed') { throw 'Revoked summary leaked' }
+$first = Request GET 'contents?limit=1' $owner
+$next = Request GET "contents?limit=1&cursor=$($first.next_cursor)" $owner
+if ($first.items.Count -ne 1 -or $next.items.Count -ne 1 -or $first.items[0].id -eq $next.items[0].id -or $next.next_cursor) { throw 'Feed pagination changed' }
 $v1 = Request GET "contents/$($changed.id)/versions/1" $owner
 $v2 = Request GET "contents/$($changed.id)" $owner
 if ($v1.body_text -ne '版本一' -or $v2.body_text -ne '版本二') { throw 'Revision mismatch' }
