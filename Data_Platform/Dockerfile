@@ -6,7 +6,7 @@ RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
 FROM python:3.12-slim-bookworm AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /srv
-RUN apt-get update && apt-get install -y --no-install-recommends espeak-ng \
+RUN apt-get update && apt-get install -y --no-install-recommends espeak-ng flac \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=dependencies /install /usr/local
 

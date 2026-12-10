@@ -159,9 +159,10 @@ def export_object(source_id: UUID, object_id: UUID, actor: CurrentActor) -> Resp
                       ON bp.source_id=c.source_id AND bp.kind='body' AND bp.export_allowed AND bp.storage_allowed
                    WHERE v.content_id=c.id AND v.version=o.version AND v.body_erased_at IS NULL
                       AND data.body_visible(c.source_id,c.id,o.version)))
-               AND NOT EXISTS (SELECT 1 FROM data.speech_assets s JOIN data.content_versions v
-                   ON v.content_id=s.content_id AND v.version=s.version WHERE s.object_id=o.id AND
-                   (v.body_erased_at IS NOT NULL OR NOT data.body_visible(c.source_id,c.id,s.version)))""",
+               AND NOT EXISTS (SELECT 1 FROM data.speech_assets s WHERE s.object_id=o.id AND
+                   (NOT data.speech_asset_valid(s.id) OR (s.text_source='summary' AND NOT EXISTS (
+                      SELECT 1 FROM data.retention_policies sp WHERE sp.source_id=c.source_id
+                         AND sp.kind='summary' AND sp.export_allowed))))""",
             (str(object_id), str(source_id)),
         )
         row = cursor.fetchone()
@@ -245,9 +246,8 @@ def collect_one() -> bool:
                OR (o.status='ready' AND o.kind='raw' AND split_part(o.object_key,'/',1)=c.platform
                    AND EXISTS (SELECT 1 FROM data.content_versions v WHERE v.content_id=c.id AND v.version=o.version
                      AND (v.body_erased_at IS NOT NULL OR NOT data.body_visible(c.source_id,c.id,o.version))))
-               OR (o.status='ready' AND EXISTS (SELECT 1 FROM data.speech_assets s JOIN data.content_versions v
-                   ON v.content_id=s.content_id AND v.version=s.version WHERE s.object_id=o.id AND
-                   (v.body_erased_at IS NOT NULL OR NOT data.body_visible(c.source_id,c.id,s.version))))
+               OR (o.status='ready' AND EXISTS (SELECT 1 FROM data.speech_assets s
+                   WHERE s.object_id=o.id AND NOT data.speech_asset_valid(s.id)))
                OR (o.status='pending' AND o.created_at<now()-interval '1 hour')
                ORDER BY o.created_at LIMIT 1 FOR UPDATE OF o SKIP LOCKED"""
         )

@@ -21,6 +21,7 @@ from .run_history import router as history_router
 from .scheduling import router as scheduling_router
 from .source_imports import router as imports_router
 from .sources import router as sources_router
+from .speech import model_router as speech_model_router
 from .speech import router as speech_router
 from .storage import router as storage_router
 
@@ -41,6 +42,7 @@ app.include_router(media_router)
 app.include_router(agent_tools_router)
 app.include_router(references_router)
 app.include_router(speech_router)
+app.include_router(speech_model_router)
 app.include_router(events_router)
 app.include_router(anchors_router)
 
