@@ -1,6 +1,7 @@
 """On-demand local speech processing; the community module owns the player's UI."""
 
 import hashlib
+import shutil
 import subprocess
 import tempfile
 import wave
@@ -9,8 +10,9 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
+from starlette.background import BackgroundTask
 
 from . import object_store
 from .auth import CurrentActor
@@ -21,18 +23,57 @@ from .qwen_tts import VOICES as QWEN_VOICES
 from .storage import audit
 
 router = APIRouter(prefix="/v1/contents", tags=["speech"])
-model_router = APIRouter(prefix="/v1/speech/models", tags=["speech"])
+model_router = APIRouter(prefix="/v1/speech", tags=["speech"])
 TextSource = Literal["article", "summary"]
+NarrationFormat = Literal["plain", "with_intro"]
+AudioEncoding = Literal["native", "wav"]
+PRIVATE_AUDIO = {"Cache-Control": "private, no-store"}
 VOICES = {
     "zh-CN": {"standard": "cmn", "alternate": "cmn+f3"},
     "en-US": {"standard": "en-us", "alternate": "en-us+f3"},
 }
 
 
+def decoded_wave(path: Path, temporary: tempfile.TemporaryDirectory) -> FileResponse:
+    """Decode a FLAC asset for clients that require a seekable HTTP WAV."""
+    output = Path(temporary.name) / "playback.wav"
+    try:
+        subprocess.run(
+            ["flac", "--silent", "--decode", "--output-name", str(output), str(path)],
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        temporary.cleanup()
+        raise HTTPException(503, "Audio conversion unavailable") from error
+    return FileResponse(
+        output,
+        media_type="audio/wav",
+        headers=PRIVATE_AUDIO,
+        background=BackgroundTask(temporary.cleanup),
+    )
+
+
+@model_router.get("/prompts/media-summary/{voice}", response_class=FileResponse)
+def media_summary_prompt(
+    voice: str, actor: CurrentActor, encoding: AudioEncoding = "native"
+) -> FileResponse:
+    if voice not in QWEN_VOICES:
+        raise HTTPException(404, "Voice not found")
+    path = Path(__file__).with_name("listen_prompts") / f"{voice}.flac"
+    if not path.is_file():
+        raise HTTPException(404, "Prompt audio not found")
+    if encoding == "wav":
+        return decoded_wave(path, tempfile.TemporaryDirectory())
+    return FileResponse(path, media_type="audio/flac", headers=PRIVATE_AUDIO)
+
+
 class SpeechRequest(BaseModel):
     language: Literal["zh-CN", "en-US"] = "zh-CN"
     voice: Literal["Vivian", "Serena", "Uncle_Fu", "Dylan", "standard", "alternate"] | None = None
     text_source: TextSource = "article"
+    format: NarrationFormat = "plain"
     regenerate: bool = False
 
 
@@ -46,7 +87,7 @@ def model_enabled(cursor, org_id: str) -> bool:
     return row is None or row["enabled"]
 
 
-@model_router.get("/qwen3-tts")
+@model_router.get("/models/qwen3-tts")
 def model_settings(actor: CurrentActor) -> dict:
     with database() as cursor:
         enabled = model_enabled(cursor, actor.org_id)
@@ -59,7 +100,7 @@ def model_settings(actor: CurrentActor) -> dict:
     }
 
 
-@model_router.put("/qwen3-tts")
+@model_router.put("/models/qwen3-tts")
 def configure_model(settings: ModelSwitch, actor: CurrentActor) -> dict:
     if actor.role != "admin":
         raise HTTPException(403, "Administrator required")
@@ -72,15 +113,31 @@ def configure_model(settings: ModelSwitch, actor: CurrentActor) -> dict:
     return model_settings(actor)
 
 
-def allowed(cursor, content_id, version, actor, text_source: TextSource = "article") -> dict:
+def allowed(
+    cursor,
+    content_id,
+    version,
+    actor,
+    text_source: TextSource = "article",
+    narration_format: NarrationFormat = "plain",
+    language: str = "zh-CN",
+) -> dict:
     cursor.execute(
-        f"""SELECT c.source_id,p.basis,p.retention_days,data.speech_text(c.id,v.version,%s) AS body
+        f"""SELECT c.source_id,p.basis,p.retention_days,data.speech_narration(c.id,v.version,%s,%s,%s) AS body
                     FROM data.contents c JOIN data.content_versions v ON v.content_id=c.id
                     JOIN data.retention_policies p ON p.source_id=c.source_id AND p.kind='audio'
                     WHERE c.id=%s AND v.version=%s AND c.status='active' AND p.storage_allowed
                     AND {VISIBILITY}
                     FOR SHARE OF p,v""",
-        (text_source, str(content_id), version, actor.org_id, actor.user_id),
+        (
+            text_source,
+            narration_format,
+            language,
+            str(content_id),
+            version,
+            actor.org_id,
+            actor.user_id,
+        ),
     )
     row = cursor.fetchone()
     if not row:
@@ -97,56 +154,71 @@ def playback_url(content_id: str, version: int, asset_id: str) -> str:
 
 
 def enqueue(
-    content_id: UUID, version: int, request: SpeechRequest, voice: str, actor: CurrentActor
+    cursor, content_id, version, request, voice, actor, *, background: bool = False
 ) -> dict:
-    with database() as cursor:
-        policy = allowed(cursor, content_id, version, actor, request.text_source)
-        digest = hashlib.sha256(policy["body"].encode()).hexdigest()
-        key = (str(content_id), version, MODEL, voice, request.language, request.text_source)
+    """Resolve cached speech or queue one copy of the current input."""
+    policy = allowed(
+        cursor, content_id, version, actor, request.text_source, request.format, request.language
+    )
+    digest = hashlib.sha256(policy["body"].encode()).hexdigest()
+    key = (
+        str(content_id),
+        version,
+        MODEL,
+        voice,
+        request.language,
+        request.text_source,
+        request.format,
+    )
+    cursor.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("|".join(map(str, key)),)
+    )
+    if not request.regenerate:
         cursor.execute(
-            "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("|".join(map(str, key)),)
+            """SELECT s.id AS asset_id,s.object_id,s.duration_seconds
+               FROM data.speech_assets s JOIN data.content_objects o ON o.id=s.object_id
+               WHERE (s.content_id,s.version,s.model,s.voice,s.language,s.text_source,s.narration_format)
+                     =(%s,%s,%s,%s,%s,%s,%s)
+                 AND s.input_sha256=%s AND o.status='ready' AND (o.expires_at IS NULL OR o.expires_at>now())""",
+            (*key, digest),
         )
-        if not request.regenerate:
-            cursor.execute(
-                """SELECT s.id AS asset_id,s.object_id,s.duration_seconds
-                   FROM data.speech_assets s JOIN data.content_objects o ON o.id=s.object_id
-                   WHERE (s.content_id,s.version,s.model,s.voice,s.language,s.text_source)=(%s,%s,%s,%s,%s,%s)
-                     AND s.input_sha256=%s AND o.status='ready' AND (o.expires_at IS NULL OR o.expires_at>now())""",
-                (*key, digest),
-            )
-            asset = cursor.fetchone()
-            if asset:
-                return {
-                    **asset,
-                    "status": "succeeded",
-                    "cached": True,
-                    "playback_url": playback_url(str(content_id), version, asset["asset_id"]),
-                }
-        if not model_enabled(cursor, actor.org_id):
-            raise HTTPException(409, "Qwen speech model is disabled")
-        cursor.execute(
-            """INSERT INTO data.speech_jobs(org_id,user_id,content_id,version,model,voice,language,text_source,input_sha256)
-               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
-               ON CONFLICT (org_id,content_id,version,model,voice,language,text_source,input_sha256)
-               WHERE status IN ('queued','running') DO UPDATE SET ready_at=speech_jobs.ready_at
-               RETURNING id AS job_id,status""",
-            (actor.org_id, actor.user_id, *key, digest),
-        )
-        return cursor.fetchone()
+        asset = cursor.fetchone()
+        if asset:
+            return {
+                **asset,
+                "status": "succeeded",
+                "cached": True,
+                "playback_url": playback_url(str(content_id), version, asset["asset_id"]),
+            }
+    if not model_enabled(cursor, actor.org_id):
+        raise HTTPException(409, "Qwen speech model is disabled")
+    cursor.execute(
+        """INSERT INTO data.speech_jobs(org_id,user_id,content_id,version,model,voice,language,text_source,
+                                        narration_format,input_sha256,background)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+           ON CONFLICT (org_id,content_id,version,model,voice,language,text_source,narration_format,input_sha256)
+           WHERE status IN ('queued','running')
+           DO UPDATE SET background=speech_jobs.background AND excluded.background
+           RETURNING id AS job_id,status""",
+        (actor.org_id, actor.user_id, *key, digest, background),
+    )
+    return cursor.fetchone()
 
 
 @router.post("/{content_id}/versions/{version}/speech", responses={202: {"description": "Queued"}})
 def request_speech(
     content_id: UUID, version: int, request: SpeechRequest, actor: CurrentActor, response: Response
 ) -> dict:
-    voice = request.voice or ("Serena" if "text_source" in request.model_fields_set else "standard")
+    qwen_selected = "text_source" in request.model_fields_set or request.format == "with_intro"
+    voice = request.voice or ("Serena" if qwen_selected else "standard")
     if voice in QWEN_VOICES:
-        result = enqueue(content_id, version, request, voice, actor)
+        with database() as cursor:
+            result = enqueue(cursor, content_id, version, request, voice, actor)
         if "job_id" in result:
             response.status_code = 202
         return result
-    if request.text_source == "summary":
-        raise HTTPException(422, "Select a Qwen voice for summary speech")
+    if request.text_source == "summary" or request.format != "plain":
+        raise HTTPException(422, "Select a Qwen voice for requested speech format")
     return generate(content_id, version, request, actor)
 
 
@@ -221,7 +293,7 @@ def generate(content_id: UUID, version: int, request: SpeechRequest, actor: Curr
                 cursor.execute(
                     """INSERT INTO data.speech_assets(content_id,version,model,voice,language,object_id,duration_seconds)
                                VALUES (%s,%s,%s,%s,%s,%s,%s)
-                               ON CONFLICT(content_id,version,model,voice,language,text_source)
+                               ON CONFLICT ON CONSTRAINT speech_asset_dimensions
                                DO UPDATE SET object_id=excluded.object_id,duration_seconds=excluded.duration_seconds,
                                generated_at=now() RETURNING id""",
                     (*params, oid, duration),
@@ -250,7 +322,7 @@ def generate(content_id: UUID, version: int, request: SpeechRequest, actor: Curr
 def job_status(content_id: UUID, version: int, job_id: UUID, actor: CurrentActor) -> dict:
     with database() as cursor:
         cursor.execute(
-            f"""SELECT j.id AS job_id,j.status,j.model,j.voice,j.language,j.text_source,j.attempts,
+            f"""SELECT j.id AS job_id,j.status,j.model,j.voice,j.language,j.text_source,j.narration_format AS format,j.attempts,
                        j.error_code,j.created_at,j.finished_at,j.ready_at,
                        CASE WHEN o.status='ready' AND (o.expires_at IS NULL OR o.expires_at>now())
                                   AND p.storage_allowed AND s.input_sha256=j.input_sha256
@@ -278,7 +350,13 @@ def job_status(content_id: UUID, version: int, job_id: UUID, actor: CurrentActor
 
 
 @router.get("/{content_id}/versions/{version}/speech/{asset_id}")
-def play(content_id: UUID, version: int, asset_id: UUID, actor: CurrentActor) -> StreamingResponse:
+def play(
+    content_id: UUID,
+    version: int,
+    asset_id: UUID,
+    actor: CurrentActor,
+    encoding: AudioEncoding = "native",
+) -> Response:
     with database() as cursor:
         cursor.execute(
             f"""SELECT o.object_key,o.media_type FROM data.speech_assets s JOIN data.content_objects o ON o.id=s.object_id
@@ -296,12 +374,23 @@ def play(content_id: UUID, version: int, asset_id: UUID, actor: CurrentActor) ->
             Bucket=object_store.BUCKET, Key=row["object_key"]
         )["Body"]
 
+    if encoding == "wav" and row["media_type"] == "audio/flac":
+        temporary = tempfile.TemporaryDirectory()
+        source = Path(temporary.name) / "original.flac"
+        try:
+            with source.open("wb") as target:
+                shutil.copyfileobj(stream, target)
+        except Exception:
+            temporary.cleanup()
+            raise
+        finally:
+            stream.close()
+        return decoded_wave(source, temporary)
+
     def chunks():
         try:
             yield from stream.iter_chunks(chunk_size=65536)
         finally:
             stream.close()
 
-    return StreamingResponse(
-        chunks(), media_type=row["media_type"], headers={"Cache-Control": "private, no-store"}
-    )
+    return StreamingResponse(chunks(), media_type=row["media_type"], headers=PRIVATE_AUDIO)

@@ -1,16 +1,20 @@
 import { element } from "./view.mjs";
 
-function loadSamples() {
-  return new Promise((resolve, reject) => {
+let demoSamples;
+
+export function loadSamples() {
+  demoSamples ??= new Promise((resolve, reject) => {
     const script = document.createElement("script");
     script.src = "/demo-samples.js";
     script.addEventListener("load", () => resolve(samples), { once: true });
     script.addEventListener("error", () => {
       script.remove();
+      demoSamples = null;
       reject(new Error("Demo samples unavailable"));
     }, { once: true });
     document.head.append(script);
   });
+  return demoSamples;
 }
 
 function postCard(post, story, sheet) {

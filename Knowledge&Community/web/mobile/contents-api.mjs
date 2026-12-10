@@ -16,7 +16,7 @@ export class ApiError extends Error {
   }
 }
 
-function wait(ms, signal) {
+export function wait(ms, signal) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason);
     const timer = setTimeout(() => {
@@ -36,13 +36,20 @@ function text(value) {
 }
 
 function metadata(item) {
-  return {
+  const details = {
     id: item.id,
     title: text(item.title) || "未命名文章",
     platform: text(item.platform),
     author: text(item.author_name),
     displayTime: text(item.display_time || item.published_at || item.collected_at),
   };
+  if (Number.isSafeInteger(item.version) && item.version > 0) details.version = item.version;
+  if (typeof item.summary_status === "string") {
+    details.summaryStatus = item.summary_status;
+    details.summaryPreview = text(item.summary_preview);
+  }
+  if (item.listen?.mode) details.listen = item.listen;
+  return details;
 }
 
 function originalUrl(value) {
@@ -63,18 +70,20 @@ function imageUrls(article) {
 
 export function createContentsClient({ onUnauthorized, timeoutMs = 8000, retryDelayMs = 450,
   fetcher = globalThis.fetch, log = (event) => console.debug("中台内容请求", event) }) {
-  async function attempt(path, { endpoint, signal }) {
+  async function attempt(path, { endpoint, signal, method = "GET", body, audio = false }) {
     if (signal?.aborted) throw signal.reason;
     const request = new AbortController();
     const cancel = () => request.abort(signal.reason);
     signal?.addEventListener("abort", cancel, { once: true });
-    const timer = setTimeout(() => request.abort(), timeoutMs);
+    const timer = setTimeout(() => request.abort(), audio ? Math.max(timeoutMs, 60000) : timeoutMs);
     const started = performance.now();
     let status = 0;
     let requestId;
     try {
+      const headers = { Accept: audio ? "audio/*" : "application/json" };
+      if (body !== undefined) headers["Content-Type"] = "application/json";
       const response = await fetcher(path, {
-        headers: { Accept: "application/json" },
+        method, headers, body: body === undefined ? undefined : JSON.stringify(body),
         cache: "no-store",
         redirect: "error",
         signal: request.signal,
@@ -83,10 +92,10 @@ export function createContentsClient({ onUnauthorized, timeoutMs = 8000, retryDe
       status = response.status;
       requestId = response.headers.get("X-Request-ID");
       if (!response.ok) {
-        if (status === 401) onUnauthorized?.();
+        if (status === 401) onUnauthorized?.({ path });
         throw new ApiError(status, { requestId, retryAfter: response.headers.get("Retry-After") });
       }
-      return await response.json();
+      return audio ? await response.blob() : await response.json();
     } catch (error) {
       if (error instanceof ApiError) throw error;
       if (signal?.aborted) throw signal.reason;
@@ -101,23 +110,23 @@ export function createContentsClient({ onUnauthorized, timeoutMs = 8000, retryDe
     }
   }
 
-  async function get(path, { endpoint, signal, retry = true }) {
-    const options = { endpoint, signal };
+  async function get(path, { retry = true, ...options }) {
     try {
       return await attempt(path, options);
     } catch (error) {
-      if (!retry || !error.retryable || signal?.aborted) throw error;
-      await wait(retryDelayMs, signal);
+      if (!retry || !error.retryable || options.signal?.aborted) throw error;
+      await wait(retryDelayMs, options.signal);
       return attempt(path, options);
     }
   }
 
   return {
-    async list({ platform, cursor, signal, retry } = {}) {
+    async list({ platform, cursor, signal, retry, listen = false } = {}) {
       const endpoint = "/v1/contents";
       const params = new URLSearchParams({ limit: "20" });
       if (platform) params.set("platform", platform);
       if (cursor) params.set("cursor", cursor);
+      if (listen) params.set("listen", "true");
       const page = await get(`${endpoint}?${params}`, { endpoint, signal, retry });
       if (!Array.isArray(page?.items)) throw new ApiError(200, { kind: "invalid_response" });
       return {
@@ -140,6 +149,10 @@ export function createContentsClient({ onUnauthorized, timeoutMs = 8000, retryDe
         images: imageUrls(article),
         hasUnavailableImages: article.has_unavailable_images === true,
       };
+    },
+    request(path, { method = "GET", ...options } = {}) {
+      const requestOptions = { endpoint: options.endpoint || path, ...options, method };
+      return method === "GET" ? get(path, requestOptions) : attempt(path, requestOptions);
     },
   };
 }

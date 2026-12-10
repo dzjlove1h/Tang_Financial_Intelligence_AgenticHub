@@ -48,3 +48,48 @@ test("01 serves the mobile entry and forwards only authorized content reads", as
     { url: "/v1/contents?limit=20", authorization: "Bearer preview-member" },
   ]);
 });
+
+test("02 sends authenticated speech requests to the main API while keeping the local feed read-only", async (t) => {
+  const id = "13b0c0b0-0900-4100-8100-111111111111";
+  const path = `/v1/contents/${id}/versions/1/speech`;
+  const visits = [];
+  async function start(handler) {
+    const service = handler.listen(0, "127.0.0.1");
+    t.after(() => service.close());
+    await once(service, "listening");
+    return `http://127.0.0.1:${service.address().port}`;
+  }
+  const upstream = await start(createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    visits.push([request.method, request.url, request.headers.authorization, Buffer.concat(chunks).toString()]);
+    const asset = request.url === `${path}/${id}`;
+    response.writeHead(asset ? 200 : request.method === "POST" ? 202 : 200,
+      { "Content-Type": asset ? "audio/flac" : "application/json", "X-Request-ID": "listen" });
+    response.end(asset ? "fLaC" : '{}');
+  }));
+  const localFeedUrl = await start(createServer((request, response) => {
+    visits.push([request.method, request.url, request.headers.authorization]);
+    response.end('{}');
+  }));
+  const base = await start(createMobileServer({ upstream, localFeedUrl, localFeedKey: "read", previewToken: "member" }));
+  await fetch(`${base}/v1/contents?limit=20`);
+  await fetch(`${base}/v1/contents?listen=true`);
+  const data = '{"text_source":"article","voice":"Serena"}';
+  const submit = await fetch(base + path, { method: "POST", body: data, headers: { "Content-Type": "application/json" } });
+  assert.equal(submit.status, 202);
+  assert.equal(submit.headers.get("x-request-id"), "listen");
+  const media = await fetch(`${base}${path}/${id}`);
+  assert.equal(media.headers.get("content-type"), "audio/flac");
+  assert.equal(await media.text(), "fLaC");
+  assert.equal((await fetch(`${base}${path}/${id}`, { method: "POST" })).status, 405);
+  assert.equal((await fetch(base + path, { method: "POST", body: "opaque" })).status, 415);
+  assert.equal((await fetch(base + path, { method: "POST", body: "x".repeat(4097),
+    headers: { "Content-Type": "application/json" } })).status, 413);
+  assert.deepEqual(visits, [
+    ["GET", "/v1/contents?limit=20", "Bearer read"],
+    ["GET", "/v1/contents?listen=true", "Bearer member", ""],
+    ["POST", path, "Bearer member", data],
+    ["GET", `${path}/${id}`, "Bearer member", ""],
+  ]);
+});

@@ -36,7 +36,7 @@ def claim() -> dict | None:
                WHERE coalesce(cfg.enabled,true) AND j.attempts<%s AND
                      ((j.status='queued' AND j.ready_at<=now()) OR
                       (j.status='running' AND j.lease_until<=now()))
-               ORDER BY j.ready_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED""",
+               ORDER BY j.background,j.ready_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED""",
             (MAX_ATTEMPTS,),
         )
         job = cursor.fetchone()
@@ -54,7 +54,15 @@ def claim() -> dict | None:
 
 def current_input(cursor, job: dict) -> dict:
     actor = Actor(job["org_id"], job["user_id"], job["role"])
-    policy = allowed(cursor, job["content_id"], job["version"], actor, job["text_source"])
+    policy = allowed(
+        cursor,
+        job["content_id"],
+        job["version"],
+        actor,
+        job["text_source"],
+        job["narration_format"],
+        job["language"],
+    )
     if hashlib.sha256(policy["body"].encode()).hexdigest() != job["input_sha256"]:
         raise HTTPException(409, "Speech input changed")
     return policy
@@ -126,7 +134,16 @@ def archive(job: dict, path: Path, duration: float) -> None:
     with path.open("rb") as audio:
         digest = hashlib.file_digest(audio, "sha256").hexdigest()
     dimensions = tuple(
-        job[name] for name in ("content_id", "version", "model", "voice", "language", "text_source")
+        job[name]
+        for name in (
+            "content_id",
+            "version",
+            "model",
+            "voice",
+            "language",
+            "text_source",
+            "narration_format",
+        )
     )
     object_id = str(uuid4())
     key = f"media/audio/{object_id}.flac"
@@ -165,16 +182,16 @@ def archive(job: dict, path: Path, duration: float) -> None:
                 raise HTTPException(409, "Audio storage permission changed")
             cursor.execute(
                 """SELECT object_id FROM data.speech_assets
-                   WHERE (content_id,version,model,voice,language,text_source)=(%s,%s,%s,%s,%s,%s)
+                   WHERE (content_id,version,model,voice,language,text_source,narration_format)=(%s,%s,%s,%s,%s,%s,%s)
                    FOR UPDATE""",
                 dimensions,
             )
             old = cursor.fetchone()
             cursor.execute(
                 """INSERT INTO data.speech_assets(content_id,version,model,voice,language,text_source,
-                                                     input_sha256,object_id,duration_seconds)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                   ON CONFLICT(content_id,version,model,voice,language,text_source)
+                                                     narration_format,input_sha256,object_id,duration_seconds)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                   ON CONFLICT ON CONSTRAINT speech_asset_dimensions
                    DO UPDATE SET input_sha256=excluded.input_sha256,object_id=excluded.object_id,
                                  duration_seconds=excluded.duration_seconds,generated_at=now()
                    RETURNING id""",

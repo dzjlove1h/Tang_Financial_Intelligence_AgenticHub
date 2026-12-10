@@ -1,5 +1,6 @@
 """Local text processing with a durable lease and version-level provenance."""
 
+import hashlib
 import json
 import logging
 import time
@@ -98,35 +99,62 @@ PERMITTED = """JOIN data.retention_policies p ON p.source_id=c.source_id AND p.k
                 WHERE c.status='active' AND v.body_erased_at IS NULL AND data.body_visible(c.source_id,c.id,v.version)"""
 
 
+def queue_summary(
+    cursor,
+    content_id,
+    version: int,
+    digest: str,
+    refresh: bool = False,
+    retry: bool = True,
+) -> dict:
+    """Queue an authorized input or return the run already handling it."""
+    key = (str(content_id), version, MODEL, PROMPT)
+    cursor.execute(
+        """INSERT INTO data.content_processing_runs(content_id,input_content_version,model_name,prompt_version,
+                                                     processing_status,input_sha256)
+           VALUES (%s,%s,%s,%s,'queued',%s) ON CONFLICT(content_id,input_content_version,model_name,prompt_version)
+           DO UPDATE SET processing_status='queued',input_sha256=excluded.input_sha256,error_message=NULL
+           WHERE data.content_processing_runs.processing_status NOT IN ('queued','running') AND
+             (data.content_processing_runs.input_sha256 IS DISTINCT FROM excluded.input_sha256
+              OR (%s AND data.content_processing_runs.processing_status='succeeded')
+              OR (%s AND data.content_processing_runs.processing_status IN ('failed','revoked')))
+           RETURNING id,processing_status""",
+        (*key, digest, refresh, retry),
+    )
+    row = cursor.fetchone()
+    if row is None:
+        cursor.execute(
+            """SELECT id,processing_status FROM data.content_processing_runs
+               WHERE (content_id,input_content_version,model_name,prompt_version)=(%s,%s,%s,%s)""",
+            key,
+        )
+        row = cursor.fetchone()
+    return dict(row)
+
+
 @router.post("/{content_id}/versions/{version}/processing")
 def enqueue(content_id: UUID, version: int, actor: CurrentActor, refresh: bool = False) -> dict:
     with database() as cursor:
         cursor.execute(
-            f"""SELECT c.id FROM data.contents c JOIN data.content_versions v ON v.content_id=c.id
-                         {PERMITTED} AND c.id=%s AND v.version=%s AND v.snapshot->>'body_text'<>''
-                         AND {VISIBILITY}""",
+            f"""SELECT data.summary_input_hash(c.id,v.version) AS digest FROM data.contents c
+                         JOIN data.content_versions v ON v.content_id=c.id
+                         {PERMITTED} AND c.id=%s AND v.version=%s AND {VISIBILITY} FOR SHARE OF p,v""",
             (str(content_id), version, actor.org_id, actor.user_id),
         )
-        if not cursor.fetchone():
+        row = cursor.fetchone()
+        if not row or not row["digest"]:
             raise HTTPException(404, "Content version is not authorized for processing")
-        cursor.execute(
-            """INSERT INTO data.content_processing_runs(content_id,input_content_version,model_name,prompt_version,processing_status)
-               VALUES (%s,%s,%s,%s,'queued') ON CONFLICT(content_id,input_content_version,model_name,prompt_version)
-               DO UPDATE SET processing_status=CASE WHEN data.content_processing_runs.processing_status IN ('failed','revoked')
-               OR (%s AND data.content_processing_runs.processing_status='succeeded')
-               THEN 'queued' ELSE data.content_processing_runs.processing_status END
-               RETURNING id,processing_status""",
-            (str(content_id), version, MODEL, PROMPT, refresh),
-        )
-        return dict(cursor.fetchone())
+        return queue_summary(cursor, content_id, version, row["digest"], refresh)
 
 
 def purge_revoked() -> bool:
     with database() as cursor:
-        cursor.execute(f"""SELECT r.id FROM data.content_processing_runs r JOIN data.content_summaries a ON a.run_id=r.id
-                       WHERE NOT EXISTS (SELECT 1 FROM data.contents c JOIN data.content_versions v
-                         ON v.content_id=c.id AND v.version=r.input_content_version {PERMITTED}
-                         AND c.id=r.content_id AND v.snapshot->>'body_text'<>'')
+        cursor.execute("""SELECT r.id FROM data.content_processing_runs r JOIN data.content_summaries a ON a.run_id=r.id
+                       CROSS JOIN LATERAL (SELECT data.summary_input_hash(r.content_id,r.input_content_version)
+                           AS digest) origin
+                       WHERE origin.digest IS NULL OR (r.processing_status='succeeded' AND
+                         (r.input_sha256 IS NOT NULL AND r.input_sha256<>origin.digest OR
+                          r.input_sha256 IS NULL AND data.listen_media_kind(r.content_id,r.input_content_version) IS NOT NULL))
                        LIMIT 1 FOR UPDATE OF r SKIP LOCKED""")
         row = cursor.fetchone()
         if not row:
@@ -158,18 +186,20 @@ def process_one(only_id: str | None = None) -> bool:
                        lease_until=now()+interval '15 minutes',attempts=attempts+1,error_message=NULL WHERE id=%s""",
             (lease, rid),
         )
-    read_sql = f"""SELECT v.snapshot->>'body_text' AS body FROM data.content_processing_runs r
+    read_sql = f"""SELECT data.summary_input(c.id,v.version) AS body FROM data.content_processing_runs r
                   JOIN data.contents c ON c.id=r.content_id JOIN data.content_versions v
                   ON v.content_id=c.id AND v.version=r.input_content_version {PERMITTED}
-                  AND r.id=%s AND r.lease_id=%s AND v.snapshot->>'body_text'<>''"""
+                  AND r.id=%s AND r.lease_id=%s"""
     try:
         with database() as cursor:
             cursor.execute(read_sql, (rid, lease))
             row = cursor.fetchone()
-        result = analyze(row["body"]) if row else None
+        body = row["body"] if row else None
+        result = analyze(body) if body else None
         with database() as cursor:
             cursor.execute(read_sql + " FOR UPDATE OF r,p", (rid, lease))
-            if not cursor.fetchone() or not result:
+            current = cursor.fetchone()
+            if not result or not current or current["body"] != body:
                 cursor.execute(
                     """UPDATE data.content_processing_runs SET processing_status='revoked',lease_id=NULL
                                WHERE id=%s AND lease_id=%s""",
@@ -193,8 +223,8 @@ def process_one(only_id: str | None = None) -> bool:
             )
             cursor.execute(
                 """UPDATE data.content_processing_runs SET processing_status='succeeded',processed_at=now(),
-                          lease_id=NULL,lease_until=NULL WHERE id=%s""",
-                (rid,),
+                          input_sha256=%s,lease_id=NULL,lease_until=NULL WHERE id=%s""",
+                (hashlib.sha256(body.encode()).hexdigest(), rid),
             )
     except Exception as error:
         logging.warning("Processing failed for %s: %s", rid, type(error).__name__)
@@ -213,10 +243,9 @@ def result(content_id: UUID, version: int, actor: CurrentActor) -> dict:
         cursor.execute(
             f"""SELECT r.id,r.model_name,r.prompt_version,r.input_content_version,r.processing_status,
                          r.processed_at,r.error_message,a.summary,a.tags,a.entities,a.keywords,a.viewpoints,a.category
-                         FROM data.content_processing_runs r JOIN data.contents c ON c.id=r.content_id
-                         JOIN data.content_versions v ON v.content_id=c.id AND v.version=r.input_content_version
-                         LEFT JOIN data.content_summaries a ON a.run_id=r.id {PERMITTED}
-                         AND c.id=%s AND v.version=%s AND {VISIBILITY} ORDER BY r.created_at DESC LIMIT 1""",
+                         FROM data.current_summary_run(%s,%s) r JOIN data.contents c ON c.id=r.content_id
+                         LEFT JOIN data.content_summaries a ON a.run_id=r.id AND r.processing_status='succeeded'
+                         WHERE {VISIBILITY}""",
             (str(content_id), version, actor.org_id, actor.user_id),
         )
         row = cursor.fetchone()

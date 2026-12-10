@@ -104,7 +104,7 @@ function originalAction(url) {
   return link;
 }
 
-export function createReader(sheet, { onUnavailable }) {
+export function createReader(sheet, { onUnavailable, onListen }) {
   return function openArticle(client, item, trigger) {
     let request;
     const { body, actions, title } = sheet.open({ label: item.title, trigger, onClose: () => request?.abort() });
@@ -122,6 +122,13 @@ export function createReader(sheet, { onUnavailable }) {
         if (!signal.aborted) {
           title.textContent = article.title;
           body.replaceChildren(articleBody(article, article.displayTime || item.displayTime));
+          const current = { ...item, ...article };
+          if (onListen && current.version) {
+            listen.disabled = false;
+            listen.removeAttribute("title");
+            listen.setAttribute("aria-label", "听原文章");
+            listen.addEventListener("click", () => onListen(current), { once: true });
+          }
           actions.replaceChildren(listen, originalAction(article.sourceUrl), publish);
         }
       } catch (error) {
