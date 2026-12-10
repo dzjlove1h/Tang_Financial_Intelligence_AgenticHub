@@ -49,6 +49,7 @@ services:
       PGDATABASE: platform
       PGUSER: dp_app
       PGPASSWORD: ${APP_DB_PASSWORD}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
     ports:
       - "127.0.0.1:${DP_PORT:-18761}:8000"
     healthcheck:
