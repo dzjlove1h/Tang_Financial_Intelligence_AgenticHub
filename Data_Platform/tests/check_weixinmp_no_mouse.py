@@ -136,6 +136,15 @@ class AutomationTest(unittest.TestCase):
         self.automation.win.activate.assert_not_called()
         self.automation.win.ShowWindowAsync.assert_called_once_with(10, 4)
 
+    def test_search_uses_account_card_from_general_results(self):
+        a = self.automation
+        a.find_page = lambda window, prefix, **query: (
+            "general" if query == {"type": "0", "query": ACCOUNT} else None
+        )
+        with patch.object(TOOL["time"], "monotonic", side_effect=[0, 3]):
+            self.assertEqual(a.search(ACCOUNT), (10, [(self.card, ACCOUNT)]))
+        a.account_cards.assert_called_once_with("general")
+
     def test_latest_uses_existing_url_and_closes_only_owned_tabs(self):
         a = self.automation
         profile = Obj(patterns={"value": Obj(Current=Obj(Value="?userName=gh_test"))})
