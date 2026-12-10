@@ -26,7 +26,7 @@ function postCard(post, story, sheet) {
     const quote = element("button", "quote", story.title);
     quote.type = "button";
     quote.addEventListener("click", () => {
-      const body = sheet.open({ label: "演示文章", trigger: quote });
+      const { body } = sheet.open({ label: "演示文章", trigger: quote });
       const detail = element("div", "detail");
       detail.append(element("h3", null, story.title), element("span", "meta", `${story.source} · ${story.author}`));
       for (const paragraph of story.body) detail.append(element("p", null, paragraph));
