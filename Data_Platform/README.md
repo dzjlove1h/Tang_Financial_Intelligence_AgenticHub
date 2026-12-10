@@ -191,3 +191,7 @@ python -m pip install ruff==0.11.13
 ./scripts/check-project.ps1
 ./scripts/export-schema.ps1 -Check
 ```
+
+## 本机公众号联调
+
+手机端信息广场可通过单独启动的本机只读服务读取已入库的公众号文章。启动命令、接口范围和增量检查见 [021 本机公众号联调](docs/021-阅读定位与事件.md#本机公众号联调)。
