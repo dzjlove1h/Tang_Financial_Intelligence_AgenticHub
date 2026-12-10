@@ -68,6 +68,42 @@ $voices = foreach ($voice in 'Uncle_Fu','Dylan') {
 $extra = foreach ($job in $voices) { Wait-Job $job }
 if (@((@($body.asset_id) + @($extra.asset_id)) | Sort-Object -Unique).Count -ne 3) { throw 'Voices did not produce separate assets' }
 
+$cleanupCheck = @'
+import sys
+import time
+from urllib.error import HTTPError
+from urllib.request import urlopen
+from app.db import database
+
+job_ids = tuple(sys.argv[1:])
+deadline = time.monotonic() + 25
+while True:
+    with database() as cursor:
+        cursor.execute(
+            "SELECT job_id,provider_url,task_id,cleaned_at FROM data.speech_provider_tasks "
+            "WHERE job_id IN %s", (job_ids,),
+        )
+        rows = cursor.fetchall()
+    if {row["job_id"] for row in rows} == set(job_ids) and all(row["cleaned_at"] for row in rows):
+        break
+    if time.monotonic() >= deadline:
+        raise AssertionError("Qwen task cleanup was not recorded for every test job")
+    time.sleep(0.5)
+for row in rows:
+    task = row["task_id"].replace("-", "")
+    base = row["provider_url"]
+    for suffix in ("", "/audio"):
+        try:
+            with urlopen(f"{base}/tts/tasks/{task}{suffix}", timeout=5):
+                raise AssertionError("Generated Qwen task or WAV still exists")
+        except HTTPError as exc:
+            assert exc.code == 404, exc.code
+print(f"PASS Qwen removed {len(rows)} source tasks and WAVs after archiving")
+'@
+$jobIds = @($queued.job_id, $summary.job_id) + @($voices.job_id)
+$cleanupCheck | docker compose exec -T speech-worker python - @jobIds
+if ($LASTEXITCODE) { throw 'Qwen cleanup verification failed' }
+
 $null = Request PUT $model $admin @{enabled=$false}
 $null = Request POST $path $actor (@{text_source='article';voice='Vivian';regenerate=$true}) 409
 $null = Invoke-WebRequest ($BaseUrl + $body.playback_url) -Headers $actor
@@ -85,7 +121,7 @@ os.environ['DP_TTS_BASE_URL'] = 'http://127.0.0.1:1'
 with TemporaryDirectory() as tmp:
     path = Path(tmp) / 'speech.flac'
     try:
-        render('离线连接检查。', 'zh-CN', 'Serena', path, lambda: None)
+        render('离线连接检查。', 'zh-CN', 'Serena', path, lambda: None, lambda *_: None)
     except URLError:
         assert not path.exists()
     else:

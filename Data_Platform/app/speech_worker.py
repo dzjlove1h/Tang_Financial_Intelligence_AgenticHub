@@ -64,12 +64,61 @@ def keep_lease(job: dict) -> None:
     with database() as cursor:
         cursor.execute(
             """UPDATE data.speech_jobs SET lease_until=now()+interval '15 minutes'
-               WHERE id=%s AND lease_id=%s AND status='running'""",
+               WHERE id=%s AND lease_id=%s AND status='running' AND lease_until>now()""",
             (job["id"], job["lease_id"]),
         )
         if cursor.rowcount != 1:
             raise HTTPException(409, "Speech job lease was lost")
         current_input(cursor, job)
+
+
+def track_provider_task(job: dict, provider_url: str, task_id: str) -> None:
+    """Persist a Qwen task ID before polling, so cleanup survives a worker restart."""
+    with database() as cursor:
+        cursor.execute(
+            """INSERT INTO data.speech_provider_tasks(provider_url,task_id,job_id,lease_id)
+               VALUES (%s,%s,%s,%s)""",
+            (provider_url, task_id, job["id"], job["lease_id"]),
+        )
+
+
+def clean_provider_task() -> bool:
+    """Remove a Qwen artifact when its generation attempt is over."""
+    with database() as cursor:
+        cursor.execute(
+            """SELECT t.* FROM data.speech_provider_tasks t
+               JOIN data.speech_jobs j ON j.id=t.job_id
+               WHERE t.cleaned_at IS NULL AND t.next_cleanup_at<=now()
+                 AND (j.status<>'running' OR j.lease_id IS DISTINCT FROM t.lease_id OR j.lease_until<=now())
+               ORDER BY t.next_cleanup_at LIMIT 1 FOR UPDATE OF t SKIP LOCKED"""
+        )
+        task = cursor.fetchone()
+        if task is None:
+            return False
+        key = (task["provider_url"], task["task_id"])
+        try:
+            qwen_tts.delete_task(*key)
+        except OSError as error:
+            reason = (
+                f"tts_http_{error.code}" if isinstance(error, HTTPError) else type(error).__name__
+            )
+            delay = min(3600, 15 * 2 ** min(task["cleanup_attempts"], 8))
+            cursor.execute(
+                """UPDATE data.speech_provider_tasks SET cleanup_attempts=cleanup_attempts+1,
+                       next_cleanup_at=now()+make_interval(secs=>%s),cleanup_error=%s
+                   WHERE provider_url=%s AND task_id=%s""",
+                (delay, reason, *key),
+            )
+            log.warning(
+                "Qwen cleanup for speech job %s will retry after %s", task["job_id"], reason
+            )
+        else:
+            cursor.execute(
+                """UPDATE data.speech_provider_tasks SET cleaned_at=now(),cleanup_error=NULL
+                   WHERE provider_url=%s AND task_id=%s""",
+                key,
+            )
+        return True
 
 
 def archive(job: dict, path: Path, duration: float) -> None:
@@ -100,7 +149,8 @@ def archive(job: dict, path: Path, duration: float) -> None:
                 ("|".join(map(str, dimensions)),),
             )
             cursor.execute(
-                "SELECT 1 FROM data.speech_jobs WHERE id=%s AND lease_id=%s FOR UPDATE",
+                """SELECT 1 FROM data.speech_jobs WHERE id=%s AND lease_id=%s
+                   AND status='running' AND lease_until>now() FOR UPDATE""",
                 (job["id"], job["lease_id"]),
             )
             if not cursor.fetchone():
@@ -197,7 +247,12 @@ def process_one() -> bool:
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "speech.flac"
             duration = qwen_tts.render(
-                text, job["language"], job["voice"], path, lambda: keep_lease(job)
+                text,
+                job["language"],
+                job["voice"],
+                path,
+                lambda: keep_lease(job),
+                lambda provider_url, task_id: track_provider_task(job, provider_url, task_id),
             )
             archive(job, path, duration)
     except Exception as error:
@@ -209,7 +264,8 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     while True:
         try:
-            if process_one():
+            cleaned = clean_provider_task()
+            if process_one() or cleaned:
                 continue
         except Exception:
             log.exception("Speech queue is unavailable")

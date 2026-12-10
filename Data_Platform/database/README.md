@@ -29,3 +29,4 @@
 | 020 | [平台采集开关、来源频率、任务租约和逐次失败记录](migrations/020_collector_jobs.sql) | `tests.check_collectors` 使用隔离的 API、worker 和 PostgreSQL 验证调度与恢复 |
 | 021 | [平台采集尝试的执行与分阶段耗时](migrations/021_collector_timing.sql) | 既有尝试保留原时间戳，接口联调验证耗时、重试和租约过期 |
 | 022 | [Qwen TTS 组织开关、队列与正文及摘要资产](migrations/022_qwen_speech.sql) | `tests/check-qwen-speech.ps1` 验证真实合成及归档。已有语音资产继承正文类型并保持可读 |
+| 023 | [Qwen 源任务 ID 和持久化清理记录](migrations/023_speech_provider_tasks.sql) | 播报回归用真实 Qwen 按 ID 核验任务和临时 WAV 删除 |

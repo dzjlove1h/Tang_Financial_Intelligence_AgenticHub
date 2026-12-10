@@ -9,6 +9,8 @@ import wave
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack
 from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 from uuid import UUID
 
@@ -34,7 +36,14 @@ def text_chunks(text: str) -> Iterator[str]:
         yield text
 
 
-def fetch_chunk(base: str, text: str, language: str, voice: str, destination: Path) -> None:
+def fetch_chunk(
+    base: str,
+    text: str,
+    language: str,
+    voice: str,
+    destination: Path,
+    register_task: Callable[[str, str], None],
+) -> None:
     """Submit one chunk to Qwen and download its WAV or raise on failure."""
     request = Request(
         base + "/tts/tasks",
@@ -43,6 +52,7 @@ def fetch_chunk(base: str, text: str, language: str, voice: str, destination: Pa
     )
     with urlopen(request, timeout=15) as response:
         task_id = UUID(json.load(response)["task_id"]).hex
+    register_task(base, task_id)
     status_url = f"{base}/tts/tasks/{task_id}"
     deadline = time.monotonic() + 300
     while time.monotonic() < deadline:
@@ -63,11 +73,36 @@ def fetch_chunk(base: str, text: str, language: str, voice: str, destination: Pa
     raise TimeoutError("tts_provider_timeout")
 
 
+def delete_task(base: str, task_id: str) -> None:
+    """Remove a tracked Qwen task and its WAV. An already absent task counts as removed."""
+    request = Request(f"{base}/tts/tasks/{UUID(task_id).hex}", method="DELETE")
+    try:
+        with urlopen(request, timeout=5):
+            pass
+    except HTTPError as error:
+        if error.code != 404:
+            raise
+
+
 def render(
-    text: str, language: str, voice: str, output: Path, keep_lease: Callable[[], None]
+    text: str,
+    language: str,
+    voice: str,
+    output: Path,
+    keep_lease: Callable[[], None],
+    register_task: Callable[[str, str], None],
 ) -> float:
     """Synthesize the complete text and store one lossless, seekable FLAC."""
     base = os.getenv("DP_TTS_BASE_URL", "http://host.docker.internal:8008").rstrip("/")
+    endpoint = urlsplit(base)
+    if (
+        endpoint.scheme not in ("http", "https")
+        or not endpoint.hostname
+        or endpoint.username is not None
+        or endpoint.query
+        or endpoint.fragment
+    ):
+        raise ValueError("invalid_tts_base_url")
     part = output.with_name("part.wav")
     joined = output.with_name("joined.wav")
     writer = None
@@ -77,7 +112,7 @@ def render(
             if not text_part.strip():
                 continue
             keep_lease()
-            fetch_chunk(base, text_part, language, voice, part)
+            fetch_chunk(base, text_part, language, voice, part, register_task)
             with wave.open(str(part), "rb") as reader:
                 current_format = reader.getnchannels(), reader.getsampwidth(), reader.getframerate()
                 if not reader.getnframes():
