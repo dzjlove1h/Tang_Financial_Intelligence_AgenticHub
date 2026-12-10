@@ -77,6 +77,20 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+  speech-worker:
+    <<: *app
+    command: ["python", "-m", "app.speech_worker"]
+    restart: unless-stopped
+    environment:
+      <<: *objects
+      PGHOST: db
+      PGDATABASE: platform
+      PGUSER: dp_app
+      PGPASSWORD: ${APP_DB_PASSWORD}
+      DP_TTS_BASE_URL: ${DP_TTS_BASE_URL:-http://host.docker.internal:8008}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
   model:
     profiles: ["ai"]
     image: ghcr.io/ggml-org/llama.cpp:server@sha256:fd349ea1bebb5b2eb1e31987260d955261d6c9f2d72bf7768d7922e76f0dcb1a
