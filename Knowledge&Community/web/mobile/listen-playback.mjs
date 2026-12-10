@@ -99,6 +99,7 @@ export function createListenPlayback({ audio, api, changed, ended, delay = wait,
   async function versionReady(item, signal) {
     if (item.listen?.mode === "article") return false;
     let info = (await api.version(item, signal)).listen;
+    if (info?.preview_prepare) info = (await api.prepare(item, signal)).listen;
     const deadline = now() + waitLimit;
     for (let index = 0; ; index++) {
       signal.throwIfAborted();

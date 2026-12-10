@@ -84,14 +84,15 @@ async function proxyContents(request, response, upstreamUrl, authorization) {
 
 const loopbackHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i;
 const contentsPath = /^\/v1\/contents(?:\/[0-9a-f-]{36}(?:\/images\/[0-9a-f-]{36})?)?$/i;
-const listeningPath = /^\/v1\/contents\/[0-9a-f-]{36}\/versions\/[1-9]\d*(?:\/processing|\/speech(?:\/(?:jobs\/)?[0-9a-f-]{36})?)?$/i;
+const listeningPath = /^\/v1\/contents\/[0-9a-f-]{36}\/versions\/[1-9]\d*(?:\/processing|\/listen\/prepare|\/speech(?:\/(?:jobs\/)?[0-9a-f-]{36})?)?$/i;
 const audioPromptPath = /^\/v1\/speech\/prompts\/media-summary\/(?:Vivian|Serena|Uncle_Fu|Dylan)$/;
 
 export function createMobileServer({ upstream = "http://127.0.0.1:18761", previewToken,
-  localFeedUrl, localFeedKey } = {}) {
+  localFeedUrl, localListenUrl, localFeedKey } = {}) {
   const upstreamOrigin = new URL(upstream).origin;
   const localFeed = localFeedUrl ? new URL(localFeedUrl) : null;
-  if (localFeed && (!loopbackHost.test(localFeed.host) || !localFeedKey)) {
+  const localListen = localListenUrl ? new URL(localListenUrl) : null;
+  if ([localFeed, localListen].some((url) => url && (!loopbackHost.test(url.host) || !localFeedKey))) {
     throw new Error("本机信息广场联调需要本机上游地址和开发密钥。");
   }
   return createServer(async (request, response) => {
@@ -103,13 +104,18 @@ export function createMobileServer({ upstream = "http://127.0.0.1:18761", previe
     const contentRead = contentsPath.test(path);
     const listening = listeningPath.test(path) || audioPromptPath.test(path) || path === "/v1/speech/models/qwen3-tts";
     if (contentRead || listening) {
-      const allowedMethod = listening && path.endsWith("/speech") ? "POST" : "GET";
-      if (request.method !== allowedMethod) return answer(response, 405, "method_not_allowed");
-      const useLocalFeed = localFeed && contentRead && url.searchParams.get("listen") !== "true";
-      if (useLocalFeed && !localRequest) return answer(response, 404, "not_found");
-      const localKey = useLocalFeed ? localFeedKey : previewToken;
+      const prepares = path.endsWith("/listen/prepare");
+      const canPost = listening && (path.endsWith("/speech") || path.endsWith("/processing") || prepares && localListen);
+      const canGet = !(listening && path.endsWith("/speech") || prepares);
+      if (!((request.method === "GET" && canGet) || (request.method === "POST" && canPost))) {
+        return answer(response, 405, "method_not_allowed");
+      }
+      const listenList = path === "/v1/contents" && url.searchParams.get("listen") === "true";
+      const localUpstream = (listening || listenList) ? localListen : localFeed;
+      if (localUpstream && !localRequest) return answer(response, 404, "not_found");
+      const localKey = localUpstream ? localFeedKey : previewToken;
       const authorization = localRequest && localKey ? `Bearer ${localKey}` : request.headers.authorization;
-      await proxyContents(request, response, new URL(path + url.search, useLocalFeed ? localFeed.origin : upstreamOrigin), authorization);
+      await proxyContents(request, response, new URL(path + url.search, localUpstream?.origin ?? upstreamOrigin), authorization);
       return;
     }
 
@@ -140,10 +146,11 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   const port = Number(process.env.MOBILE_PORT || 4173);
   const previewToken = process.env.MOBILE_PREVIEW_TOKEN?.trim();
   const localFeedUrl = process.env.MOBILE_LOCAL_FEED_URL;
-  if ((previewToken || localFeedUrl) && !["127.0.0.1", "::1"].includes(host)) {
+  const localListenUrl = process.env.MOBILE_LOCAL_LISTEN_URL;
+  if ((previewToken || localFeedUrl || localListenUrl) && !["127.0.0.1", "::1"].includes(host)) {
     throw new Error("本机联调只能在本机监听。");
   }
-  createMobileServer({ upstream: process.env.DATA_PLATFORM_URL, previewToken, localFeedUrl,
+  createMobileServer({ upstream: process.env.DATA_PLATFORM_URL, previewToken, localFeedUrl, localListenUrl,
     localFeedKey: process.env.DP_MOBILE_FEED_KEY?.trim() }).listen(port, host, () => {
     console.log(`信息广场 http://${host}:${port}`);
   });

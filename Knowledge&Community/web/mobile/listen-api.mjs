@@ -22,6 +22,11 @@ export function createListenApi(client) {
     version(item, signal) {
       return client.request(versionPath(item), { signal, endpoint: "listen-version" });
     },
+    prepare(item, signal) {
+      return client.request(`${versionPath(item)}/listen/prepare`, {
+        method: "POST", body: {}, signal, endpoint: "listen-prepare",
+      });
+    },
     summary(item, signal) {
       return client.request(`${versionPath(item)}/processing`, { signal, endpoint: "listen-summary" });
     },

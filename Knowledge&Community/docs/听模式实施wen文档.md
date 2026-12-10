@@ -23,7 +23,7 @@
 1. 听模式通过同源入口读取当前成员可见的信息流及内容版本，沿用 `id`、`version`、`next_cursor` 和服务端排序。信息广场首屏仍从单次列表响应读取预览。首次打开听模式或音色面板时，再读取 `GET /v1/speech/models/qwen3-tts` 的音色清单及默认音色。
 2. 同源入口按路径和方法转发 `POST /v1/contents/{id}/versions/{version}/speech`、`GET /v1/contents/{id}/versions/{version}/speech/jobs/{job_id}` 和 `GET /v1/contents/{id}/versions/{version}/speech/{asset_id}`。如需读取摘要内容，转发该版本的 `GET .../processing`。保留上游 `200`、`202`、鉴权错误和音频类型。音频响应使用私有访问策略。
 3. 内容与语音使用同一成员身份。中台继续负责可见性、生成授权和播放授权。发布入口需要通过现有成员会话为同源请求转发身份，包括音频元素发出的字节范围请求。开发只读列表密钥用于本机预览。读取或播放被拒绝时清理对应会话数据。
-4. 本机联调从 Knowledge&Community 目录设置 `DATA_PLATFORM_URL` 和已有成员的 `MOBILE_PREVIEW_TOKEN`，再运行 `node scripts/serve-mobile.mjs`。服务只在本机使用此预览令牌。
+4. 本机预览从 Knowledge&Community 目录运行 `./scripts/start-mobile-preview.ps1`，浏览器打开 `http://127.0.0.1:4173/` 即可试听。启动脚本为本机代理与中台之间配置开发密钥，网页无需登录。首次点播会为该来源补齐缺少的本机加工设置，已有存储策略仍以当前记录为准。
 
 **完成条件**　从手机访问同源入口，用同一成员读取文章、发起语音任务并取回音频。另一成员无法播放其无权读取的内容。
 

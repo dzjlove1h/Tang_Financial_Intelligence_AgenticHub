@@ -59,6 +59,11 @@ def decoded_wave(path: Path, temporary: tempfile.TemporaryDirectory) -> FileResp
 def media_summary_prompt(
     voice: str, actor: CurrentActor, encoding: AudioEncoding = "native"
 ) -> FileResponse:
+    return prompt_file(voice, encoding)
+
+
+def prompt_file(voice: str, encoding: AudioEncoding = "native") -> FileResponse:
+    """Return a prerecorded prompt in the desired playback format."""
     if voice not in QWEN_VOICES:
         raise HTTPException(404, "Voice not found")
     path = Path(__file__).with_name("listen_prompts") / f"{voice}.flac"
