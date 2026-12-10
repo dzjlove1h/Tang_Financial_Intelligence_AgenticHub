@@ -3,16 +3,27 @@ services:
     image: tang-data-platform-api:dev
     command: ["python", "-m", "uvicorn", "app.mobile_feed:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
-      OBJECT_ENDPOINT: http://objects:9000
-      OBJECT_ACCESS_KEY: tang-local
-      OBJECT_SECRET_KEY: ${OBJECT_SECRET:?run scripts/init-local.ps1}
-      PGHOST: db
-      PGDATABASE: platform
-      PGUSER: dp_app
-      PGPASSWORD: ${APP_DB_PASSWORD:?run scripts/init-local.ps1}
+      <<: &mobile-preview
+        OBJECT_ENDPOINT: http://objects:9000
+        OBJECT_ACCESS_KEY: tang-local
+        OBJECT_SECRET_KEY: ${OBJECT_SECRET:?run scripts/init-local.ps1}
+        PGHOST: db
+        PGDATABASE: platform
+        PGUSER: dp_app
+        PGPASSWORD: ${APP_DB_PASSWORD:?run scripts/init-local.ps1}
+        DP_MOBILE_FEED_KEY: ${DP_MOBILE_FEED_KEY:?set a local mobile development key}
       PGOPTIONS: "-c default_transaction_read_only=on"
-      DP_MOBILE_FEED_KEY: ${DP_MOBILE_FEED_KEY:?set a local mobile development key}
     ports:
       - "127.0.0.1:18762:8000"
     volumes:
       - ./app/mobile_feed.py:/srv/app/mobile_feed.py:ro
+  mobile-listen:
+    image: ${DP_MOBILE_PREVIEW_IMAGE:-tang-data-platform-api:dev}
+    command: ["python", "-m", "uvicorn", "app.mobile_listen:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment: *mobile-preview
+    ports:
+      - "127.0.0.1:18763:8000"
+    volumes:
+      - ./app/mobile_listen.py:/srv/app/mobile_listen.py:ro
+      - ./app/mobile_feed.py:/srv/app/mobile_feed.py:ro
+      - ./app/speech.py:/srv/app/speech.py:ro
