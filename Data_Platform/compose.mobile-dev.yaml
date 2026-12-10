@@ -3,6 +3,9 @@ services:
     image: tang-data-platform-api:dev
     command: ["python", "-m", "uvicorn", "app.mobile_feed:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
+      OBJECT_ENDPOINT: http://objects:9000
+      OBJECT_ACCESS_KEY: tang-local
+      OBJECT_SECRET_KEY: ${OBJECT_SECRET:?run scripts/init-local.ps1}
       PGHOST: db
       PGDATABASE: platform
       PGUSER: dp_app

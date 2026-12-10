@@ -139,11 +139,16 @@ test("07 mobile proportions hold at narrow, standard, large and short landscape 
       await title.click();
       const dialog = page.getByRole("dialog");
       await dialog.getByText("第 1 段可滚动的移动端验收正文。").waitFor();
-      assert.ok(await dialog.evaluate((node) => node.scrollHeight > node.clientHeight));
+      const readingArea = dialog.locator(".sheet-body");
+      assert.ok(await readingArea.evaluate((node) => node.scrollHeight > node.clientHeight));
       const rect = await dialog.boundingBox();
       assert.ok(rect.y >= 0 && rect.y + rect.height <= viewport.height + 1);
-      const original = dialog.getByRole("link", { name: "查看原文" });
-      await original.scrollIntoViewIfNeeded();
+      const original = dialog.getByRole("link", { name: "原文", exact: true });
+      const before = await original.boundingBox();
+      await readingArea.evaluate((node) => { node.scrollTop = node.scrollHeight; });
+      assert.ok(await readingArea.evaluate((node) => node.scrollTop > 0));
+      const after = await original.boundingBox();
+      assert.ok(Math.abs(before.y - after.y) <= 1 && after.x > viewport.width / 2);
       assert.equal(await original.getAttribute("href"), "https://example.org/mobile");
     });
   }
@@ -224,7 +229,14 @@ test("04 reader opens authorized text and restores scroll and focus", async (t) 
   assert.deepEqual(opened, []);
   await opener.click();
   await page.getByText("正文 <b>作为文本</b>").waitFor();
-  assert.equal(await page.getByRole("link", { name: "查看原文" }).getAttribute("href"), "https://example.org/article");
+  const dialog = page.getByRole("dialog");
+  assert.equal(await dialog.getByRole("heading", { name: items[10].title }).count(), 1);
+  assert.equal(await dialog.getByText("原文章", { exact: true }).count(), 0);
+  assert.equal(await dialog.getByText("查看原文", { exact: true }).count(), 0);
+  assert.deepEqual(await dialog.locator(".article-actions > *").allTextContents(), ["听", "原文", "发表"]);
+  assert.equal(await dialog.getByRole("button", { name: "听", exact: true }).isEnabled(), false);
+  assert.equal(await dialog.getByRole("button", { name: "发表", exact: true }).isEnabled(), false);
+  assert.equal(await dialog.getByRole("link", { name: "原文", exact: true }).getAttribute("href"), "https://example.org/article");
   await page.getByRole("button", { name: "关闭" }).click();
   await page.getByRole("dialog").waitFor({ state: "hidden" });
   assert.equal(await opener.evaluate((button) => document.activeElement === button), true);
@@ -232,14 +244,46 @@ test("04 reader opens authorized text and restores scroll and focus", async (t) 
 
   await page.getByRole("button", { name: items[11].title, exact: true }).click();
   await page.getByText("暂无可读正文。").waitFor();
-  assert.equal(await page.getByRole("link", { name: "查看原文" }).isVisible(), true);
+  assert.equal(await dialog.getByRole("link", { name: "原文", exact: true }).isVisible(), true);
   await page.keyboard.press("Escape");
   const revoked = page.getByRole("button", { name: items[12].title, exact: true });
   await revoked.click();
   await page.getByText("这篇文章暂不可访问。").waitFor();
-  assert.equal(await page.getByRole("link", { name: "查看原文" }).count(), 0);
+  assert.equal(await dialog.getByRole("link", { name: "原文", exact: true }).count(), 0);
   await page.getByRole("button", { name: "关闭" }).click();
   assert.equal(await revoked.count(), 0);
+});
+
+test("04 reader displays original archived pictures and a broken image fallback", async (t) => {
+  const article = item(1);
+  const imageId = item(2).id;
+  const unavailableId = item(3).id;
+  const imagePath = `/v1/contents/${article.id}/images/`;
+  const page = await open(t, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/v1/contents") return reply(route, [article]);
+    if (path === imagePath + imageId) {
+      return route.fulfill({ contentType: "image/gif",
+        body: Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64") });
+    }
+    if (path === imagePath + unavailableId) return route.fulfill({ status: 404 });
+    return route.fulfill({ json: {
+      ...article, paragraphs: [{ text: "正文保持可读" }], source_url: "https://example.org/article",
+      images: [{ id: imageId, url: imagePath + imageId }, { id: unavailableId, url: imagePath + unavailableId }],
+      has_unavailable_images: true,
+    } });
+  });
+  await page.goto(base);
+  await page.getByRole("button", { name: article.title }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("heading", { name: "原文配图" }).waitFor();
+  const image = dialog.getByRole("img", { name: "原文配图 1" });
+  await image.scrollIntoViewIfNeeded();
+  await page.waitForFunction(() => document.querySelector(".article-gallery img")?.naturalWidth > 0);
+  await dialog.getByText("这张配图暂不可用。").waitFor();
+  assert.equal(await dialog.getByText("正文保持可读").isVisible(), true);
+  assert.equal(await dialog.getByText("部分配图尚未归档。").isVisible(), true);
+  assert.equal(await dialog.getByRole("link", { name: "原文", exact: true }).isVisible(), true);
 });
 
 test("05 weak-network retries preserve pagination, distinguish empty, and recover from a 401", async (t) => {

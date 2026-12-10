@@ -53,6 +53,14 @@ function originalUrl(value) {
   } catch { return null; }
 }
 
+function imageUrls(article) {
+  if (!Array.isArray(article.images)) return [];
+  const namespace = `/v1/contents/${encodeURIComponent(article.id)}/images/`;
+  return article.images.filter((image) => (
+    typeof image?.id === "string" && /^[a-f0-9-]{36}$/i.test(image.id) && image.url === namespace + image.id
+  )).map((image) => image.url);
+}
+
 export function createContentsClient({ onUnauthorized, timeoutMs = 8000, retryDelayMs = 450,
   fetcher = globalThis.fetch, log = (event) => console.debug("中台内容请求", event) }) {
   async function attempt(path, { endpoint, signal }) {
@@ -129,6 +137,8 @@ export function createContentsClient({ onUnauthorized, timeoutMs = 8000, retryDe
           ? article.paragraphs.map((paragraph) => text(paragraph?.text)).filter((value) => value.trim())
           : [],
         sourceUrl: originalUrl(article.source_url),
+        images: imageUrls(article),
+        hasUnavailableImages: article.has_unavailable_images === true,
       };
     },
   };

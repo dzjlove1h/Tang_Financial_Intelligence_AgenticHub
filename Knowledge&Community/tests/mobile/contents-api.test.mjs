@@ -3,6 +3,7 @@ import test from "node:test";
 import { createContentsClient } from "../../web/mobile/contents-api.mjs";
 
 const id = "00000000-0000-0000-0000-000000000001";
+const imageId = "00000000-0000-0000-0000-000000000002";
 const quiet = () => {};
 
 test("maps list metadata and fetches details on demand", async () => {
@@ -17,6 +18,8 @@ test("maps list metadata and fetches details on demand", async () => {
           display_time: "2026-12-10T08:00:00+08:00", body_preview: null }], next_cursor: id,
       } : {
         id, title: "标题", paragraphs: [{ id: "p1", text: "正文" }], source_url: "https://example.org/story",
+        images: [{ id: imageId, url: `/v1/contents/${id}/images/${imageId}` },
+          { id: imageId, url: "https://example.org/untrusted.gif" }],
       }, { headers: { "X-Request-ID": "req-01" } });
     },
   });
@@ -32,6 +35,7 @@ test("maps list metadata and fetches details on demand", async () => {
   assert.equal(requests[2], `/v1/contents/${id}`);
   assert.deepEqual(article.paragraphs, ["正文"]);
   assert.equal(article.sourceUrl, "https://example.org/story");
+  assert.deepEqual(article.images, [`/v1/contents/${id}/images/${imageId}`]);
   assert.equal(logs[2].requestId, "req-01");
   assert.equal(logs[2].endpoint, "/v1/contents/{content_id}");
   assert.doesNotMatch(JSON.stringify(logs), /正文/);

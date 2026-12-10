@@ -1,7 +1,8 @@
 param(
     [string]$MobileUrl = 'http://127.0.0.1:4173',
     [string]$LocalFeedUrl = 'http://127.0.0.1:18762',
-    [string]$PlatformUrl = 'http://127.0.0.1:18761'
+    [string]$PlatformUrl = 'http://127.0.0.1:18761',
+    [switch]$Images
 )
 
 $ErrorActionPreference = 'Stop'
@@ -62,3 +63,39 @@ if ($unmatched.items.Count -or $unmatched.next_cursor) { throw 'A platform filte
 $null = Read-Endpoint "$MobileUrl/v1/contents/$([Guid]::Empty)" 404
 
 Write-Output 'PASS 021: real combined feed and all four platform filters, cursor pagination, details and read-only routes.'
+
+if ($Images) {
+    $sampleSql = @'
+SELECT DISTINCT ON (c.platform) c.platform || '|' || c.id::text
+FROM data.contents c
+JOIN data.content_objects o ON o.content_id=c.id AND o.version=c.version
+JOIN data.retention_policies p ON p.source_id=c.source_id AND p.kind=o.kind
+WHERE c.status='active' AND o.kind='image' AND o.status='ready' AND o.object_key IS NOT NULL
+  AND p.storage_allowed AND (o.expires_at IS NULL OR o.expires_at>now())
+  AND c.platform IN ('wechat','douyin','xiaohongshu')
+ORDER BY c.platform, coalesce(c.published_at,c.collected_at) DESC,c.id DESC;
+'@
+    $samples = $sampleSql | docker compose exec -T db psql -XAtq -U postgres -d platform -v ON_ERROR_STOP=1
+    if ($LASTEXITCODE) { throw 'Could not find archived images in the local database.' }
+    $articles = @{}
+    foreach ($sample in $samples) {
+        $platform, $contentId = $sample -split '\|', 2
+        $articles[$platform] = $contentId
+    }
+    foreach ($platform in @('wechat', 'douyin', 'xiaohongshu')) {
+        if (!$articles.ContainsKey($platform)) { throw "No stored images for $platform." }
+        $entryWithImages = Read-Endpoint "$MobileUrl/v1/contents/$($articles[$platform])"
+        if (!$entryWithImages.images.Count) { throw "The archived $platform images were missing in article detail." }
+        $image = $entryWithImages.images[0]
+        if ($image.url -ne "/v1/contents/$($entryWithImages.id)/images/$($image.id)") {
+            throw 'Image was not linked to the article through the mobile service.'
+        }
+        $file = Invoke-WebRequest -Uri ($MobileUrl + $image.url) -TimeoutSec 8
+        if ($file.Headers['Content-Type'] -notmatch '^image/' -or $file.RawContentLength -eq 0) {
+            throw "The archived $platform image did not return image bytes."
+        }
+        $null = Read-Endpoint "$LocalFeedUrl$($image.url)" 401
+        $null = Read-Endpoint "$MobileUrl/v1/contents/$([Guid]::Empty)/images/$($image.id)" 404
+    }
+    Write-Output 'PASS 021: WeChat, Douyin and Xiaohongshu archived images return displayable bytes from their own articles.'
+}

@@ -33,7 +33,7 @@ function answer(response, status, code) {
 async function proxyContents(response, upstreamUrl, authorization) {
   const signal = new AbortController();
   response.once("close", () => signal.abort());
-  const headers = { Accept: "application/json" };
+  const headers = { Accept: upstreamUrl.pathname.includes("/images/") ? "image/*" : "application/json" };
   if (authorization) headers.Authorization = authorization;
 
   try {
@@ -43,7 +43,7 @@ async function proxyContents(response, upstreamUrl, authorization) {
       signal: AbortSignal.any([signal.signal, AbortSignal.timeout(15000)]),
     });
     const forwarded = { "Cache-Control": "no-store" };
-    for (const name of ["content-type", "x-request-id", "retry-after"]) {
+    for (const name of ["content-type", "x-request-id", "retry-after", "x-content-type-options"]) {
       const value = upstream.headers.get(name);
       if (value) forwarded[name] = value;
     }
@@ -58,6 +58,7 @@ async function proxyContents(response, upstreamUrl, authorization) {
 }
 
 const loopbackHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i;
+const contentsPath = /^\/v1\/contents(?:\/[0-9a-f-]{36}(?:\/images\/[0-9a-f-]{36})?)?$/i;
 
 export function createMobileServer({ upstream = "http://127.0.0.1:18761", previewToken,
   localFeedUrl, localFeedKey } = {}) {
@@ -69,7 +70,7 @@ export function createMobileServer({ upstream = "http://127.0.0.1:18761", previe
   return createServer(async (request, response) => {
     const url = new URL(request.url, "http://mobile.local");
     const path = url.pathname;
-    if (/^\/v1\/contents(?:\/[0-9a-f-]{36})?$/i.test(path)) {
+    if (contentsPath.test(path)) {
       if (request.method !== "GET") return answer(response, 405, "method_not_allowed");
       const peer = request.socket.remoteAddress;
       const localRequest = loopbackHost.test(request.headers.host ?? "") &&

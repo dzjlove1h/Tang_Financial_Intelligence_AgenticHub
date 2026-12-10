@@ -21,7 +21,19 @@
 .platform-mark[data-platform="wechat"] { background: #077541; }
 .platform-mark[data-platform="xiaohongshu"] { background: #b82338; }
 
-.sheet-head .icon-btn { flex: none; font-size: 26px; line-height: 1; }
+.sheet-head .icon-btn { flex: none; align-self: start; font-size: 26px; line-height: 1; }
+#sheet[open] { display: flex; flex-direction: column; overflow: hidden; }
+.sheet-head { flex: none; align-items: start; }
+.sheet-head h2 { min-width: 0; overflow-wrap: anywhere; }
+.sheet-head h2:focus { outline: none; }
+.sheet-body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.article-actions { display: flex; flex: none; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
+.article-actions:empty { display: none; }
+.article-action { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 4px 14px; border-radius: 6px; color: var(--accent); text-decoration: none; }
+a.article-action { border: 1px solid var(--line); }
+.article-action:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .detail h3 { overflow-wrap: anywhere; }
-.original-link { display: flex; align-items: center; justify-content: center; text-decoration: none; }
-.original-link:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.article-gallery { margin: 18px 0; }
+.article-gallery h3 { margin: 0 0 9px; font-size: 16px; }
+.article-gallery figure { margin: 0 0 12px; }
+.article-gallery img { display: block; max-width: 100%; height: auto; margin-inline: auto; border-radius: 6px; }
