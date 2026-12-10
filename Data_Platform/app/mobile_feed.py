@@ -1,4 +1,4 @@
-"""Read-only, local development feed for the mobile WeChat integration."""
+"""Read-only local development feed for the mobile information plaza."""
 
 import os
 from secrets import compare_digest
@@ -13,7 +13,7 @@ from .http_errors import install_error_contract
 
 def require_development_key(authorization: Annotated[str | None, Header()] = None) -> None:
     """Accept requests from the configured local mobile development server."""
-    key = os.environ.get("DP_MOBILE_WECHAT_KEY")
+    key = os.environ.get("DP_MOBILE_FEED_KEY")
     if not key or not compare_digest((authorization or "").encode(), f"Bearer {key}".encode()):
         raise HTTPException(401, "Local development key required")
 
@@ -22,15 +22,13 @@ router = APIRouter(prefix="/v1/contents", dependencies=[Depends(require_developm
 
 
 @router.get("")
-def list_wechat(
+def list_contents(
     platform: str | None = None,
     cursor: UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> dict:
-    """List active WeChat content in reverse time order; a missing cursor ends pagination."""
-    if platform not in (None, "wechat"):
-        return {"items": [], "next_cursor": None}
-
+    """List active content across all platforms, or apply the selected platform filter."""
+    after = str(cursor) if cursor else None
     with database() as db:
         db.execute(
             """WITH page AS (
@@ -38,10 +36,10 @@ def list_wechat(
                           c.published_at, c.collected_at, c.source_id,
                           coalesce(c.published_at,c.collected_at) AS display_time
                    FROM data.contents c
-                   WHERE c.platform='wechat' AND c.status='active'
+                   WHERE c.status='active' AND (%s::text IS NULL OR c.platform=%s)
                      AND (%s::uuid IS NULL OR (coalesce(c.published_at,c.collected_at),c.id) < (
                          SELECT coalesce(p.published_at,p.collected_at),p.id
-                         FROM data.contents p WHERE p.id=%s AND p.platform='wechat'
+                         FROM data.contents p WHERE p.id=%s AND (%s::text IS NULL OR p.platform=%s)
                      ))
                    ORDER BY display_time DESC, c.id DESC LIMIT %s
                )
@@ -51,7 +49,7 @@ def list_wechat(
                            THEN left(v.snapshot->>'body_text',280) END AS body_preview
                FROM page p JOIN data.content_versions v ON v.content_id=p.id AND v.version=p.version
                ORDER BY p.display_time DESC, p.id DESC""",
-            (str(cursor) if cursor else None, str(cursor) if cursor else None, limit + 1),
+            (platform, platform, after, after, platform, platform, limit + 1),
         )
         rows = db.fetchall()
     return {
@@ -61,8 +59,8 @@ def list_wechat(
 
 
 @router.get("/{content_id}")
-def read_wechat(content_id: UUID) -> dict:
-    """Read the current version of an active WeChat article or raise HTTP 404."""
+def read_content(content_id: UUID) -> dict:
+    """Read the current version of active content or raise HTTP 404."""
     with database() as db:
         db.execute(
             """SELECT c.id, c.platform, c.title, c.version, c.source_url, c.author_name,
@@ -71,7 +69,7 @@ def read_wechat(content_id: UUID) -> dict:
                       CASE WHEN v.body_erased_at IS NULL AND data.body_visible(c.source_id,c.id,c.version)
                            THEN v.snapshot->>'body_text' END AS body_text
                FROM data.contents c JOIN data.content_versions v ON v.content_id=c.id AND v.version=c.version
-               WHERE c.id=%s AND c.platform='wechat' AND c.status='active'""",
+               WHERE c.id=%s AND c.status='active'""",
             (str(content_id),),
         )
         article = db.fetchone()
@@ -84,6 +82,8 @@ def read_wechat(content_id: UUID) -> dict:
     return article
 
 
-app = FastAPI(title="Local mobile WeChat feed", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(
+    title="Local mobile information feed", docs_url=None, redoc_url=None, openapi_url=None
+)
 install_error_contract(app)
 app.include_router(router)
