@@ -9,6 +9,7 @@ from .anchors import router as anchors_router
 from .collectors import router as collectors_router
 from .contents import router as contents_router
 from .db import database
+from .deepseek import router as deepseek_router
 from .enrichment import router as enrichment_router
 from .events import router as events_router
 from .http_errors import install_error_contract
@@ -36,6 +37,7 @@ app.include_router(history_router)
 app.include_router(monitoring_router)
 app.include_router(storage_router)
 app.include_router(enrichment_router)
+app.include_router(deepseek_router)
 app.include_router(offline_imports_router)
 app.include_router(media_router)
 app.include_router(agent_tools_router)
