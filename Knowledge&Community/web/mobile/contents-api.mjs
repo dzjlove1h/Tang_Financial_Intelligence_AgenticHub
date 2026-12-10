@@ -1,0 +1,135 @@
+export const platforms = new Map([
+  ["wechat", "微信公众号"],
+  ["x", "X"],
+  ["xiaohongshu", "小红书"],
+  ["douyin", "抖音"],
+]);
+
+export class ApiError extends Error {
+  constructor(status, { requestId, retryAfter, kind } = {}) {
+    super(`Content request failed (${status || kind})`);
+    this.status = status;
+    this.requestId = requestId;
+    this.retryAfter = retryAfter;
+    this.kind = kind;
+    this.retryable = status === 0 || [500, 502, 503, 504].includes(status);
+  }
+}
+
+function wait(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", cancel);
+      resolve();
+    }, ms);
+    function cancel() {
+      clearTimeout(timer);
+      reject(signal.reason);
+    }
+    signal?.addEventListener("abort", cancel, { once: true });
+  });
+}
+
+function text(value) {
+  return typeof value === "string" ? value : "";
+}
+
+function metadata(item) {
+  return {
+    id: item.id,
+    title: text(item.title) || "未命名文章",
+    platform: text(item.platform),
+    author: text(item.author_name),
+    displayTime: text(item.display_time || item.published_at || item.collected_at),
+  };
+}
+
+function originalUrl(value) {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol) ? url.href : null;
+  } catch { return null; }
+}
+
+export function createContentsClient({ onUnauthorized, timeoutMs = 8000, retryDelayMs = 450,
+  fetcher = globalThis.fetch, log = (event) => console.debug("中台内容请求", event) }) {
+  async function attempt(path, { endpoint, signal }) {
+    if (signal?.aborted) throw signal.reason;
+    const request = new AbortController();
+    const cancel = () => request.abort(signal.reason);
+    signal?.addEventListener("abort", cancel, { once: true });
+    const timer = setTimeout(() => request.abort(), timeoutMs);
+    const started = performance.now();
+    let status = 0;
+    let requestId;
+    try {
+      const response = await fetcher(path, {
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+        redirect: "error",
+        signal: request.signal,
+      });
+      if (signal?.aborted) throw signal.reason;
+      status = response.status;
+      requestId = response.headers.get("X-Request-ID");
+      if (!response.ok) {
+        if (status === 401) onUnauthorized?.();
+        throw new ApiError(status, { requestId, retryAfter: response.headers.get("Retry-After") });
+      }
+      return await response.json();
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      if (signal?.aborted) throw signal.reason;
+      if (error instanceof SyntaxError) throw new ApiError(status, { requestId, kind: "invalid_response" });
+      throw new ApiError(0, { requestId, kind: request.signal.aborted ? "timeout" : "network" });
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", cancel);
+      if (!signal?.aborted || status === 401) {
+        log({ endpoint, status, requestId, elapsedMs: Math.round(performance.now() - started) });
+      }
+    }
+  }
+
+  async function get(path, { endpoint, signal, retry = true }) {
+    const options = { endpoint, signal };
+    try {
+      return await attempt(path, options);
+    } catch (error) {
+      if (!retry || !error.retryable || signal?.aborted) throw error;
+      await wait(retryDelayMs, signal);
+      return attempt(path, options);
+    }
+  }
+
+  return {
+    async list({ platform, cursor, signal, retry } = {}) {
+      const endpoint = "/v1/contents";
+      const params = new URLSearchParams({ limit: "20" });
+      if (platform) params.set("platform", platform);
+      if (cursor) params.set("cursor", cursor);
+      const page = await get(`${endpoint}?${params}`, { endpoint, signal, retry });
+      if (!Array.isArray(page?.items)) throw new ApiError(200, { kind: "invalid_response" });
+      return {
+        items: page.items.filter((item) => typeof item?.id === "string" && item.id).map((item) => ({
+          ...metadata(item), preview: text(item.body_preview),
+        })),
+        nextCursor: text(page.next_cursor) || null,
+      };
+    },
+    async article(id, { signal } = {}) {
+      const endpoint = "/v1/contents/{content_id}";
+      const article = await get(`/v1/contents/${encodeURIComponent(id)}`, { endpoint, signal });
+      if (!article || article.id !== id) throw new ApiError(200, { kind: "invalid_response" });
+      return {
+        ...metadata(article),
+        paragraphs: Array.isArray(article.paragraphs)
+          ? article.paragraphs.map((paragraph) => text(paragraph?.text)).filter((value) => value.trim())
+          : [],
+        sourceUrl: originalUrl(article.source_url),
+      };
+    },
+  };
+}
