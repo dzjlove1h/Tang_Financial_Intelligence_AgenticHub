@@ -27,3 +27,4 @@
 | 018 | [订阅关注状态](migrations/018_subscription_status.sql) | `source_subscriptions.is_following` 保留取消关注记录，已有订阅默认关注 |
 | 019 | [公众号订阅源轮询任务历史](migrations/019_wechat_feed_tasks.sql) | 已执行迁移，保留校验记录。现行采集使用本地 Windows 微信 |
 | 020 | [平台采集开关、来源频率、任务租约和逐次失败记录](migrations/020_collector_jobs.sql) | `tests.check_collectors` 使用隔离的 API、worker 和 PostgreSQL 验证调度与恢复 |
+| 021 | [平台采集尝试的执行与分阶段耗时](migrations/021_collector_timing.sql) | 既有尝试保留原时间戳，接口联调验证耗时、重试和租约过期 |

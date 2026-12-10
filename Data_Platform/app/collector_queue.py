@@ -16,6 +16,8 @@ PLATFORMS = ("x", "wechat", "douyin", "xiaohongshu")
 JOB_TIMEOUT = 900
 ATTEMPT_LIMIT = 3
 Code = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_]{1,64}$")]
+Milliseconds = Annotated[int, Field(ge=0, le=9_223_372_036_854_775_807)]
+TimedStage = Literal["discovery", "detail", "ingestion", "archive"]
 ELIGIBLE = """p.enabled AND s.business_status='active'
     AND EXISTS (SELECT 1 FROM data.source_subscriptions sub
                 WHERE sub.source_id=s.id AND sub.is_following)"""
@@ -32,20 +34,25 @@ class Completion(BaseModel):
     job_id: UUID
     attempt: int = Field(ge=1)
     errors: list[Failure] = Field(default_factory=list)
+    execution_ms: Milliseconds | None = None
+    stage_durations_ms: dict[TimedStage, Milliseconds] = Field(default_factory=dict)
 
 
-def finish_attempt(cursor: RealDictCursor, job: dict, errors: list[Failure]) -> dict:
+def finish_attempt(cursor: RealDictCursor, job: dict, item: Completion) -> dict:
     """Finish a locked attempt and schedule its next retry in the same transaction."""
-    retry = any(error.retryable for error in errors) and job["attempts"] < job["attempt_limit"]
-    status = "retrying" if retry else "failed" if errors else "succeeded"
+    retry = any(error.retryable for error in item.errors) and job["attempts"] < job["attempt_limit"]
+    status = "retrying" if retry else "failed" if item.errors else "succeeded"
     seconds = min(300, 5 * 2 ** min(6, job["attempts"] - 1))
     cursor.execute(
         """UPDATE data.collector_attempts SET status=%s,finished_at=now(),errors=%s,
+              execution_ms=%s,stage_durations_ms=%s,
               retry_at=CASE WHEN %s THEN now()+make_interval(secs=>%s) END
            WHERE job_id=%s AND attempt=%s""",
         (
-            "failed" if errors else "succeeded",
-            Json([e.model_dump() for e in errors]),
+            "failed" if item.errors else "succeeded",
+            Json([e.model_dump() for e in item.errors]),
+            item.execution_ms,
+            Json(item.stage_durations_ms),
             retry,
             seconds,
             job["id"],
@@ -72,7 +79,7 @@ def complete(item: Completion) -> dict | None:
             return None
         if job["status"] != "running":
             return job
-        return finish_attempt(cursor, job, item.errors)
+        return finish_attempt(cursor, job, item)
 
 
 def claim(platforms: list[str]) -> dict | None:
@@ -85,7 +92,15 @@ def claim(platforms: list[str]) -> dict | None:
                FOR UPDATE"""
         )
         for job in cursor.fetchall():
-            finish_attempt(cursor, job, [Failure(stage="worker", reason="worker_lease_expired")])
+            finish_attempt(
+                cursor,
+                job,
+                Completion(
+                    job_id=job["id"],
+                    attempt=job["attempts"],
+                    errors=[Failure(stage="worker", reason="worker_lease_expired")],
+                ),
+            )
         cursor.execute(
             f"""WITH due AS (
                    SELECT q.source_id FROM data.collector_schedules q

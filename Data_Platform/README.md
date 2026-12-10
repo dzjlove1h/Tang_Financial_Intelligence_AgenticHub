@@ -73,6 +73,8 @@ API 仅监听本机，默认健康检查为 [GET /health](http://127.0.0.1:18761
 
 启动 Compose 并应用迁移后，在 `Data_Platform` 目录运行 `.\.venv\Scripts\python.exe -m scripts.run_collectors`。由组织管理员开启对应平台，再设置来源的采集频率或手动提交任务。关闭平台会暂停派发该组织的新任务和重试。在已登录 Windows 微信的桌面运行公众号 worker，小红书 worker 使用本地注入的 `DP_XHS_COOKIE`。所有设置、运行历史和失败尝试都可通过 API 查询。[接口、重试和运行说明](docs/016-任务恢复.md#平台采集任务)
 
+任务列表接口返回总耗时和实际执行耗时，任务详情与异常查询可查看每次尝试的发现、详情校验、正文入库和归档耗时。[耗时字段](docs/016-任务恢复.md#采集任务耗时)
+
 ## 回填抖音作品文案和媒体
 
 从 `Data_Platform` 目录运行。需要正在运行的 Compose `api`、`objects`（RustFS）、已应用迁移的 PostgreSQL，以及主机 Python 3.12 或 3.13。首次准备本地浏览器环境可执行以下命令。

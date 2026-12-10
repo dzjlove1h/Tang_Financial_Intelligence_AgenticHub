@@ -14,6 +14,9 @@ from .sources import visible_source
 
 router = APIRouter(prefix="/v1", tags=["platform collection"])
 Limit = Annotated[int, Query(ge=1, le=200)]
+JOB_TIMING = """j.*,
+    greatest(0,extract(epoch FROM (coalesce(j.finished_at,now())-j.created_at))*1000)::bigint AS elapsed_ms,
+    (SELECT sum(a.execution_ms)::bigint FROM data.collector_attempts a WHERE a.job_id=j.id) AS execution_ms"""
 
 
 class Switch(BaseModel):
@@ -131,8 +134,8 @@ def list_jobs(source_id: UUID, actor: CurrentActor, limit: Limit = 50) -> list[d
     with database() as cursor:
         visible_source(cursor, actor, source_id)
         cursor.execute(
-            """SELECT * FROM data.collector_jobs WHERE source_id=%s
-               ORDER BY created_at DESC,id DESC LIMIT %s""",
+            f"""SELECT {JOB_TIMING} FROM data.collector_jobs j WHERE j.source_id=%s
+                ORDER BY j.created_at DESC,j.id DESC LIMIT %s""",
             (str(source_id), limit),
         )
         return cursor.fetchall()
@@ -143,16 +146,16 @@ def job_details(source_id: UUID, job_id: UUID, actor: CurrentActor) -> dict:
     with database() as cursor:
         visible_source(cursor, actor, source_id)
         cursor.execute(
-            "SELECT * FROM data.collector_jobs WHERE source_id=%s AND id=%s",
+            f"""SELECT {JOB_TIMING},
+                coalesce((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.attempt)
+                          FROM data.collector_attempts a WHERE a.job_id=j.id), '[]') AS attempt_history
+                FROM data.collector_jobs j WHERE j.source_id=%s AND j.id=%s""",
             (str(source_id), str(job_id)),
         )
         job = cursor.fetchone()
         if not job:
             raise HTTPException(404, "Collection job not found")
-        cursor.execute(
-            "SELECT * FROM data.collector_attempts WHERE job_id=%s ORDER BY attempt", (str(job_id),)
-        )
-        return {**job, "attempt_history": cursor.fetchall()}
+        return job
 
 
 @router.post("/sources/{source_id}/collection-jobs/{job_id}/retry", status_code=202)
