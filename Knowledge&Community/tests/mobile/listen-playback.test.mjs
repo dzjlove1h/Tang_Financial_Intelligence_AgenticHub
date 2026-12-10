@@ -97,3 +97,24 @@ test("queued speech stays pending until the asset arrives and recovers from a bl
   assert.equal(phases.at(-1).phase, "playing");
   playback.cancel();
 });
+
+test("long background synthesis can finish after a five-minute wait", async () => {
+  const audio = new TestAudio();
+  let elapsed = 0;
+  let polls = 0;
+  const playback = createListenPlayback({
+    audio, changed: () => {}, ended: () => {},
+    now: () => elapsed,
+    delay: async () => { elapsed += 6 * 60 * 1000; },
+    api: {
+      submit: async () => ({ job_id: "long", status: "queued" }),
+      job: async () => ++polls === 1
+        ? { status: "running" }
+        : { status: "succeeded", playback_url: "/audio" },
+      asset: async () => clip,
+    },
+  });
+  await playback.start({ id: "plain", listen: { mode: "article" } }, { mode: "article", voice: "Vivian" });
+  assert.equal(audio.plays, 1);
+  playback.cancel();
+});

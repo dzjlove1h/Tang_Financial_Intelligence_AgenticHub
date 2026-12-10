@@ -180,6 +180,8 @@ docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api py
 
 ## 增量测试
 
+语音合成的长排队、断线恢复及任务复用，可按 [022 Qwen 源任务处理](docs/022-按需朗读.md#qwen-源任务清理) 运行增量检查。
+
 按改动选择实施编号。例如预算调整用 `./scripts/check-local.ps1 -Feature 011 -Case budget`，划线定位用 `./scripts/check-local.ps1 -Feature 021`。添加 `-Preview` 可先查看用例。同一提交涉及多个功能时可指定多个相关编号。[用例选择与依赖](docs/026-本地验收与联调清单.md)
 
 ## 维护检查

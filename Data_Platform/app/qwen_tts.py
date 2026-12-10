@@ -9,7 +9,7 @@ import wave
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack
 from pathlib import Path
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 from uuid import UUID
@@ -23,6 +23,10 @@ VOICES = {
 }
 LANGUAGES = {"zh-CN": "Chinese", "en-US": "English"}
 CHUNK_CHARACTERS = 400
+QUEUE_TIMEOUT_SECONDS = 60 * 60
+SYNTHESIS_TIMEOUT_SECONDS = 30 * 60
+POLL_OUTAGE_SECONDS = 90
+LEASE_REFRESH_SECONDS = 30
 
 
 def text_chunks(text: str) -> Iterator[str]:
@@ -36,15 +40,40 @@ def text_chunks(text: str) -> Iterator[str]:
         yield text
 
 
-def fetch_chunk(
-    base: str,
-    text: str,
-    language: str,
-    voice: str,
-    destination: Path,
-    register_task: Callable[[str, str], None],
-) -> None:
-    """Submit one chunk to Qwen and download its WAV or raise on failure."""
+def provider_task(base: str, task_id: str) -> dict:
+    """Read the local provider's state for a previously submitted task."""
+    with urlopen(f"{base}/tts/tasks/{UUID(task_id).hex}", timeout=15) as response:
+        return json.load(response)
+
+
+def reusable_tasks(
+    base: str, tasks: list[tuple[str, str]], language: str, voice: str
+) -> dict[str, str]:
+    """Find viable tasks for the same input, preferring an already completed result."""
+    matches = {}
+    for origin, task_id in tasks:
+        if origin != base:
+            continue
+        try:
+            task = provider_task(base, task_id)
+        except HTTPError as error:
+            if error.code != 404:
+                raise
+            continue
+        if (
+            task["status"] in ("queued", "running", "processing", "completed")
+            and task["speaker"] == voice
+            and task["language"] == LANGUAGES[language]
+        ):
+            if task["status"] == "completed" or task["text"] not in matches:
+                matches[task["text"]] = task_id
+    return matches
+
+
+def submit_chunk(
+    base: str, text: str, language: str, voice: str, register_task: Callable[[str, str], None]
+) -> str:
+    """Submit and record a resumable provider ID before polling."""
     request = Request(
         base + "/tts/tasks",
         data=json.dumps({"text": text, "language": LANGUAGES[language], "speaker": voice}).encode(),
@@ -53,24 +82,53 @@ def fetch_chunk(
     with urlopen(request, timeout=15) as response:
         task_id = UUID(json.load(response)["task_id"]).hex
     register_task(base, task_id)
-    status_url = f"{base}/tts/tasks/{task_id}"
-    deadline = time.monotonic() + 300
-    while time.monotonic() < deadline:
-        with urlopen(status_url, timeout=15) as response:
-            status = json.load(response)["status"]
-        if status == "completed":
-            with (
-                urlopen(status_url + "/audio", timeout=45) as response,
-                destination.open("wb") as out,
-            ):
-                shutil.copyfileobj(response, out)
-            return
+    return task_id
+
+
+def fetch_chunk(
+    base: str,
+    task_id: str,
+    destination: Path,
+    keep_lease: Callable[[], None],
+) -> None:
+    """Wait for an existing task with distinct queue, execution and connection deadlines."""
+    status_url = f"{base}/tts/tasks/{UUID(task_id).hex}"
+    last_response = time.monotonic()
+    deadline = last_response + QUEUE_TIMEOUT_SECONDS
+    renew_at = last_response + LEASE_REFRESH_SECONDS
+    started = False
+    while (now := time.monotonic()) < deadline:
+        if now >= renew_at:
+            keep_lease()
+            renew_at = now + LEASE_REFRESH_SECONDS
+        try:
+            status = provider_task(base, task_id)["status"]
+            if status == "completed":
+                with (
+                    urlopen(status_url + "/audio", timeout=45) as response,
+                    destination.open("wb") as out,
+                ):
+                    shutil.copyfileobj(response, out)
+                return
+        except (URLError, TimeoutError, ConnectionError) as error:
+            if isinstance(error, HTTPError) and error.code < 500 and error.code not in (408, 429):
+                raise
+            if time.monotonic() - last_response >= POLL_OUTAGE_SECONDS:
+                raise
+            time.sleep(2)
+            continue
+        last_response = time.monotonic()
         if status == "failed":
             raise RuntimeError("tts_provider_failed")
         if status not in ("queued", "running", "processing"):
             raise ValueError("tts_provider_invalid_status")
+        if status != "queued" and not started:
+            started = True
+            deadline = last_response + SYNTHESIS_TIMEOUT_SECONDS
         time.sleep(2)
-    raise TimeoutError("tts_provider_timeout")
+    raise TimeoutError(
+        "tts_provider_synthesis_timeout" if started else "tts_provider_queue_timeout"
+    )
 
 
 def delete_task(base: str, task_id: str) -> None:
@@ -91,6 +149,7 @@ def render(
     output: Path,
     keep_lease: Callable[[], None],
     register_task: Callable[[str, str], None],
+    previous_tasks: list[tuple[str, str]] | None = None,
 ) -> float:
     """Synthesize the complete text and store one lossless, seekable FLAC."""
     base = os.getenv("DP_TTS_BASE_URL", "http://host.docker.internal:8008").rstrip("/")
@@ -107,12 +166,16 @@ def render(
     joined = output.with_name("joined.wav")
     writer = None
     audio_format = None
+    saved = reusable_tasks(base, previous_tasks or [], language, voice)
     with ExitStack() as files:
         for text_part in text_chunks(text):
             if not text_part.strip():
                 continue
             keep_lease()
-            fetch_chunk(base, text_part, language, voice, part, register_task)
+            task_id = saved.get(text_part.strip()) or submit_chunk(
+                base, text_part, language, voice, register_task
+            )
+            fetch_chunk(base, task_id, part, keep_lease)
             with wave.open(str(part), "rb") as reader:
                 current_format = reader.getnchannels(), reader.getsampwidth(), reader.getframerate()
                 if not reader.getnframes():
