@@ -1,5 +1,5 @@
 param(
-    [string]$MobileUrl = 'http://127.0.0.1:4173',
+    [string]$MobileUrl = 'http://127.0.0.1:443',
     [string]$LocalFeedUrl = 'http://127.0.0.1:18762',
     [string]$PlatformUrl = 'http://127.0.0.1:18761',
     [switch]$Images

@@ -143,7 +143,7 @@ export function createMobileServer({ upstream = "http://127.0.0.1:18761", previe
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   const host = process.env.MOBILE_HOST || "127.0.0.1";
-  const port = Number(process.env.MOBILE_PORT || 4173);
+  const port = Number(process.env.MOBILE_PORT || 443);
   const previewToken = process.env.MOBILE_PREVIEW_TOKEN?.trim();
   const localFeedUrl = process.env.MOBILE_LOCAL_FEED_URL;
   const localListenUrl = process.env.MOBILE_LOCAL_LISTEN_URL;

@@ -196,4 +196,4 @@ python -m pip install ruff==0.11.13
 
 手机端信息广场可通过单独启动的本机只读服务读取中台已入库的有效文章和归档配图。启动命令、接口范围和增量检查见 [021 本机信息广场联调](docs/021-阅读定位与事件.md#本机信息广场联调)。
 
-听模式本机预览从 Knowledge&Community 运行 `./scripts/start-mobile-preview.ps1`，打开 4173 页面即可试听。[022 听模式联调](docs/022-按需朗读.md#听模式播报及媒体摘要准备)
+听模式本机预览从 Knowledge&Community 运行 `./scripts/start-mobile-preview.ps1`，在浏览器打开 `http://127.0.0.1:443/` 即可试听。[022 听模式联调](docs/022-按需朗读.md#听模式播报及媒体摘要准备)
