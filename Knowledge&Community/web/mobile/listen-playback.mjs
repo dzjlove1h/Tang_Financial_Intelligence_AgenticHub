@@ -1,11 +1,12 @@
 import { ApiError, wait } from "./contents-api.mjs";
 
 export const mediaNotice = "该文章将使用AI摘要来解读";
-const waitLimit = 5 * 60 * 1000;
+const waitLimit = 60 * 60 * 1000;
 
 function nextDelay(index, readyAt) {
   const retryAt = Date.parse(readyAt);
-  return Math.max([1200, 2000, 3000, 5000][Math.min(index, 3)],
+  const interval = index >= 12 ? 15000 : [1200, 2000, 3000, 5000][Math.min(index, 3)];
+  return Math.max(interval,
     Number.isFinite(retryAt) ? Math.min(15000, retryAt - Date.now()) : 0);
 }
 

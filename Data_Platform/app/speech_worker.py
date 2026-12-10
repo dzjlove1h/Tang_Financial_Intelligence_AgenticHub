@@ -36,7 +36,9 @@ def claim() -> dict | None:
                WHERE coalesce(cfg.enabled,true) AND j.attempts<%s AND
                      ((j.status='queued' AND j.ready_at<=now()) OR
                       (j.status='running' AND j.lease_until<=now()))
-               ORDER BY j.background,j.ready_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED""",
+               ORDER BY j.background,NOT EXISTS (
+                   SELECT 1 FROM data.speech_provider_tasks t WHERE t.job_id=j.id AND t.cleaned_at IS NULL
+               ),j.ready_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED""",
             (MAX_ATTEMPTS,),
         )
         job = cursor.fetchone()
@@ -97,7 +99,7 @@ def clean_provider_task() -> bool:
             """SELECT t.* FROM data.speech_provider_tasks t
                JOIN data.speech_jobs j ON j.id=t.job_id
                WHERE t.cleaned_at IS NULL AND t.next_cleanup_at<=now()
-                 AND (j.status<>'running' OR j.lease_id IS DISTINCT FROM t.lease_id OR j.lease_until<=now())
+                 AND j.status IN ('succeeded','failed','revoked')
                ORDER BY t.next_cleanup_at LIMIT 1 FOR UPDATE OF t SKIP LOCKED"""
         )
         task = cursor.fetchone()
@@ -261,6 +263,12 @@ def process_one() -> bool:
     try:
         with database() as cursor:
             text = current_input(cursor, job)["body"]
+            cursor.execute(
+                """SELECT provider_url,task_id FROM data.speech_provider_tasks
+                   WHERE job_id=%s AND cleaned_at IS NULL ORDER BY next_cleanup_at""",
+                (job["id"],),
+            )
+            previous_tasks = [(row["provider_url"], row["task_id"]) for row in cursor.fetchall()]
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "speech.flac"
             duration = qwen_tts.render(
@@ -270,6 +278,7 @@ def process_one() -> bool:
                 path,
                 lambda: keep_lease(job),
                 lambda provider_url, task_id: track_provider_task(job, provider_url, task_id),
+                previous_tasks,
             )
             archive(job, path, duration)
     except Exception as error:
