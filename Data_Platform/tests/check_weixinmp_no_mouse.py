@@ -145,6 +145,15 @@ class AutomationTest(unittest.TestCase):
             self.assertEqual(a.search(ACCOUNT), (10, [(self.card, ACCOUNT)]))
         a.account_cards.assert_called_once_with("general")
 
+    def test_general_results_ignore_mini_programs_with_the_same_name(self):
+        a = self.automation
+        label = "36氪 公众号 账号描述: 原创内容"
+        official = Obj(Current=Obj(Name=label))
+        miniapp = Obj(Current=Obj(Name="36氪 小程序 账号描述: 官方小程序"))
+        a.elements = Mock(return_value=[official, miniapp])
+
+        self.assertEqual(type(a).account_cards(a, "general"), [(official, label)])
+
     def test_latest_uses_existing_url_and_closes_only_owned_tabs(self):
         a = self.automation
         profile = Obj(patterns={"value": Obj(Current=Obj(Value="?userName=gh_test"))})

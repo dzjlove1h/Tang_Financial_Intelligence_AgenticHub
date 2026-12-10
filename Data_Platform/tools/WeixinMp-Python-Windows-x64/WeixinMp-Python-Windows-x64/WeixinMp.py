@@ -32,6 +32,7 @@ WM_LBUTTONDOWN = 0x0201
 WM_LBUTTONUP = 0x0202
 MK_LBUTTON = 1
 ACCOUNT_DESCRIPTION = re.compile(r"\s+(?:账号描述|帐号描述)\s*[：:]")
+OTHER_SEARCH_RESULT = re.compile(r"\s+(?:小程序|视频号)$")
 CARD_DATE = re.compile(r"^(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日(?:\s|$)")
 ARTICLE_DATE = re.compile(r"\d{4}年\d{1,2}月\d{1,2}日(?:\s+\d{1,2}:\d{2})?")
 ARTICLE_TIME = re.compile(r"\d{4}年\d{1,2}月\d{1,2}日\s+\d{1,2}:\d{2}")
@@ -508,7 +509,9 @@ class WeixinAutomation:
 
     def account_cards(self, document):
         cards = [(button, button.Current.Name or "") for button in self.elements(document, self.types.Button)]
-        return [(button, label) for button, label in cards if ACCOUNT_DESCRIPTION.search(label)]
+        return [(button, label) for button, label in cards
+                if (description := ACCOUNT_DESCRIPTION.search(label))
+                and not OTHER_SEARCH_RESULT.search(label[:description.start()])]
 
     def submit_search(self, handle, window, field, query):
         if self.win.no_mouse:
