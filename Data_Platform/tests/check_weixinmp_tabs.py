@@ -18,6 +18,28 @@ class UiError(RuntimeError):
     pass
 
 
+class PublicationHeaderTest(unittest.TestCase):
+    def test_exact_time_comes_from_the_header_even_if_the_day_appears_first(self):
+        automation = WeixinAutomation.__new__(WeixinAutomation)
+        automation.element = SimpleNamespace(AutomationIdProperty="id")
+        automation.types = SimpleNamespace(Text="text")
+        day = SimpleNamespace(Current=SimpleNamespace(Name="2026年12月9日"))
+        minute = SimpleNamespace(Current=SimpleNamespace(Name="12:09"))
+        location = SimpleNamespace(Current=SimpleNamespace(Name="北京"))
+        automation.find = Mock(
+            side_effect=lambda doc, key, value, **options: day if value == "publish_time" else None
+        )
+        automation.elements = Mock(return_value=[day, minute, location])
+
+        document = object()
+        self.assertEqual(
+            automation.article_publication(document, with_time=True), "2026年12月9日 12:09"
+        )
+        automation.elements.return_value = []
+        self.assertIsNone(automation.article_publication(document, with_time=True))
+        self.assertEqual(automation.article_publication(document, with_time=False), "2026年12月9日")
+
+
 class TabCleanupTest(unittest.TestCase):
     def setUp(self):
         self.automation = WeixinAutomation.__new__(WeixinAutomation)

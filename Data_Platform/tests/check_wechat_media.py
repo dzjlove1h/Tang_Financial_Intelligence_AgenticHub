@@ -17,6 +17,54 @@ from scripts.wechat_media import article_media, downloadable
 
 
 class WechatMediaTests(unittest.TestCase):
+    def test_publication_precision_can_improve_independently_of_body(self):
+        from scripts.weixinmp_adapter import observation
+
+        source = {"display_name": "A", "id": "source", "config_id": "config", "run_id": "run"}
+        export = {
+            "account": "A",
+            "accountId": "gh_a",
+            "title": "post",
+            "url": "https://mp.weixin.qq.com/s/post",
+            "publishedAt": "2026-12-09",
+            "text": "此前采集的完整正文",
+        }
+        day = observation(export, "A", None)
+        shorter = observation(
+            {**export, "publishedAt": "2026年12月9日 12:09", "text": "短文"}, "A", None
+        )
+        cur = Mock()
+        content = {"id": "content", "version": 1}
+        with (
+            patch("scripts.persist_wechat_history.import_manual"),
+            patch("scripts.persist_wechat_history.save_detail") as saved,
+        ):
+            cur.fetchone.side_effect = [None, content]
+            _stage_article(cur, source, "post", {"weixinmp": day})
+            previous = {
+                "payload": saved.call_args.args[1]["payload"],
+                "media": [],
+                "published_precision": "day",
+                "body_erased_at": None,
+                "status": "active",
+                "version": 1,
+            }
+            cur.fetchone.side_effect = [previous, {**content, "version": 2}]
+            _, changed = _stage_article(cur, source, "post", {"weixinmp": shorter})
+            self.assertTrue(changed)
+            corrected = saved.call_args.args[1]["payload"]
+            self.assertEqual(corrected["body_text"], export["text"])
+            self.assertEqual(corrected["published_at"], "2026-12-09T04:09:00Z")
+            self.assertEqual(saved.call_args.kwargs["metadata"]["published_precision"], "minute")
+
+            cur.fetchone.side_effect = [
+                {**previous, "payload": corrected, "published_precision": "minute", "version": 2},
+                {**content, "version": 2},
+            ]
+            _, changed = _stage_article(cur, source, "post", {"weixinmp": day})
+            self.assertFalse(changed)
+            self.assertEqual(saved.call_count, 2)
+
     def test_media_change_gets_a_new_version_and_replay_reuses_it(self):
         row = rss_articles(
             "<rss><channel><title>A</title><item><title>post</title><link>https://mp.weixin.qq.com/s/post</link>"

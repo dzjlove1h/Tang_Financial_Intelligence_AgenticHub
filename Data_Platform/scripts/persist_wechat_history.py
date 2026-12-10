@@ -4,11 +4,13 @@ import hashlib
 import json
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, time
 from http.client import HTTPException
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import NamedTuple
 from uuid import NAMESPACE_URL, uuid5
+from zoneinfo import ZoneInfo
 
 import psycopg2
 from botocore.exceptions import BotoCoreError, ClientError
@@ -25,6 +27,7 @@ from scripts.wechat_media import downloadable
 
 BASIS = "Operator-requested local storage of followed WeChat public articles"
 OPERATOR = str(uuid5(NAMESPACE_URL, "tang-data-platform/local-wechat-archive"))
+SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 
 class ArticleObject(NamedTuple):
@@ -70,22 +73,36 @@ def enable_storage(account: str) -> None:
                 audit(cur, source["id"], None, OPERATOR, "policy_" + kind, BASIS)
 
 
+def _publication_rank(stamp: str | None, precision: str | None) -> int:
+    if not stamp:
+        return 0
+    if precision in {"day", "minute"}:
+        return 1 if precision == "day" else 2
+    # Legacy WeChat date-only exports used midnight in China.
+    return 1 if datetime.fromisoformat(stamp).astimezone(SHANGHAI).time() == time.min else 2
+
+
 def _stage_article(cur, source, key, observations):
     checked, normalized = checked_assets(source["display_name"], key, observations)
     best = max(observations.values(), key=lambda o: len(o["public_text"]))
-    item = ManualInput(
+    publication = max(
+        observations.values(),
+        key=lambda o: _publication_rank(o["published_at"], o.get("published_precision")),
+    )
+    precision = publication.get("published_precision")
+    payload = dict(
         platform="wechat",
         source_ref=source["id"],
         external_content_id=key,
         title=best["title"],
         source_url=best["article_url"],
         body_text=best["public_text"],
-        published_at=best["published_at"],
+        published_at=publication["published_at"],
         retention_basis=BASIS,
     )
-    payload = item.model_dump(mode="json")
     cur.execute(
-        """SELECT c.version,c.status,v.body_erased_at,i.payload,v.snapshot->'wechat_media' AS media
+        """SELECT c.version,c.status,v.body_erased_at,i.payload,v.snapshot->'wechat_media' AS media,
+                  v.snapshot->>'published_precision' AS published_precision
                    FROM data.contents c JOIN data.content_versions v
                    ON c.id=v.content_id AND c.version=v.version JOIN data.manual_inputs i ON i.id=v.input_id WHERE c.platform='wechat'
                    AND c.source_id=%s AND c.external_content_id=%s""",
@@ -106,9 +123,26 @@ def _stage_article(cur, source, key, observations):
         previous = prior["payload"]
         if len(previous.get("body_text") or "") >= len(payload["body_text"]):
             payload = previous
-            item = ManualInput.model_validate(payload)
     metadata = {"wechat_media": normalized}
-    existing = prior is not None and prior["payload"] == payload and prior["media"] == normalized
+    published_at = publication["published_at"]
+    if prior:
+        previous_time = prior["payload"].get("published_at")
+        previous_precision = prior.get("published_precision")
+        if _publication_rank(previous_time, previous_precision) > _publication_rank(
+            published_at, precision
+        ):
+            published_at, precision = previous_time, previous_precision
+    payload = {**payload, "published_at": published_at}
+    item = ManualInput.model_validate(payload)
+    payload = item.model_dump(mode="json")
+    if precision in {"day", "minute"}:
+        metadata["published_precision"] = precision
+    existing = (
+        prior is not None
+        and prior["payload"] == payload
+        and prior["media"] == normalized
+        and prior.get("published_precision") == metadata.get("published_precision")
+    )
     if not existing:
         attempt = uuid5(
             NAMESPACE_URL, f"wechat/{checksum(payload)}/{prior['version'] if prior else 0}"

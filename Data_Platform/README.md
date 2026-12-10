@@ -139,6 +139,8 @@ uv run --no-project --python 3.12 python -m scripts.collect_weixinmp --source-id
 
 新文章统一由本地 Windows 微信发现。采集程序从当前登录会话读取每个来源的最新一篇，保存原文链接和可读取的正文。入库时可从该链接的微信原文页补全正文或媒体。原文页不可读时保留本地导出及详情状态。正文入 PostgreSQL，快照和可下载媒体入 RustFS。批量采集使用下方命令，恢复时沿用同一个检查点目录，每次新采集使用新目录。[015 采集说明](docs/015-本地增量与对账.md#windows-微信公众号采集)
 
+采集器优先读取文章标题下的完整发布时间。后续取得更精确的时间时，入库会独立更新发布时间并保留已有正文。
+
 ```powershell
 uv run --no-project --python 3.12 python -m scripts.weixinmp_batch --checkpoint .local/weixinmp/latest
 ```

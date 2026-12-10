@@ -34,6 +34,7 @@ MK_LBUTTON = 1
 ACCOUNT_DESCRIPTION = re.compile(r"\s+(?:账号描述|帐号描述)\s*[：:]")
 CARD_DATE = re.compile(r"^(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日(?:\s|$)")
 ARTICLE_DATE = re.compile(r"\d{4}年\d{1,2}月\d{1,2}日(?:\s+\d{1,2}:\d{2})?")
+ARTICLE_TIME = re.compile(r"\d{4}年\d{1,2}月\d{1,2}日\s+\d{1,2}:\d{2}")
 PUBLIC_LINK_KEYS = {"__biz", "mid", "idx", "sn"}
 
 
@@ -617,6 +618,24 @@ class WeixinAutomation:
         return "\n".join(item.Current.Name for item in self.elements(body, self.types.Text)
                          if (item.Current.Name or "").strip()) or None
 
+    def article_publication(self, document, *, with_time):
+        matcher = ARTICLE_TIME if with_time else ARTICLE_DATE
+        for control_id in ("publish_time", "meta_content"):
+            header = self.find(document, self.element.AutomationIdProperty, control_id, visible=False)
+            if header is None:
+                continue
+            names = [unicodedata.normalize("NFKC", item.Current.Name or "").strip()
+                     for item in (header, *self.elements(header, self.types.Text))]
+            if control_id == "publish_time":
+                split_text = " ".join(dict.fromkeys(name for name in names if name))
+                precise = ARTICLE_TIME.match(split_text)
+                if precise and (precise.end() == len(split_text) or split_text[precise.end()].isspace()):
+                    return precise.group()
+            value = next((name for name in names if matcher.fullmatch(name)), None)
+            if value:
+                return value
+        return None
+
     def latest(self, query, subject):
         owned_tabs = []
         try:
@@ -718,14 +737,9 @@ class WeixinAutomation:
         except (RuntimeError, *self.ui_errors):
             pass
         text = self.wait(lambda: self.article_text(content), seconds=5)
-        published = next(
-            (
-                name.strip()
-                for name in (item.Current.Name for item in self.elements(content, self.types.Text))
-                if name and ARTICLE_DATE.fullmatch(name.strip())
-            ),
-            None,
-        )
+        published = self.wait(lambda: self.article_publication(content, with_time=True), seconds=3)
+        if not published:
+            published = self.article_publication(content, with_time=False)
         url = url or public_article_url(self.value(content))
         if not url and not text:
             raise RuntimeError("文章已打开，但未读取到链接或正文。")
