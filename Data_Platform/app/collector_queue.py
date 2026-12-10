@@ -1,0 +1,151 @@
+"""Persistent leases and attempt history for local platform collectors."""
+
+import argparse
+import json
+import sys
+from typing import Annotated, Literal
+from uuid import UUID
+
+from psycopg2.extras import Json, RealDictCursor
+from pydantic import BaseModel, Field, StringConstraints
+
+from .db import database
+
+Platform = Literal["x", "wechat", "douyin", "xiaohongshu"]
+PLATFORMS = ("x", "wechat", "douyin", "xiaohongshu")
+JOB_TIMEOUT = 900
+ATTEMPT_LIMIT = 3
+Code = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_]{1,64}$")]
+ELIGIBLE = """p.enabled AND s.business_status='active'
+    AND EXISTS (SELECT 1 FROM data.source_subscriptions sub
+                WHERE sub.source_id=s.id AND sub.is_following)"""
+
+
+class Failure(BaseModel):
+    stage: Literal["worker", "launch", "discovery", "detail", "ingestion", "archive"]
+    reason: Code
+    retryable: bool = True
+    external_id: Code | None = None
+
+
+class Completion(BaseModel):
+    job_id: UUID
+    attempt: int = Field(ge=1)
+    errors: list[Failure] = Field(default_factory=list)
+
+
+def finish_attempt(cursor: RealDictCursor, job: dict, errors: list[Failure]) -> dict:
+    """Finish a locked attempt and schedule its next retry in the same transaction."""
+    retry = any(error.retryable for error in errors) and job["attempts"] < job["attempt_limit"]
+    status = "retrying" if retry else "failed" if errors else "succeeded"
+    seconds = min(300, 5 * 2 ** min(6, job["attempts"] - 1))
+    cursor.execute(
+        """UPDATE data.collector_attempts SET status=%s,finished_at=now(),errors=%s,
+              retry_at=CASE WHEN %s THEN now()+make_interval(secs=>%s) END
+           WHERE job_id=%s AND attempt=%s""",
+        (
+            "failed" if errors else "succeeded",
+            Json([e.model_dump() for e in errors]),
+            retry,
+            seconds,
+            job["id"],
+            job["attempts"],
+        ),
+    )
+    cursor.execute(
+        """UPDATE data.collector_jobs SET status=%s,lease_until=NULL,
+           ready_at=CASE WHEN %s THEN now()+make_interval(secs=>%s) ELSE ready_at END,
+           finished_at=CASE WHEN %s THEN NULL ELSE now() END WHERE id=%s RETURNING *""",
+        (status, retry, seconds, retry, job["id"]),
+    )
+    return cursor.fetchone()
+
+
+def complete(item: Completion) -> dict | None:
+    """Accept a result only for the current lease. A duplicate result returns the saved state."""
+    with database() as cursor:
+        cursor.execute(
+            "SELECT * FROM data.collector_jobs WHERE id=%s FOR UPDATE", (str(item.job_id),)
+        )
+        job = cursor.fetchone()
+        if not job or job["attempts"] != item.attempt:
+            return None
+        if job["status"] != "running":
+            return job
+        return finish_attempt(cursor, job, item.errors)
+
+
+def claim(platforms: list[str]) -> dict | None:
+    """Expire abandoned leases, enqueue the next due source and lease one eligible job."""
+    with database() as cursor:
+        # Serialize lease selection across hosts so each platform has at most one active process.
+        cursor.execute("SELECT pg_advisory_xact_lock(731020)")
+        cursor.execute(
+            """SELECT * FROM data.collector_jobs WHERE status='running' AND lease_until<=now()
+               FOR UPDATE"""
+        )
+        for job in cursor.fetchall():
+            finish_attempt(cursor, job, [Failure(stage="worker", reason="worker_lease_expired")])
+        cursor.execute(
+            f"""WITH due AS (
+                   SELECT q.source_id FROM data.collector_schedules q
+                   JOIN data.sources s ON s.id=q.source_id JOIN data.source_accounts a ON a.id=s.account_id
+                   JOIN data.collector_platform_settings p ON p.org_id=s.org_id AND p.platform=a.platform
+                   WHERE q.enabled AND q.next_run_at<=now() AND a.platform=ANY(%s) AND {ELIGIBLE}
+                     AND NOT EXISTS(SELECT 1 FROM data.collector_jobs j WHERE j.source_id=s.id
+                                    AND j.status IN ('queued','running','retrying'))
+                   ORDER BY q.next_run_at,q.source_id LIMIT 1 FOR UPDATE OF q SKIP LOCKED
+               ), enqueued AS (
+                   INSERT INTO data.collector_jobs(source_id,operation_id,trigger)
+                   SELECT source_id,gen_random_uuid(),'scheduled' FROM due
+                   ON CONFLICT DO NOTHING RETURNING source_id
+               ) UPDATE data.collector_schedules q SET next_run_at=now()+make_interval(secs=>interval_seconds)
+                 FROM enqueued e WHERE e.source_id=q.source_id""",
+            (platforms,),
+        )
+        cursor.execute(
+            f"""SELECT j.id,j.source_id,a.platform,a.handle,coalesce(s.display_label,a.display_name) AS name
+                FROM data.collector_jobs j JOIN data.sources s ON s.id=j.source_id
+                JOIN data.source_accounts a ON a.id=s.account_id
+                JOIN data.collector_platform_settings p ON p.org_id=s.org_id AND p.platform=a.platform
+                WHERE j.status IN ('queued','retrying') AND j.ready_at<=now() AND a.platform=ANY(%s)
+                  AND {ELIGIBLE}
+                  AND NOT EXISTS(SELECT 1 FROM data.collector_jobs r JOIN data.sources rs ON rs.id=r.source_id
+                                 JOIN data.source_accounts ra ON ra.id=rs.account_id
+                                 WHERE r.status='running' AND ra.platform=a.platform)
+                ORDER BY j.ready_at,j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED""",
+            (platforms,),
+        )
+        job = cursor.fetchone()
+        if job is None:
+            return None
+        cursor.execute(
+            """UPDATE data.collector_jobs SET status='running',attempts=attempts+1,
+                   lease_until=now()+make_interval(secs=>%s) WHERE id=%s RETURNING attempts""",
+            (JOB_TIMEOUT + 60, job["id"]),
+        )
+        job["attempt"] = cursor.fetchone()["attempts"]
+        job["timeout_seconds"] = JOB_TIMEOUT
+        cursor.execute(
+            "INSERT INTO data.collector_attempts(job_id,attempt,status) VALUES (%s,%s,'running')",
+            (job["id"], job["attempt"]),
+        )
+        return job
+
+
+def main() -> None:
+    """Read a job or write its result from the trusted Compose worker."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=("claim", "complete"))
+    parser.add_argument("--platform", action="append", choices=PLATFORMS)
+    args = parser.parse_args()
+    result = (
+        claim(args.platform or list(PLATFORMS))
+        if args.command == "claim"
+        else complete(Completion.model_validate_json(sys.stdin.buffer.read()))
+    )
+    print(json.dumps(result, default=str))
+
+
+if __name__ == "__main__":
+    main()

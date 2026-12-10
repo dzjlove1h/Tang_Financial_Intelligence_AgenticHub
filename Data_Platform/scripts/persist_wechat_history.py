@@ -70,7 +70,7 @@ def enable_storage(account: str) -> None:
 
 
 def _stage_article(cur, source, key, observations):
-    _, normalized = checked_assets(source["display_name"], key, observations)
+    checked, normalized = checked_assets(source["display_name"], key, observations)
     best = max(observations.values(), key=lambda o: len(o["public_text"]))
     item = ManualInput(
         platform="wechat",
@@ -93,6 +93,8 @@ def _stage_article(cur, source, key, observations):
     prior = cur.fetchone()
     if prior and (prior["body_erased_at"] or prior["status"] != "active"):
         raise ValueError("withdrawn_article")
+    if prior and not checked:
+        normalized = prior["media"] or []
     if prior and "weixinmp" in observations:
         # A later link fetch can add attachments. Keep references from earlier observations.
         assets = {

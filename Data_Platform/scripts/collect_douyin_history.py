@@ -1,4 +1,4 @@
-"""Checkpoint public Douyin works for configured, actively followed creators."""
+"""Checkpoint public Douyin works for actively followed creators with known profiles."""
 
 import argparse
 import json
@@ -7,41 +7,41 @@ import subprocess
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import UUID
 
 from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import sync_playwright
 
 if __package__:
-    from .douyin_public import BASE, PROFILE_ID, profile_pages, read_work, work_url
+    from .douyin_public import profile_pages, read_work, work_url
+    from .douyin_sources import BASE, FOLLOWED_DOUYIN, PROFILE_ID, DouyinSource, resolve_accounts
     from .x_public_io import ROOT, write_json
 else:
-    from douyin_public import BASE, PROFILE_ID, profile_pages, read_work, work_url
+    from douyin_public import profile_pages, read_work, work_url
+    from douyin_sources import BASE, FOLLOWED_DOUYIN, PROFILE_ID, DouyinSource, resolve_accounts
     from x_public_io import ROOT, write_json
 
 
-def followed_accounts() -> set[str]:
+def followed_accounts() -> list[DouyinSource]:
     """Read active subscriptions via the running API container's existing DB connection."""
-    query = """
+    query = f"""
 import json
 from app.db import database
 with database() as cur:
-    cur.execute('''SELECT DISTINCT a.display_name FROM data.source_accounts a
-        JOIN data.sources s ON s.account_id=a.id
-        JOIN data.source_subscriptions sub ON sub.source_id=s.id
-        WHERE a.platform='douyin' AND s.business_status='active' AND sub.is_following''')
-    print(json.dumps([row['display_name'] for row in cur.fetchall()]))
+    cur.execute({FOLLOWED_DOUYIN!r})
+    print(json.dumps(cur.fetchall()))
 """
     output = subprocess.check_output(
         ["docker", "compose", "exec", "-T", "api", "python", "-"],
         input=query.encode(),
         cwd=ROOT,
     )
-    return {name.casefold() for name in json.loads(output)}
+    return resolve_accounts(json.loads(output))
 
 
-def collect(page, account: dict, folder: Path, args) -> dict:
+def collect(page, account: DouyinSource, folder: Path, args) -> dict:
     """Persist discoveries and each verified detail; failed reads can be retried."""
-    profile = account["公开主页ID"]
+    profile = account.profile_id
     if not PROFILE_ID.fullmatch(profile):
         raise ValueError("invalid_profile_id")
     path = folder / f"{profile}.json"
@@ -49,7 +49,7 @@ def collect(page, account: dict, folder: Path, args) -> dict:
         json.loads(path.read_text(encoding="utf-8"))
         if path.exists()
         else {
-            "handle": account["博主名称"],
+            "handle": account.name,
             "profile_id": profile,
             "indexes": {},
             "candidates": {},
@@ -66,7 +66,7 @@ def collect(page, account: dict, folder: Path, args) -> dict:
         if source not in row["discovered_from"]:
             row["discovered_from"].append(source)
 
-    for post_id in account.get("历史作品样本ID", []):
+    for post_id in account.sample_ids:
         discover(f"{BASE}/video/{post_id}", "initial_list")
     for url in args.post_url:
         discover(url, "cli")
@@ -128,9 +128,12 @@ def collect(page, account: dict, folder: Path, args) -> dict:
     }
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--handle", action="append", help="initial-list display name")
+    parser.add_argument("--handle", action="append", help="followed source display name")
+    parser.add_argument(
+        "--source-id", type=UUID, help="limit collection and archive to this source"
+    )
     parser.add_argument("--output", type=Path, default=ROOT / ".local/douyin-history")
     parser.add_argument(
         "--max-pages", type=int, default=5, help="profile scroll batches per creator"
@@ -147,31 +150,33 @@ def main():
     if args.max_pages < 1 or (args.max_posts is not None and args.max_posts < 1):
         parser.error("limits must be positive")
     names = {name.casefold() for name in args.handle or ()}
-    if args.post_url and len(names) != 1:
-        parser.error("--post-url requires one --handle")
+    if args.post_url and not args.source_id and len(names) != 1:
+        parser.error("--post-url requires one --handle or a --source-id")
     for url in args.post_url:
         try:
             work_url(url)
         except ValueError:
             parser.error("expected a public www.douyin.com/video/ID or /note/ID URL")
-    seed = json.loads((ROOT / "docs/初始关注文档.json").read_text(encoding="utf-8"))
-    accounts = seed["平台"]["抖音"]["账号"]
-    eligible = {
-        a["博主名称"].casefold() for a in accounts if a.get("公开主页ID")
-    } & followed_accounts()
-    if names - eligible:
-        parser.error("creator must be configured and actively followed")
     if args.archive_only and args.post_url:
         parser.error("--post-url requires a browser read")
+    accounts = [a for a in followed_accounts() if not names or a.name.casefold() in names]
+    if args.source_id:
+        accounts = [a for a in accounts if a.id == str(args.source_id)]
+    if (args.source_id and not accounts) or names - {a.name.casefold() for a in accounts}:
+        parser.error("creator needs an active Douyin follow and a known public profile")
+    if args.post_url and len({a.profile_id for a in accounts}) != 1:
+        parser.error("--post-url requires a single matching public profile")
     args.output.mkdir(parents=True, exist_ok=True)
     # A process crash releases the SQLite lock; overlapping writers cannot lose checkpoints.
     with closing(sqlite3.connect(args.output / ".writer.sqlite", timeout=0)) as guard:
         guard.execute("BEGIN IMMEDIATE")
         summary = []
         if not args.archive_only:
-            collect_selected(accounts, names, eligible, args, summary)
+            collect_selected(accounts, args, summary)
             write_json(
-                args.output / ("summary-selected.json" if names else "summary.json"), summary
+                args.output
+                / ("summary-selected.json" if names or args.source_id else "summary.json"),
+                summary,
             )
         command = [
             "docker",
@@ -195,21 +200,29 @@ def main():
         ]
         for name in args.handle or []:
             command.extend(["--handle", name])
+        if args.source_id:
+            command.extend(["--source-id", str(args.source_id)])
         raise SystemExit(subprocess.run(command, cwd=ROOT).returncode)
 
 
-def collect_selected(accounts, names, eligible, args, summary):
+def collect_selected(accounts: list[DouyinSource], args, summary: list[dict]) -> None:
+    """Collect each selected profile once while one of its selected sources is followed."""
+    if not accounts:
+        return
+    selected = {(a.id, a.profile_id) for a in accounts}
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         page = browser.new_page(timezone_id="Asia/Shanghai")
         page.set_default_timeout(20000)
         page.set_default_navigation_timeout(40000)
-        for account in accounts:
-            name = account["博主名称"].casefold()
-            if name in (names or eligible) and name in followed_accounts():
+        for profile in dict.fromkeys(a.profile_id for a in accounts):
+            for account in followed_accounts():
+                if account.profile_id != profile or (account.id, profile) not in selected:
+                    continue
                 row = collect(page, account, args.output, args)
                 summary.append(row)
-                print(f"{account['博主名称']}: {row['distinct_post_ids']} verified", flush=True)
+                print(f"{account.name}: {row['distinct_post_ids']} verified", flush=True)
+                break
         browser.close()
 
 

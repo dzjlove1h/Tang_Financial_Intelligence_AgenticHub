@@ -11,6 +11,7 @@ from playwright.sync_api import sync_playwright
 
 from scripts.collect_douyin_history import collect
 from scripts.douyin_public import BASE, merge_media, profile_pages, read_work, work_url
+from scripts.douyin_sources import DouyinSource, resolve_accounts
 
 PROFILE = "MS4wSampleAuthor"
 POST = "7603568257806732585"
@@ -98,7 +99,7 @@ class DouyinHistory(unittest.TestCase):
         )
 
     def test_resume_and_failed_refresh_preserve_verified_work(self):
-        account = {"博主名称": "作者", "公开主页ID": PROFILE, "历史作品样本ID": [POST]}
+        account = DouyinSource("source", "作者", PROFILE, (POST,))
         args = SimpleNamespace(post_url=[URL], max_pages=1, max_posts=1, resume=True)
         with (
             tempfile.TemporaryDirectory() as folder,
@@ -122,6 +123,38 @@ class DouyinHistory(unittest.TestCase):
             self.assertEqual(collect(None, account, path, args)["failed_last_read"], 1)
             state = json.loads((path / f"{PROFILE}.json").read_text(encoding="utf-8"))
             self.assertEqual(state["posts"][POST]["observations"]["douyin"]["public_text"], "原文")
+
+
+class DouyinFollowTests(unittest.TestCase):
+    def test_database_homepage_adds_a_creator_and_does_not_inherit_another_authors_samples(self):
+        source = {
+            "id": "new-source",
+            "name": "自定义名称",
+            "display_name": "钱途迷经",
+            "home_url": f"{BASE}/user/{PROFILE}/?from=share",
+            "external_account_id": None,
+            "handle": None,
+        }
+        self.assertEqual(
+            resolve_accounts([source]), [DouyinSource("new-source", "自定义名称", PROFILE)]
+        )
+        self.assertEqual(
+            resolve_accounts([{**source, "home_url": "https://example.com/user/" + PROFILE}]), []
+        )
+
+    def test_unique_legacy_name_keeps_the_initial_profile_and_samples(self):
+        source = {
+            "id": "legacy-source",
+            "name": "自定义名称",
+            "display_name": "钱途迷经",
+            "home_url": None,
+            "external_account_id": None,
+            "handle": None,
+        }
+        (legacy,) = resolve_accounts([source])
+        self.assertEqual(legacy.name, "自定义名称")
+        self.assertTrue(legacy.sample_ids)
+        self.assertEqual(resolve_accounts([source, {**source, "id": "ambiguous"}]), [])
 
 
 if __name__ == "__main__":

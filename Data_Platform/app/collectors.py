@@ -1,0 +1,219 @@
+"""Platform switches, source schedules, collection jobs and failed attempts."""
+
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Query
+from psycopg2.errors import UniqueViolation
+from pydantic import BaseModel, Field
+
+from .auth import CurrentActor
+from .collector_queue import ATTEMPT_LIMIT, ELIGIBLE, Platform
+from .db import database
+from .sources import visible_source
+
+router = APIRouter(prefix="/v1", tags=["platform collection"])
+Limit = Annotated[int, Query(ge=1, le=200)]
+
+
+class Switch(BaseModel):
+    enabled: bool
+
+
+class CollectionSchedule(Switch):
+    interval_seconds: int = Field(ge=60, le=604800)
+
+
+class Trigger(BaseModel):
+    operation_id: UUID
+
+
+@router.get("/collectors/{platform}/settings")
+def get_settings(platform: Platform, actor: CurrentActor) -> dict:
+    with database() as cursor:
+        cursor.execute(
+            "SELECT enabled FROM data.collector_platform_settings WHERE org_id=%s AND platform=%s",
+            (actor.org_id, platform),
+        )
+        row = cursor.fetchone()
+    return {"platform": platform, "enabled": bool(row and row["enabled"])}
+
+
+@router.put("/collectors/{platform}/settings")
+def configure_platform(platform: Platform, settings: Switch, actor: CurrentActor) -> dict:
+    if actor.role != "admin":
+        raise HTTPException(403, "Administrator required")
+    with database() as cursor:
+        cursor.execute(
+            """INSERT INTO data.collector_platform_settings(org_id,platform,enabled) VALUES (%s,%s,%s)
+               ON CONFLICT(org_id,platform) DO UPDATE SET enabled=excluded.enabled""",
+            (actor.org_id, platform, settings.enabled),
+        )
+    return {"platform": platform, "enabled": settings.enabled}
+
+
+@router.get("/sources/{source_id}/collection-schedule")
+def get_schedule(source_id: UUID, actor: CurrentActor) -> dict:
+    with database() as cursor:
+        visible_source(cursor, actor, source_id)
+        cursor.execute(
+            "SELECT * FROM data.collector_schedules WHERE source_id=%s", (str(source_id),)
+        )
+        return cursor.fetchone() or {
+            "source_id": source_id,
+            "enabled": False,
+            "interval_seconds": None,
+            "next_run_at": None,
+        }
+
+
+@router.put("/sources/{source_id}/collection-schedule")
+def configure_schedule(source_id: UUID, schedule: CollectionSchedule, actor: CurrentActor) -> dict:
+    with database() as cursor:
+        visible_source(cursor, actor, source_id, write=True)
+        cursor.execute(
+            """INSERT INTO data.collector_schedules(source_id,enabled,interval_seconds,next_run_at)
+               VALUES (%s,%s,%s,now()+make_interval(secs=>%s))
+               ON CONFLICT(source_id) DO UPDATE SET enabled=excluded.enabled,
+               interval_seconds=excluded.interval_seconds,
+               next_run_at=CASE WHEN (collector_schedules.enabled,collector_schedules.interval_seconds)
+                                    IS DISTINCT FROM (excluded.enabled,excluded.interval_seconds)
+                                THEN excluded.next_run_at ELSE collector_schedules.next_run_at END
+               RETURNING *""",
+            (
+                str(source_id),
+                schedule.enabled,
+                schedule.interval_seconds,
+                schedule.interval_seconds,
+            ),
+        )
+        return cursor.fetchone()
+
+
+def require_eligible(cursor, source_id: UUID) -> None:
+    cursor.execute(
+        f"""SELECT 1 FROM data.sources s JOIN data.source_accounts a ON a.id=s.account_id
+            JOIN data.collector_platform_settings p ON p.org_id=s.org_id AND p.platform=a.platform
+            WHERE s.id=%s AND {ELIGIBLE}""",
+        (str(source_id),),
+    )
+    if not cursor.fetchone():
+        raise HTTPException(
+            409, "Collection requires an enabled platform and an active followed source"
+        )
+
+
+@router.post("/sources/{source_id}/collection-jobs", status_code=202)
+def trigger_collection(source_id: UUID, request: Trigger, actor: CurrentActor) -> dict:
+    with database() as cursor:
+        visible_source(cursor, actor, source_id, write=True)
+        key = (str(source_id), str(request.operation_id))
+        cursor.execute(
+            "SELECT * FROM data.collector_jobs WHERE source_id=%s AND operation_id=%s", key
+        )
+        existing = cursor.fetchone()
+        if existing:
+            return existing
+        require_eligible(cursor, source_id)
+        cursor.execute(
+            """INSERT INTO data.collector_jobs(source_id,operation_id,trigger,attempt_limit)
+               VALUES (%s,%s,'manual',%s) ON CONFLICT DO NOTHING RETURNING *""",
+            (*key, ATTEMPT_LIMIT),
+        )
+        job = cursor.fetchone()
+        if not job:
+            raise HTTPException(409, "A collection job is already active for this source")
+        return job
+
+
+@router.get("/sources/{source_id}/collection-jobs")
+def list_jobs(source_id: UUID, actor: CurrentActor, limit: Limit = 50) -> list[dict]:
+    with database() as cursor:
+        visible_source(cursor, actor, source_id)
+        cursor.execute(
+            """SELECT * FROM data.collector_jobs WHERE source_id=%s
+               ORDER BY created_at DESC,id DESC LIMIT %s""",
+            (str(source_id), limit),
+        )
+        return cursor.fetchall()
+
+
+@router.get("/sources/{source_id}/collection-jobs/{job_id}")
+def job_details(source_id: UUID, job_id: UUID, actor: CurrentActor) -> dict:
+    with database() as cursor:
+        visible_source(cursor, actor, source_id)
+        cursor.execute(
+            "SELECT * FROM data.collector_jobs WHERE source_id=%s AND id=%s",
+            (str(source_id), str(job_id)),
+        )
+        job = cursor.fetchone()
+        if not job:
+            raise HTTPException(404, "Collection job not found")
+        cursor.execute(
+            "SELECT * FROM data.collector_attempts WHERE job_id=%s ORDER BY attempt", (str(job_id),)
+        )
+        return {**job, "attempt_history": cursor.fetchall()}
+
+
+@router.post("/sources/{source_id}/collection-jobs/{job_id}/retry", status_code=202)
+def redrive(source_id: UUID, job_id: UUID, actor: CurrentActor) -> dict:
+    try:
+        with database() as cursor:
+            visible_source(cursor, actor, source_id, write=True)
+            cursor.execute(
+                "SELECT * FROM data.collector_jobs WHERE source_id=%s AND id=%s",
+                (str(source_id), str(job_id)),
+            )
+            previous = cursor.fetchone()
+            if not previous:
+                raise HTTPException(404, "Collection job not found")
+            if previous["status"] != "failed":
+                raise HTTPException(409, "Only a failed collection job can be retried")
+            require_eligible(cursor, source_id)
+            cursor.execute(
+                """UPDATE data.collector_jobs SET status='retrying',ready_at=now(),finished_at=NULL,
+                   attempt_limit=attempts+%s WHERE id=%s AND status='failed' RETURNING *""",
+                (ATTEMPT_LIMIT, str(job_id)),
+            )
+            job = cursor.fetchone()
+            if not job:
+                raise HTTPException(409, "Collection job is no longer failed")
+            return job
+    except UniqueViolation as error:
+        raise HTTPException(409, "A collection job is already active for this source") from error
+
+
+@router.get("/collection-failures")
+def failures(
+    actor: CurrentActor,
+    platform: Platform | None = None,
+    source_id: UUID | None = None,
+    unresolved_only: bool = False,
+    limit: Limit = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[dict]:
+    """List failed attempts, including failures later resolved by another attempt."""
+    with database() as cursor:
+        cursor.execute(
+            """SELECT f.*,j.source_id,j.status AS job_status,
+                      CASE WHEN j.status='retrying' THEN j.ready_at END AS next_retry_at,
+                      a.platform,coalesce(s.display_label,a.display_name) AS display_name
+               FROM data.collector_attempts f JOIN data.collector_jobs j ON j.id=f.job_id
+               JOIN data.sources s ON s.id=j.source_id JOIN data.source_accounts a ON a.id=s.account_id
+               WHERE f.status='failed' AND s.org_id=%s AND (s.scope='organization' OR s.owner_id=%s)
+                 AND (%s::text IS NULL OR a.platform=%s) AND (%s::uuid IS NULL OR s.id=%s)
+                 AND (NOT %s OR j.status<>'succeeded')
+               ORDER BY f.finished_at DESC,f.job_id,f.attempt DESC LIMIT %s OFFSET %s""",
+            (
+                actor.org_id,
+                actor.user_id,
+                platform,
+                platform,
+                str(source_id) if source_id else None,
+                str(source_id) if source_id else None,
+                unresolved_only,
+                limit,
+                offset,
+            ),
+        )
+        return cursor.fetchall()

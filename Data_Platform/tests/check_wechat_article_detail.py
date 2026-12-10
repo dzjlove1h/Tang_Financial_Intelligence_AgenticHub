@@ -39,26 +39,22 @@ class LinkDetailTest(unittest.TestCase):
         article = observation(PAYLOAD, ACCOUNT, None)
         with patch(
             "scripts.wechat_article_detail.INDEX.fetch", side_effect=ValueError("robots_disallowed")
-        ):
+        ) as fetch:
             result = fetch_detail(article)
+        fetch.assert_called_once_with(article["article_url"])
         self.assertEqual(result["article_url"], article["article_url"])
         self.assertEqual(result["public_text"], PAYLOAD["text"])
         self.assertEqual(result["detail_error"], "robots_disallowed")
 
-    def test_matching_feed_can_complete_blocked_article(self):
+    def test_original_page_adds_media_and_keeps_desktop_text(self):
         article = observation(PAYLOAD, ACCOUNT, None)
-        matched = {**article, "public_text": "已核对正文", "assets": [{"role": "video"}]}
-        with (
-            patch(
-                "scripts.wechat_article_detail.INDEX.fetch",
-                side_effect=ValueError("robots_disallowed"),
-            ),
-            patch("scripts.wechat_article_detail._feed_detail", return_value=matched),
-        ):
+        with patch("scripts.wechat_article_detail.INDEX.fetch", return_value=HTML) as fetch:
             result = fetch_detail(article)
-        self.assertEqual(result["detail_source"], "matched_rss")
+        fetch.assert_called_once_with(article["article_url"])
+        self.assertEqual(result["detail_source"], "original_page")
         self.assertEqual(result["article_url"], article["article_url"])
-        self.assertEqual(result["assets"], matched["assets"])
+        self.assertEqual(result["public_text"], PAYLOAD["text"])
+        self.assertTrue(any(asset["role"] == "video" for asset in result["assets"]))
 
     def test_batch_keeps_discovered_link_when_detail_is_pending(self):
         source_id = "033dd381-7161-48ec-ad18-2969ab52e413"

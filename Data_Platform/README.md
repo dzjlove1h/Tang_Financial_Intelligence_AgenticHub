@@ -14,6 +14,7 @@
 | 环境版本与启动条件 | [环境盘点](docs/001-环境盘点.md) |
 | 四平台获准文件、Provider 配额与调用费用对账 | [导入接口、账单确认及运维命令](docs/011-本地Provider.md) |
 | 创建本机成员、管理信息源、读取订阅来源最新内容 | [身份及 API 示例](docs/012-信息源权限.md) |
+| 全部 HTTP 接口、采集任务、异常与摘要 | [API 接口手册](docs/008-数据中台API接口手册.md) |
 | 信息源管理页面及批量导入 | [本机工作台](http://127.0.0.1:18761/ui/) · [使用说明](docs/013-信息源工作台.md) |
 | 人工来源同步、断点续跑与补采时间窗 | [调用与本地验收](docs/014-本地内容入库.md) |
 | 对象存储、保留、导出和删除 | [操作与实测](docs/018-分层存储验收.md) |
@@ -68,6 +69,10 @@ docker compose up -d --wait
 
 API 仅监听本机，默认健康检查为 [GET /health](http://127.0.0.1:18761/health)。数据库仅在 Compose 网络内开放，密码在被 Git 忽略的本地 .env 中。使用 docker compose down 停止服务并保留命名卷。
 
+## 调度四个平台的本地采集
+
+启动 Compose 并应用迁移后，在 `Data_Platform` 目录运行 `.\.venv\Scripts\python.exe -m scripts.run_collectors`。由组织管理员开启对应平台，再设置来源的采集频率或手动提交任务。关闭平台会暂停派发该组织的新任务和重试。在已登录 Windows 微信的桌面运行公众号 worker，小红书 worker 使用本地注入的 `DP_XHS_COOKIE`。所有设置、运行历史和失败尝试都可通过 API 查询。[接口、重试和运行说明](docs/016-任务恢复.md#平台采集任务)
+
 ## 回填抖音作品文案和媒体
 
 从 `Data_Platform` 目录运行。需要正在运行的 Compose `api`、`objects`（RustFS）、已应用迁移的 PostgreSQL，以及主机 Python 3.12 或 3.13。首次准备本地浏览器环境可执行以下命令。
@@ -78,9 +83,11 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m playwright install chromium
 ```
 
-采集程序只处理[初始关注清单](docs/初始关注文档.json)中已配置公开主页 ID 且在数据库中仍有有效关注的抖音作者。程序先检查作者主页「作品」栏，再打开每个候选作品的详情页，按作品 ID 和作者主页核对文案。主页异常时，仍可处理清单里的历史作品样本以及命令行补充的公开链接。
+通过 `POST /v1/sources` 添加来源时，把 `platform` 设为 `douyin`，在 `home_url` 填写作者的 `https://www.douyin.com/user/MS4w…` 公开主页。新增来源会创建数据中台本地订阅，下次运行采集脚本时进入采集列表。暂停或取消该来源的最后一条本地订阅后，下次运行会跳过它。[请求示例和旧来源匹配规则](docs/015-本地增量与对账.md#按已关注的抖音主页采集)
 
-首次启用本机存储时，管理员在项目根目录初始化这批来源缺少的文案、原文快照、图片和视频留存策略。已有策略优先，新增策略默认关闭导出。本机这四个来源已经完成初始化。
+程序先检查作者主页「作品」栏，再打开候选作品详情页核对作品 ID 和作者主页。主页异常时，仍可处理[初始关注清单](docs/初始关注文档.json)中对应作者的历史样本或命令行补充的公开链接。
+
+首次为新来源启用本机存储时，管理员在项目根目录初始化缺少的文案、原文快照、图片和视频留存策略。可用 `--handle "博主名称"` 只处理指定名称。已有策略优先，新增策略默认关闭导出。
 
 ```powershell
 docker compose run --rm --no-deps -T -v "${PWD}:/workspace:ro" -w /workspace --entrypoint python migrate -m scripts.archive_douyin_history --enable-storage
@@ -127,7 +134,7 @@ docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api py
 uv run --no-project --python 3.12 python -m scripts.collect_weixinmp --source-id <来源UUID> --run-weixinmp
 ```
 
-该命令调用 `tools/WeixinMp-Python-Windows-x64` 内的采集程序，会操作当前登录会话中的微信窗口。每个来源读取最新一篇，保留微信原文链接。网页或匹配的订阅源提供的正文入 PostgreSQL，原始快照和可下载媒体入 RustFS。视频播放器保留引用。需要按初始清单跑全部 57 个公众号时，在同一目录运行下方命令。恢复时沿用同一个检查点目录，每次新采集使用新目录。[015 采集说明](docs/015-本地增量与对账.md#windows-微信公众号采集)
+新文章统一由本地 Windows 微信发现。采集程序从当前登录会话读取每个来源的最新一篇，保存原文链接和可读取的正文。入库时可从该链接的微信原文页补全正文或媒体。原文页不可读时保留本地导出及详情状态。正文入 PostgreSQL，快照和可下载媒体入 RustFS。批量采集使用下方命令，恢复时沿用同一个检查点目录，每次新采集使用新目录。[015 采集说明](docs/015-本地增量与对账.md#windows-微信公众号采集)
 
 ```powershell
 uv run --no-project --python 3.12 python -m scripts.weixinmp_batch --checkpoint .local/weixinmp/latest
@@ -142,17 +149,9 @@ uv run --no-project --python 3.12 python -m scripts.weixinmp_batch --checkpoint 
 单账号或批量命令可以加 `--no-mouse`。脚本用 Windows UI Automation 和微信窗口内的定向消息，微信客户端仍可能自行弹窗或切换焦点。[运行和验证](docs/015-本地增量与对账.md#不抢鼠标模式)
 首次真机抽测前 10 个公众号，全部取得原文链接，其中 4 个取得正文。
 
-## 回填微信公众号历史文章
+## 重放微信公众号历史检查点
 
-从 Data_Platform 目录运行，依赖 Compose 的应用镜像和已迁移的 PostgreSQL。程序读取当前有效关注的公众号，按名称核对 RSS 频道和公开历史索引，保留微信文章链接。可以用 `--account` 指定账号，省略时检查全部有效关注。
-
-```powershell
-docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api python -m scripts.collect_wechat_history --account "慢雾科技" --max-pages 2
-```
-
-每次每个账号默认最多读取 5 页历史记录，每页请求 20 条。重复运行会从已保存的位置继续，加 `--resume` 可跳过已检查完的窗口。要从最早一页重新核对，加 `--from-start`。本机 Docker 需要使用系统代理时，可在 `-v` 前传 `-e https_proxy=http://host.docker.internal:端口`，端口取自本机代理设置。
-
-用于重放的文章副本和采集断点保存在 `.local/wechat-history/`。全量关注报告为 `summary.json`，指定账号时为 `summary-selected.json`。报告中的 `file` 指向该名称的文章文件。`distinct_articles` 表示本地已发现的微信文章标识数，`with_public_text` 统计非空文本。判断覆盖范围时请同时查看各索引的停止原因及原文链接中的公众号标识。每篇分别记录标题、微信原文链接、来源提供的发布时间、正文和摘要。扩展已核实的 RSS 地址时编辑[公众号订阅源映射](docs/wechat-feeds.json)。[004 实测范围与字段口径](docs/004-接入可行性.md)
+从 Data_Platform 目录运行，依赖 Compose 的应用镜像、已迁移的 PostgreSQL 和 RustFS。该入口只处理 `.local/wechat-history/` 中已经保存的文章和媒体引用。可以用 `--account` 指定一个有效关注的账号，省略时处理所有仍有效关注的账号。
 
 公众号文章入 PostgreSQL 的 `data.contents`，版本和媒体引用入 `data.content_versions`。RustFS 的 `tang-content` 桶保存逐篇 JSON 快照、正文配图、封面和有文件直链的视频。`data.content_objects` 通过内容 ID、版本、对象键和 SHA-256 关联文件，首次写入后回读校验。播放器和直播预约只登记引用。此前抽验的两张图片保留在旧桶 `tang-wechat-media-local`。
 
@@ -167,6 +166,14 @@ docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api py
 ## 在已登录的 Chrome 中采集小红书笔记
 
 打开 Chrome 扩展管理页，启用开发者模式，选择「加载已解压的扩展程序」，选中 [browser/session-collector](browser/session-collector)。点击扩展图标即可开始，默认作者为扯谈艺术家。登录、续跑、导出与入库见[004 小红书浏览器采集](docs/004-小红书浏览器采集.md)。
+
+只需在终端试读一篇时，可在 Data_Platform 目录运行 `python -m scripts.probe_xiaohongshu_http`。已有获准使用的会话时，用 `--prompt-cookie` 在本机隐藏输入。[HTTP 试读与结果说明](docs/004-小红书浏览器采集.md#http-单页试读)
+
+带有效会话试读扯谈艺术家的一篇笔记已返回 HTTP 200，拿到 20 张图的地址。该篇正文排在图中，网页文字字段为空。[004 实测记录](docs/004-小红书浏览器采集.md#http-单页试读)
+
+用 `scripts.persist_xiaohongshu_history` 可将已采集的笔记和配图写入共用内容库，也可用 `--url` 在同一次运行中请求并入库。按来源及笔记 ID 去重，重跑时继续归档缺失附件。[014 小红书入库命令](docs/014-本地内容入库.md#小红书笔记入库)
+
+已有已关注的小红书来源时，可用 `--account "扯谈艺术家"` 按博主名发现并增量入库。结果含笔记标题、原文链接、内容 ID 和归档状态。[015 按博主名增量入库](docs/015-本地增量与对账.md#按小红书博主名增量入库)
 
 ## 增量测试
 

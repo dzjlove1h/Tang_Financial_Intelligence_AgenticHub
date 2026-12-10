@@ -1,0 +1,306 @@
+"""Run due platform collectors from the local host and report every attempt to PostgreSQL."""
+
+import argparse
+import json
+import logging
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PLATFORMS = ("x", "wechat", "douyin", "xiaohongshu")
+PERMANENT = {
+    "access_denied",
+    "account_not_configured",
+    "active_followed_source_does_not_match",
+    "ambiguous_source",
+    "author_identity_unverified",
+    "author_mismatch",
+    "login_required",
+    "unsupported_host",
+    "wechat_body_and_raw_storage_policies_required",
+    "weixinmp_login_required",
+    "weixinmp_account_ambiguous",
+    "weixinmp_account_not_found",
+    "douyin_source_profile_required",
+}
+log = logging.getLogger(__name__)
+
+
+def run_command(args: list[str], timeout_seconds: int) -> subprocess.CompletedProcess:
+    """Apply a bound to the process tree that owns this lease."""
+    with subprocess.Popen(
+        args,
+        cwd=ROOT,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=os.name != "nt",
+    ) as process:
+        try:
+            out, err = process.communicate(timeout=timeout_seconds)
+        except subprocess.TimeoutExpired:
+            if os.name == "nt":
+                subprocess.run(
+                    ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                    capture_output=True,
+                    check=False,
+                )
+            else:
+                os.killpg(process.pid, signal.SIGKILL)
+            process.kill()
+            process.communicate()
+            raise
+        return subprocess.CompletedProcess(args, process.returncode, out, err)
+
+
+def read_report(out: bytes) -> dict:
+    """Read only the final structured record from a collector's output."""
+    try:
+        record = json.loads(out.splitlines()[-1])
+    except (IndexError, ValueError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def failure(stage: str, reason: object, external_id: object = None) -> dict:
+    """Keep diagnostic codes and stable content IDs. Script output may contain credentials."""
+    code = reason if re.fullmatch(r"[a-zA-Z0-9_]{1,64}", str(reason or "")) else "collector_error"
+    result = {"stage": stage, "reason": code, "retryable": code not in PERMANENT}
+    if re.fullmatch(r"[a-zA-Z0-9_]{1,64}", str(external_id or "")):
+        result["external_id"] = str(external_id)
+    return result
+
+
+def command_for(job: dict, output: Path, container_name: str) -> list[str]:
+    """Map a known platform and source UUID to an existing local collector."""
+    source = job["source_id"]
+    platform = job["platform"]
+    if platform == "wechat":
+        return [
+            sys.executable,
+            "-m",
+            "scripts.collect_weixinmp",
+            "--source-id",
+            source,
+            "--run-weixinmp",
+            "--no-mouse",
+        ]
+    if platform == "douyin":
+        return [
+            sys.executable,
+            "-m",
+            "scripts.collect_douyin_history",
+            "--source-id",
+            source,
+            "--output",
+            str(output),
+            "--max-pages",
+            "1",
+            "--max-posts",
+            "5",
+            "--resume",
+        ]
+    compose = [
+        "docker",
+        "compose",
+        "run",
+        "--rm",
+        "--no-deps",
+        "-T",
+        "--name",
+        container_name,
+        "-v",
+        f"{ROOT}:/workspace:ro",
+        "-w",
+        "/workspace",
+    ]
+    if platform == "xiaohongshu":
+        return [
+            *compose,
+            "-e",
+            "DP_XHS_COOKIE",
+            "api",
+            "python",
+            "-m",
+            "scripts.persist_xiaohongshu_history",
+            "--account",
+            job["name"],
+            "--source-id",
+            source,
+        ]
+    return [
+        *compose,
+        "-v",
+        f"{output}:/history",
+        "api",
+        "python",
+        "-m",
+        "scripts.collect_x_incremental",
+        source,
+        "--output",
+        "/history",
+    ]
+
+
+def douyin_errors(output: Path, result: subprocess.CompletedProcess) -> list[dict]:
+    path = output / "summary-selected.json"
+    if not path.exists():
+        if b"creator needs an active Douyin follow" in result.stderr:
+            return [failure("discovery", "douyin_source_profile_required")]
+        return [failure("launch", "douyin_report_missing")]
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    if not rows:
+        return [failure("discovery", "douyin_source_profile_required")]
+    row = rows[0]
+    index = row["indexes"]["douyin_profile"]["result"]
+    errors = []
+    if index not in ("list_end_reported", "page_limit", "more"):
+        errors.append(failure("discovery", index))
+    if row["failed_last_read"]:
+        state = json.loads((output / row["file"]).read_text(encoding="utf-8"))
+        errors.extend(
+            failure("detail", info["result"], native_id)
+            for native_id, info in state["candidates"].items()
+            if info.get("result") not in (None, "verified")
+        )
+    archive = output / "archive-selected.json"
+    if archive.exists():
+        for receipts in json.loads(archive.read_text(encoding="utf-8")).values():
+            for item in receipts:
+                for obj in item["objects"]:
+                    if obj["status"] != "ready":
+                        errors.append(
+                            failure("archive", obj.get("reason") or obj["status"], item["post_id"])
+                        )
+                if item["media_missing"]:
+                    errors.append(failure("archive", "douyin_media_missing", item["post_id"]))
+    return errors
+
+
+def get_errors(platform: str, result: subprocess.CompletedProcess, output: Path) -> list[dict]:
+    if platform == "douyin":
+        return douyin_errors(output, result)
+    report = read_report(result.stdout)
+    if platform == "x":
+        return [
+            failure(item["stage"], item["reason"], item.get("external_id"))
+            | {"retryable": item.get("retryable", True)}
+            for item in report.get("errors", [])
+        ]
+    if platform == "wechat":
+        if report.get("error"):
+            return [failure("discovery", report["error"])]
+        errors = []
+        if report.get("detail_error") and not report.get("body_available"):
+            errors.append(failure("detail", report["detail_error"], report.get("article_id")))
+        if report.get("failures"):
+            errors.append(failure("archive", "wechat_archive_failed", report.get("article_id")))
+        return errors
+    if report.get("reason"):
+        return [failure("discovery", report["reason"])]
+    return [
+        failure(
+            "archive" if "role" in item else "detail" if "note_id" in item else "discovery",
+            item.get("state") or item.get("status"),
+            item.get("note_id"),
+        )
+        for item in (report.get("failures") or [])
+    ]
+
+
+def execute(job: dict, root: Path) -> list[dict]:
+    """Return code-based diagnostics from the real adapter run."""
+    output = root / job["source_id"]
+    platform = job["platform"]
+    name = f"dp-collect-{job['id']}-{job['attempt']}"
+    try:
+        output.mkdir(parents=True, exist_ok=True)
+        if platform == "douyin":
+            for report in ("summary-selected.json", "archive-selected.json"):
+                (output / report).unlink(missing_ok=True)
+        if platform == "wechat" and sys.platform != "win32":
+            return [failure("launch", "unsupported_host")]
+        result = run_command(command_for(job, output, name), job["timeout_seconds"])
+        errors = get_errors(platform, result, output)
+    except subprocess.TimeoutExpired:
+        if platform in ("x", "xiaohongshu"):
+            try:
+                subprocess.run(
+                    ["docker", "rm", "-f", name], capture_output=True, timeout=15, check=False
+                )
+            except (OSError, subprocess.SubprocessError):
+                log.warning("Collector container cleanup deferred for job %s", job["id"])
+        return [failure("worker", "collector_timeout")]
+    except (OSError, ValueError, KeyError, TypeError):
+        return [failure("worker", "collector_result_unavailable")]
+    if result.returncode and not errors:
+        errors = [failure("launch", f"collector_exit_{abs(result.returncode)}")]
+    return errors
+
+
+def queue(command: str, args: list[str], data: dict | None = None) -> dict | None:
+    process = subprocess.run(
+        [
+            "docker",
+            "compose",
+            "exec",
+            "-T",
+            "api",
+            "python",
+            "-m",
+            "app.collector_queue",
+            command,
+            *args,
+        ],
+        cwd=ROOT,
+        input=json.dumps(data).encode() if data else b"",
+        capture_output=True,
+        timeout=30,
+        check=True,
+    )
+    return json.loads(process.stdout)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--platform", choices=PLATFORMS, action="append")
+    parser.add_argument("--once", action="store_true", help="claim at most one task")
+    parser.add_argument("--output", type=Path, default=ROOT / ".local/collectors")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO)
+    filters = [item for platform in args.platform or PLATFORMS for item in ("--platform", platform)]
+    pending = None
+    while True:
+        try:
+            if pending is None:
+                job = queue("claim", filters)
+                if job:
+                    pending = {
+                        "job_id": job["id"],
+                        "attempt": job["attempt"],
+                        "errors": execute(job, args.output.resolve()),
+                    }
+            if pending:
+                saved = queue("complete", [], pending)
+                log.info(
+                    "Collection job %s attempt %s: %s",
+                    pending["job_id"],
+                    pending["attempt"],
+                    saved["status"] if saved else "lease replaced",
+                )
+                pending = None
+            if args.once:
+                return
+        except (OSError, subprocess.SubprocessError, ValueError) as error:
+            log.error("Collector queue unavailable: %s", type(error).__name__)
+            if args.once:
+                raise SystemExit(1) from None
+        time.sleep(5)
+
+
+if __name__ == "__main__":
+    main()
