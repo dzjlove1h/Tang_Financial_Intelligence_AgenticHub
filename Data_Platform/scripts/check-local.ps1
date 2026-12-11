@@ -7,7 +7,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $casesByFeature = @{
-    '003'='schema'; '010'='foundation'; '011'=@('budget','export','billing')
+    '003'='schema'; '008'='article-detail'; '010'='foundation'; '011'=@('budget','export','billing')
     '012'='sources'; '013'='management'; '014'='ingestion'; '015'='schedule'
     '016'=@('recovery','collectors'); '017'='ingestion'; '018'='storage'; '020'=@('summary','media')
     '021'='anchors'; '022'=@('speech','qwen-speech','listen-narration','listen-media'); '023'='references'; '025'='tools'
@@ -44,7 +44,7 @@ try {
     $env:TEST_BASE_URL = "http://127.0.0.1:$env:DP_PORT"
     $services = @('api')
     if ($selected | Where-Object { $_ -in 'schedule','recovery','references','storage' }) { $services += 'scheduler' }
-    if ($selected | Where-Object { $_ -in 'storage','speech','qwen-speech','listen-narration','listen-media','media' }) { $services += 'objects' }
+    if ($selected | Where-Object { $_ -in 'article-detail','storage','speech','qwen-speech','listen-narration','listen-media','media' }) { $services += 'objects' }
     if ($selected | Where-Object { $_ -in 'qwen-speech','listen-narration','listen-media' }) { $services += 'speech-worker' }
     if ('summary' -in $selected) { $services += 'model' }
     if ('media' -in $selected) { $services += 'media' }
