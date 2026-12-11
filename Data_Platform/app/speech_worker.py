@@ -229,13 +229,18 @@ def archive(job: dict, path: Path, duration: float) -> None:
 
 def record_failure(job: dict, error: Exception) -> None:
     revoked = isinstance(error, HTTPException)
-    retryable = not revoked and (
-        not isinstance(error, HTTPError) or error.code >= 500 or error.code in (408, 429)
+    interrupted = isinstance(error, qwen_tts.SpeechInterrupted)
+    retryable = (
+        not revoked
+        and not interrupted
+        and (not isinstance(error, HTTPError) or error.code >= 500 or error.code in (408, 429))
     )
     retry = retryable and job["attempts"] < MAX_ATTEMPTS
     status = "revoked" if revoked else "queued" if retry else "failed"
     if revoked:
         reason = "input_or_permission_changed"
+    elif interrupted:
+        reason = "speech_interrupted"
     elif isinstance(error, HTTPError):
         reason = f"tts_http_{error.code}"
     elif isinstance(error, URLError):

@@ -230,3 +230,61 @@ test("streams the first audio before completion through the mobile proxy", async
   const path = `/v1/contents/${items[0].id}/versions/1/speech/jobs/${uuid(9)}/stream`;
   assert.deepEqual(jobs, [path, `${path}?from_chunk=1`]);
 });
+
+test("switching voices clears old streamed audio before queuing the replacement", async (t) => {
+  const jobs = [uuid(21), uuid(22)];
+  const posted = [];
+  let oldClosed = false;
+  let newStream;
+  const chunk = JSON.stringify({ type: "audio", sequence: 0, sample_rate: 24000, channels: 1,
+    encoding: "pcm_s16le", audio_base64: wav.subarray(44).toString("base64") }) + "\n";
+  const upstream = createServer(async (request, response) => {
+    const path = request.url;
+    if (path.startsWith("/v1/contents?")) return response.end(JSON.stringify({ items: [items[0]] }));
+    if (path.includes("/models/")) return response.end(JSON.stringify({ default_voice: "Serena", voices: [
+      { id: "Serena", label: "温柔女声" }, { id: "Vivian", label: "明亮女声" },
+    ] }));
+    if (path.endsWith("/speech")) {
+      const data = [];
+      for await (const part of request) data.push(part);
+      posted.push(JSON.parse(Buffer.concat(data)));
+      response.writeHead(202);
+      return response.end(JSON.stringify({ job_id: jobs[posted.length - 1], status: "queued" }));
+    }
+    if (path.endsWith("/stream")) {
+      response.writeHead(200, { "Content-Type": "application/x-ndjson" });
+      response.write('{"type":"start"}\n');
+      if (path.endsWith(`${jobs[0]}/stream`)) {
+        response.once("close", () => { oldClosed = true; });
+        return response.write(chunk);
+      }
+      newStream = response;
+      return;
+    }
+    response.writeHead(404);
+    response.end();
+  }).listen(0, "127.0.0.1");
+  await once(upstream, "listening");
+  const server = createMobileServer({ upstream: `http://127.0.0.1:${upstream.address().port}` }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.close(); upstream.closeAllConnections(); upstream.close(); });
+  const browser = await chromium.launch({ args: ["--no-proxy-server"] });
+  t.after(() => browser.close());
+  const page = await browser.newPage(devices["Pixel 7"]);
+  await page.goto(`http://127.0.0.1:${server.address().port}`, { waitUntil: "domcontentloaded" });
+  await page.getByRole("button", { name: "听模式" }).click();
+  await page.getByRole("button", { name: "开始朗读" }).click();
+  const isPlaying = () => Number(document.querySelector("#listen-seek").value) > 0.1;
+  await page.waitForFunction(isPlaying);
+  const next = page.waitForResponse((response) => response.url().endsWith(`${jobs[1]}/stream`));
+  await page.locator("#listen-voice").selectOption("Vivian");
+  await next;
+  assert.equal(await page.locator("#listen-seek").inputValue(), "0");
+  assert.equal(await page.locator("#listen-toggle").textContent(), "正在准备");
+  assert.equal(posted[0].interrupt_job_id, undefined);
+  assert.equal(posted[1].interrupt_job_id, jobs[0]);
+  assert.equal(posted[1].voice, "Vivian");
+  newStream.end(chunk + '{"type":"completed","next_sequence":1}\n');
+  await page.waitForFunction(isPlaying);
+  assert.equal(oldClosed, true);
+});

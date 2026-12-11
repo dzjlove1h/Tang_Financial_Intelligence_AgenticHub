@@ -185,6 +185,8 @@ docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api py
 
 听模式接入本机 Qwen 流式接口。新的语音任务可在首段到达后开始播放，后台保留完整 FLAC 缓存。[流式播报接口与部署](docs/022-按需朗读.md#流式播报)
 
+切换音色会立即清空旧播放缓冲。新音色需要合成时，可打断当前版本的旧音色生成并优先播报。[切换音色接口与验证](docs/022-按需朗读.md#切换音色时打断生成)
+
 按改动选择实施编号。例如预算调整用 `./scripts/check-local.ps1 -Feature 011 -Case budget`，划线定位用 `./scripts/check-local.ps1 -Feature 021`。添加 `-Preview` 可先查看用例。同一提交涉及多个功能时可指定多个相关编号。[用例选择与依赖](docs/026-本地验收与联调清单.md)
 
 ## 维护检查

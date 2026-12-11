@@ -30,3 +30,4 @@ services:
       - ./app/mobile_feed.py:/srv/app/mobile_feed.py:ro
       - ./app/speech.py:/srv/app/speech.py:ro
       - ./app/speech_stream.py:/srv/app/speech_stream.py:ro
+      - ./app/qwen_tts.py:/srv/app/qwen_tts.py:ro

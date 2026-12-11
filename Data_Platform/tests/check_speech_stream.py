@@ -93,3 +93,21 @@ class SpeechStreamTest(unittest.TestCase):
                 for event in speech_stream.events(lambda: {"status": "revoked"}, job)
             ]
         self.assertEqual(out[-1], {"type": "error", "code": "speech_unavailable"})
+
+    def test_provider_cancellation_terminates_instead_of_falling_back(self):
+        base = "http://host.docker.internal:8008"
+        job = {
+            "status": "running",
+            "body": "短文",
+            "receipts": [{"provider_url": base, "task_id": uuid4()}],
+        }
+        replies = [
+            io.BytesIO(json.dumps({"text": "短文", "stream_url": "/stream"}).encode()),
+            io.BytesIO(speech_stream.line("error", status="cancelled")),
+        ]
+        with (
+            patch.dict("os.environ", {"DP_TTS_BASE_URL": base}),
+            patch.object(speech_stream, "urlopen", side_effect=replies),
+        ):
+            out = [json.loads(event) for event in speech_stream.events(lambda: job, job)]
+        self.assertEqual(out[-1], {"type": "error", "code": "speech_interrupted"})

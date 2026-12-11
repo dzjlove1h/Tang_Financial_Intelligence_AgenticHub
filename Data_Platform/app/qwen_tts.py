@@ -29,6 +29,24 @@ POLL_OUTAGE_SECONDS = 90
 LEASE_REFRESH_SECONDS = 30
 
 
+class SpeechInterrupted(Exception):
+    """Qwen stopped an in-progress generation before producing a complete WAV."""
+
+
+def provider_base() -> str:
+    base = os.getenv("DP_TTS_BASE_URL", "http://host.docker.internal:8008").rstrip("/")
+    endpoint = urlsplit(base)
+    if (
+        endpoint.scheme not in ("http", "https")
+        or not endpoint.hostname
+        or endpoint.username is not None
+        or endpoint.query
+        or endpoint.fragment
+    ):
+        raise ValueError("invalid_tts_base_url")
+    return base
+
+
 def text_chunks(text: str) -> Iterator[str]:
     """Split long input at nearby sentence boundaries without dropping text."""
     while len(text) > CHUNK_CHARACTERS:
@@ -40,9 +58,9 @@ def text_chunks(text: str) -> Iterator[str]:
         yield text
 
 
-def provider_task(base: str, task_id: str) -> dict:
+def provider_task(base: str, task_id: str, *, timeout: int = 15) -> dict:
     """Read the local provider's state for a previously submitted task."""
-    with urlopen(f"{base}/tts/tasks/{UUID(task_id).hex}", timeout=15) as response:
+    with urlopen(f"{base}/tts/tasks/{UUID(task_id).hex}", timeout=timeout) as response:
         return json.load(response)
 
 
@@ -60,11 +78,11 @@ def reusable_tasks(
             if error.code != 404:
                 raise
             continue
-        if (
-            task["status"] in ("queued", "running", "processing", "completed")
-            and task["speaker"] == voice
-            and task["language"] == LANGUAGES[language]
-        ):
+        if task["speaker"] != voice or task["language"] != LANGUAGES[language]:
+            continue
+        if task["status"] == "cancelled":
+            raise SpeechInterrupted()
+        if task["status"] in ("queued", "running", "processing", "completed"):
             if task["status"] == "completed" or task["text"] not in matches:
                 matches[task["text"]] = task_id
     return matches
@@ -75,25 +93,26 @@ def submit_chunk(
     text: str,
     language: str,
     voice: str,
-    register_task: Callable[[str, str], None],
     *,
     stream: bool = False,
+    interrupt_current: bool = False,
 ) -> str:
-    """Submit and record a resumable provider ID before polling."""
+    """Submit synthesis and return the provider ID to record before polling."""
+    payload = {"text": text, "language": LANGUAGES[language], "speaker": voice}
+    if interrupt_current:
+        payload["interrupt_current"] = True
     request = Request(
         base + ("/tts/stream" if stream else "/tts/tasks"),
-        data=json.dumps({"text": text, "language": LANGUAGES[language], "speaker": voice}).encode(),
+        data=json.dumps(payload).encode(),
         headers={"Content-Type": "application/json"},
     )
     try:
-        with urlopen(request, timeout=15) as response:
-            task_id = UUID(json.load(response)["task_id"]).hex
+        with urlopen(request, timeout=3 if interrupt_current else 15) as response:
+            return UUID(json.load(response)["task_id"]).hex
     except HTTPError as error:
-        if stream and error.code in (404, 405):
-            return submit_chunk(base, text, language, voice, register_task)
+        if stream and not interrupt_current and error.code in (404, 405):
+            return submit_chunk(base, text, language, voice)
         raise
-    register_task(base, task_id)
-    return task_id
 
 
 def fetch_chunk(
@@ -131,6 +150,8 @@ def fetch_chunk(
         last_response = time.monotonic()
         if status == "failed":
             raise RuntimeError("tts_provider_failed")
+        if status == "cancelled":
+            raise SpeechInterrupted()
         if status not in ("queued", "running", "processing"):
             raise ValueError("tts_provider_invalid_status")
         if status != "queued" and not started:
@@ -165,16 +186,7 @@ def render(
     stream: bool = False,
 ) -> float:
     """Synthesize the complete text and store one lossless, seekable FLAC."""
-    base = os.getenv("DP_TTS_BASE_URL", "http://host.docker.internal:8008").rstrip("/")
-    endpoint = urlsplit(base)
-    if (
-        endpoint.scheme not in ("http", "https")
-        or not endpoint.hostname
-        or endpoint.username is not None
-        or endpoint.query
-        or endpoint.fragment
-    ):
-        raise ValueError("invalid_tts_base_url")
+    base = provider_base()
     part = output.with_name("part.wav")
     joined = output.with_name("joined.wav")
     writer = None
@@ -185,9 +197,10 @@ def render(
             if not text_part.strip():
                 continue
             keep_lease()
-            task_id = saved.get(text_part.strip()) or submit_chunk(
-                base, text_part, language, voice, register_task, stream=stream
-            )
+            task_id = saved.get(text_part.strip())
+            if task_id is None:
+                task_id = submit_chunk(base, text_part, language, voice, stream=stream)
+                register_task(base, task_id)
             fetch_chunk(base, task_id, part, keep_lease)
             with wave.open(str(part), "rb") as reader:
                 current_format = reader.getnchannels(), reader.getsampwidth(), reader.getframerate()

@@ -221,7 +221,7 @@ export function mountListen(root, api) {
     render();
   }
 
-  async function start() {
+  async function start(interruptJobId) {
     const token = revision;
     if (startingRevision === token) return;
     startingRevision = token;
@@ -237,7 +237,7 @@ export function mountListen(root, api) {
         render();
         return;
       }
-      await playback.start(snapshot.item, { mode: snapshot.mode, voice: selectedVoice });
+      await playback.start(snapshot.item, { mode: snapshot.mode, voice: selectedVoice, interruptJobId });
     } catch (error) {
       if (revision === token && visible) {
         listNote = errorMessage(error);
@@ -299,8 +299,8 @@ export function mountListen(root, api) {
     else musicVoice = voice.value;
     const keepPlaying = ["preparing", "notice", "playing", "ready"].includes(state.phase);
     revision++;
-    playback.cancel();
-    if (keepPlaying) void start();
+    const interruptJobId = playback.cancel();
+    if (keepPlaying) void start(interruptJobId);
   });
   for (const event of ["loadedmetadata", "timeupdate", "durationchange"]) audio.addEventListener(event, renderAudio);
   seek.addEventListener("input", () => { if (!seek.disabled) playback.seek(Number(seek.value)); });
