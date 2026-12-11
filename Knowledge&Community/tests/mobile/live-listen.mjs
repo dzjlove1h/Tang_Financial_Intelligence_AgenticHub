@@ -26,30 +26,30 @@ try {
       }
       const base = `http://127.0.0.1:${server.address().port}`;
       await page.goto(base, { waitUntil: "domcontentloaded" });
-      await page.getByRole("button", { name: title, exact: true }).click();
+      await page.locator("#feed .item", { hasText: title }).first().click();
+      await page.locator("#page-article .article h1").waitFor();
       const requested = performance.now();
-      await page.getByRole("button", { name: "听原文章" }).click();
-      await page.getByText("该文章将使用AI摘要来解读", { exact: true }).waitFor();
-      const notice = performance.now();
-      await page.locator("#listen-meta").getByText(/AI 摘要/).waitFor();
-      const switchTime = performance.now() - notice;
-      assert.ok(switchTime >= 2500 && switchTime <= 4500);
-      await page.waitForFunction(() => {
-        const audio = document.querySelector("#listen-audio");
-        return !audio.paused || document.querySelector("#listen-status").textContent === "已就绪，点按播放";
-      });
-      if (await page.getByText("已就绪，点按播放").isVisible()) await page.locator("#listen-toggle").click();
-      await page.waitForFunction(() => document.querySelector("#listen-audio").currentTime > 0.2);
+      // 没有可朗读正文的内容：自动改为现场生成 AI 摘要，摘要显示后再转成语音。
+      await page.getByRole("button", { name: "听这篇文章" }).click();
+      await page.locator("#toast", { hasText: "这篇没有可朗读的正文" }).waitFor();
+      const player = page.locator("#player-sheet");
+      await player.locator(".p-summary .sum-lead").waitFor({ timeout: 60000 });
+      const summaryShown = performance.now() - requested;
+      const play = player.locator(".controls .play");
+      await page.waitForFunction(() => ["暂停", "播放"].includes(document.querySelector("#player-sheet .controls .play").getAttribute("aria-label")),
+        null, { timeout: 60000 });
+      if (await play.getAttribute("aria-label") === "播放") await play.click();
+      await page.waitForFunction(() => /^00:0[1-9]/.test(document.querySelector("#player-sheet .clock span").textContent), null, { timeout: 30000 });
       const firstPlay = performance.now() - requested;
-      await page.locator("#listen-toggle").click();
-      assert.equal(await page.locator("#listen-audio").evaluate((element) => element.paused), true);
-      await page.locator("#listen-seek").evaluate((element) => {
+      await play.click();
+      assert.equal(await play.getAttribute("aria-label"), "播放");
+      await player.locator(".seekbar").evaluate((element) => {
         element.value = "0.1";
         element.dispatchEvent(new Event("input", { bubbles: true }));
       });
-      assert.ok(await page.locator("#listen-audio").evaluate((element) => element.currentTime) < 0.25);
-      console.log(`PASS ${device} authenticated media-summary audio, three-second switch, pause and seek`);
-      console.log(`TIMING ${device} notice to summary ${Math.round(switchTime)} ms, click to playback ${Math.round(firstPlay)} ms`);
+      assert.equal(await player.locator(".clock span").first().textContent(), "00:00");
+      console.log(`PASS ${device} live AI summary shown before speech, pause and seek`);
+      console.log(`TIMING ${device} click to summary ${Math.round(summaryShown)} ms, click to playback ${Math.round(firstPlay)} ms`);
     } finally {
       await browser.close();
     }

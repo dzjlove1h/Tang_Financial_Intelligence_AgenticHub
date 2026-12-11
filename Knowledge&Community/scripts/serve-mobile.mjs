@@ -4,6 +4,8 @@ import { extname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { createBridges } from "./mobile-bridges.mjs";
+import { watchMobileSources } from "./mobile-live-reload.mjs";
 
 const appRoot = new URL("../web/mobile/", import.meta.url);
 const previewRoot = new URL("../design-preview/mobile-plaza/", import.meta.url);
@@ -36,8 +38,10 @@ async function proxyContents(request, response, upstreamUrl, authorization) {
   response.once("close", () => signal.abort());
   const streaming = upstreamUrl.pathname.endsWith("/stream");
   const accepts = streaming ? "application/x-ndjson"
-    : upstreamUrl.pathname.includes("/images/") ? "image/*" : "application/json, audio/*";
-  const audio = /\/speech\/[0-9a-f-]{36}$|^\/v1\/speech\/prompts\//i.test(upstreamUrl.pathname);
+    : upstreamUrl.pathname.includes("/images/") ? "image/*"
+    : upstreamUrl.pathname.includes("/media/") ? "image/*, video/*, audio/*" : "application/json, audio/*";
+  // 音频与 /v2 媒体（图片、视频）需要透传 Range 和长度，便于拖动播放。
+  const audio = /\/speech\/[0-9a-f-]{36}$|^\/v1\/speech\/prompts\/|^\/v2\/contents\/[0-9a-f-]{36}\/versions\/[1-9]\d*\/media\//i.test(upstreamUrl.pathname);
   const headers = { Accept: accepts };
   if (authorization) headers.Authorization = authorization;
   if (audio && /^bytes=(?:\d+-\d*|-\d+)$/.test(request.headers.range ?? "")) headers.Range = request.headers.range;
@@ -90,24 +94,42 @@ async function proxyContents(request, response, upstreamUrl, authorization) {
 }
 
 const loopbackHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i;
-const contentsPath = /^\/v1\/contents(?:\/[0-9a-f-]{36}(?:\/images\/[0-9a-f-]{36})?)?$/i;
+const contentsPath = /^\/v1\/contents(?:\/[0-9a-f-]{36}(?:\/images\/[0-9a-f-]{36})?)?$|^\/v2\/contents\/[0-9a-f-]{36}(?:\/versions\/[1-9]\d*\/media\/[0-9a-f-]{36})?$/i;
 const listeningPath = /^\/v1\/contents\/[0-9a-f-]{36}\/versions\/[1-9]\d*(?:\/processing|\/listen\/prepare|\/speech(?:\/[0-9a-f-]{36}|\/jobs\/[0-9a-f-]{36}(?:\/stream)?)?)?$/i;
 const audioPromptPath = /^\/v1\/speech\/prompts\/media-summary\/(?:Vivian|Serena|Uncle_Fu|Dylan)$/;
 
 export function createMobileServer({ upstream = "http://127.0.0.1:18761", previewToken,
-  localFeedUrl, localListenUrl, localFeedKey } = {}) {
+  localFeedUrl, localListenUrl, localFeedKey, watchFrontend = false,
+  deepseekUrl, ttsUrl = "http://127.0.0.1:8008", summaryTyping } = {}) {
   const upstreamOrigin = new URL(upstream).origin;
   const localFeed = localFeedUrl ? new URL(localFeedUrl) : null;
   const localListen = localListenUrl ? new URL(localListenUrl) : null;
   if ([localFeed, localListen].some((url) => url && (!loopbackHost.test(url.host) || !localFeedKey))) {
     throw new Error("本机信息广场联调需要本机上游地址和开发密钥。");
   }
-  return createServer(async (request, response) => {
+  const reload = watchFrontend ? watchMobileSources(appRoot, previewRoot) : null;
+  // 现场摘要读取文章时沿用信息广场的上游和鉴权；模型调用走中台 DeepSeek 接口。
+  const bridges = createBridges({
+    readContent: (path, signal) => fetch(new URL(path, localFeed?.origin ?? upstreamOrigin), {
+      signal, redirect: "error", headers: { Accept: "application/json",
+        ...((localFeed ? localFeedKey : previewToken) && { Authorization: `Bearer ${localFeed ? localFeedKey : previewToken}` }) },
+    }),
+    deepseekOrigin: new URL(deepseekUrl || upstream).origin,
+    deepseekAuthorization: previewToken && `Bearer ${previewToken}`,
+    ttsOrigin: new URL(ttsUrl).origin,
+    typing: summaryTyping,
+  });
+  const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://mobile.local");
     const path = url.pathname;
     const peer = request.socket.remoteAddress;
-    const localRequest = loopbackHost.test(request.headers.host ?? "") &&
-      ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(peer);
+    const localPeer = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(peer);
+    const localRequest = localPeer && loopbackHost.test(request.headers.host ?? "");
+    if (bridges(request, response, path, localPeer)) return;
+    if (path === "/__mobile_reload" && reload && localRequest && request.method === "GET") {
+      reload.connect(response);
+      return;
+    }
     const contentRead = contentsPath.test(path);
     const listening = listeningPath.test(path) || audioPromptPath.test(path) || path === "/v1/speech/models/qwen3-tts";
     if (contentRead || listening) {
@@ -119,9 +141,10 @@ export function createMobileServer({ upstream = "http://127.0.0.1:18761", previe
       }
       const listenList = path === "/v1/contents" && url.searchParams.get("listen") === "true";
       const localUpstream = (listening || listenList) ? localListen : localFeed;
-      if (localUpstream && !localRequest) return answer(response, 404, "not_found");
-      const localKey = localUpstream ? localFeedKey : previewToken;
-      const authorization = localRequest && localKey ? `Bearer ${localKey}` : request.headers.authorization;
+      // A tunnel can connect over loopback while preserving its public Host.
+      if (localUpstream && !localPeer) return answer(response, 404, "not_found");
+      const localKey = localUpstream ? localFeedKey : localRequest && previewToken;
+      const authorization = localKey ? `Bearer ${localKey}` : request.headers.authorization;
       await proxyContents(request, response, new URL(path + url.search, localUpstream?.origin ?? upstreamOrigin), authorization);
       return;
     }
@@ -133,7 +156,10 @@ export function createMobileServer({ upstream = "http://127.0.0.1:18761", previe
       : demoAudio ? new URL(`audio/${demoAudio[1]}`, previewRoot) : null);
     if (!file) return answer(response, 404, "not_found");
     try {
-      const content = await readFile(file);
+      let content = await readFile(file);
+      if (path === "/" && reload && localRequest) {
+        content = Buffer.from(content.toString().replace("<html ", "<html data-mobile-live-reload "));
+      }
       response.writeHead(200, {
         "Content-Type": types[extname(file.pathname)],
         "Content-Length": content.length,
@@ -146,6 +172,8 @@ export function createMobileServer({ upstream = "http://127.0.0.1:18761", previe
       answer(response, 500, "file_unavailable");
     }
   });
+  if (reload) server.once("close", () => reload.close());
+  return server;
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
@@ -157,8 +185,11 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   if ((previewToken || localFeedUrl || localListenUrl) && !["127.0.0.1", "::1"].includes(host)) {
     throw new Error("本机联调只能在本机监听。");
   }
+  const watchFrontend = ["127.0.0.1", "::1", "localhost"].includes(host) && process.env.MOBILE_LIVE_RELOAD !== "0";
   createMobileServer({ upstream: process.env.DATA_PLATFORM_URL, previewToken, localFeedUrl, localListenUrl,
-    localFeedKey: process.env.DP_MOBILE_FEED_KEY?.trim() }).listen(port, host, () => {
-    console.log(`信息广场 http://${host}:${port}`);
+    localFeedKey: process.env.DP_MOBILE_FEED_KEY?.trim(), watchFrontend,
+    deepseekUrl: process.env.MOBILE_DEEPSEEK_URL, ttsUrl: process.env.MOBILE_TTS_URL }).listen(port, host, () => {
+    const deepseek = new URL(process.env.MOBILE_DEEPSEEK_URL || process.env.DATA_PLATFORM_URL || "http://127.0.0.1:18761").origin;
+    console.log(`信息广场 http://${host}:${port}${watchFrontend ? " · 热更新已启用" : ""} · AI 摘要走 ${deepseek}`);
   });
 }

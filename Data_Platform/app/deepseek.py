@@ -1,4 +1,8 @@
-"""Member-authenticated access to the official DeepSeek text API."""
+"""Access to the official DeepSeek text API.
+
+Member permissions are not implemented yet, so these endpoints currently
+require no member token. The API port is published on loopback only.
+"""
 
 import json
 import os
@@ -10,7 +14,6 @@ from urllib.request import Request, urlopen
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .auth import CurrentActor
 
 router = APIRouter(prefix="/v1/deepseek", tags=["deepseek"])
 ORIGIN = "https://api.deepseek.com"
@@ -126,7 +129,7 @@ def request_deepseek(path: str, payload: dict | None = None) -> dict:
 
 
 @router.get("/models")
-def list_models(_actor: CurrentActor) -> ModelList:
+def list_models() -> ModelList:
     """List the supported models available to the configured DeepSeek account."""
     data = request_deepseek("/models").get("data")
     if not isinstance(data, list):
@@ -141,7 +144,7 @@ def list_models(_actor: CurrentActor) -> ModelList:
 
 
 @router.post("/chat/completions")
-def chat_completion(request: ChatRequest, _actor: CurrentActor) -> ChatCompletion:
+def chat_completion(request: ChatRequest) -> ChatCompletion:
     """Return one text completion with its token usage."""
     payload = request.model_dump(exclude={"thinking"})
     payload["thinking"] = {"type": "enabled" if request.thinking else "disabled"}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { createServer } from "node:http";
+import { createServer, request } from "node:http";
 import test from "node:test";
 import { createMobileServer } from "../../scripts/serve-mobile.mjs";
 
@@ -21,7 +21,13 @@ test("01 serves the mobile entry and forwards only authorized content reads", as
   const base = `http://127.0.0.1:${server.address().port}`;
   const entry = await fetch(base);
   const html = await entry.text();
-  assert.match(html, /<h1[^>]*>信息广场<\/h1>/);
+  // 新版只保留「领宽科技」字样，不再显示页面大标题。
+  assert.match(html, /<span class="wordmark">.*领宽科技<\/span>/);
+  assert.doesNotMatch(html, /<h1[^>]*>信息广场<\/h1>/);
+  assert.match(html, /<script type="module" src="\/mobile\/app\.mjs"><\/script>/);
+  for (const module of ["app.mjs", "feed.mjs", "article.mjs", "player.mjs", "summary.mjs", "audio-engine.mjs"]) {
+    assert.equal((await fetch(`${base}/mobile/${module}`)).status, 200, module);
+  }
   assert.doesNotMatch(html, /成员令牌|切换成员/);
   assert.equal((await fetch(`${base}/mobile-theme.css`)).status, 200);
 
@@ -49,7 +55,7 @@ test("01 serves the mobile entry and forwards only authorized content reads", as
   ]);
 });
 
-test("02 sends authenticated speech requests to the main API while keeping the local feed read-only", async (t) => {
+test("02 sends authenticated speech and summary requests to the main API while keeping the local feed read-only", async (t) => {
   const id = "13b0c0b0-0900-4100-8100-111111111111";
   const path = `/v1/contents/${id}/versions/1/speech`;
   const visits = [];
@@ -79,6 +85,12 @@ test("02 sends authenticated speech requests to the main API while keeping the l
   const submit = await fetch(base + path, { method: "POST", body: data, headers: { "Content-Type": "application/json" } });
   assert.equal(submit.status, 202);
   assert.equal(submit.headers.get("x-request-id"), "listen");
+  const processing = path.replace(/\/speech$/, "/processing");
+  const generation = JSON.stringify({ operation_id: id });
+  assert.equal((await fetch(base + processing)).status, 200);
+  assert.equal((await fetch(`${base}${processing}?refresh=true`, {
+    method: "POST", body: generation, headers: { "Content-Type": "application/json" },
+  })).status, 202);
   const media = await fetch(`${base}${path}/${id}`);
   assert.equal(media.headers.get("content-type"), "audio/flac");
   assert.equal(await media.text(), "fLaC");
@@ -90,6 +102,92 @@ test("02 sends authenticated speech requests to the main API while keeping the l
     ["GET", "/v1/contents?limit=20", "Bearer read"],
     ["GET", "/v1/contents?listen=true", "Bearer member", ""],
     ["POST", path, "Bearer member", data],
+    ["GET", processing, "Bearer member", ""],
+    ["POST", `${processing}?refresh=true`, "Bearer member", generation],
     ["GET", `${path}/${id}`, "Bearer member", ""],
+  ]);
+});
+
+test("03 serves all mobile content and listening routes through a local tunnel without browser credentials", async (t) => {
+  const visits = [];
+  async function start(handler) {
+    const server = handler.listen(0, "127.0.0.1");
+    t.after(() => server.close());
+    await once(server, "listening");
+    return `http://127.0.0.1:${server.address().port}`;
+  }
+  function upstream(name) {
+    return createServer((req, res) => {
+      visits.push([name, req.method, req.url, req.headers.authorization]);
+      req.resume();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end("{}");
+    });
+  }
+  const [localFeedUrl, localListenUrl] = await Promise.all([
+    start(upstream("feed")), start(upstream("listen")),
+  ]);
+  const base = await start(createMobileServer({ localFeedUrl, localListenUrl, localFeedKey: "internal-key" }));
+  const id = "13b0c0b0-0900-4100-8100-111111111111";
+  const version = `/v1/contents/${id}/versions/1`;
+  const routes = [
+    ["feed", "GET", "/v1/contents?limit=20"],
+    ["feed", "GET", `/v1/contents/${id}`],
+    ["feed", "GET", `/v1/contents/${id}/images/${id}`],
+    ["listen", "GET", "/v1/contents?listen=true"],
+    ["listen", "GET", "/v1/speech/models/qwen3-tts"],
+    ["listen", "GET", `${version}/processing`],
+    ["listen", "POST", `${version}/processing?refresh=true`],
+    ["listen", "POST", `${version}/listen/prepare`],
+    ["listen", "POST", `${version}/speech`],
+    ["listen", "GET", `${version}/speech/${id}`],
+  ];
+  for (const [, method, path] of routes) {
+    const status = await new Promise((resolve, reject) => {
+      const headers = { Host: "mobile-tunnel.invalid" };
+      const body = method === "POST" ? "{}" : undefined;
+      if (body) headers["Content-Type"] = "application/json";
+      const req = request(base + path, { method, headers }, (res) => {
+        res.resume();
+        res.on("end", () => resolve(res.statusCode));
+      });
+      req.on("error", reject);
+      req.end(body);
+    });
+    assert.equal(status, 200, `${method} ${path}`);
+  }
+  assert.deepEqual(visits, routes.map((route) => [...route, "Bearer internal-key"]));
+});
+
+test("04 forwards v2 article blocks and media with Range through the same upstream", async (t) => {
+  const visits = [];
+  const upstream = createServer((request, response) => {
+    visits.push([request.method, request.url, request.headers.authorization, request.headers.range]);
+    const media = request.url.includes("/media/");
+    response.writeHead(media ? 206 : 200, media
+      ? { "Content-Type": "video/mp4", "Content-Range": "bytes 0-3/10", "Content-Length": "4", "Accept-Ranges": "bytes" }
+      : { "Content-Type": "application/json" });
+    response.end(media ? "mp4!" : '{"content_blocks":[]}');
+  }).listen(0, "127.0.0.1");
+  t.after(() => upstream.close());
+  await once(upstream, "listening");
+  const server = createMobileServer({ upstream: `http://127.0.0.1:${upstream.address().port}`, previewToken: "member" })
+    .listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await once(server, "listening");
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const id = "13b0c0b0-0900-4100-8100-111111111111";
+  const detail = await fetch(`${base}/v2/contents/${id}`);
+  assert.equal(detail.status, 200);
+  assert.deepEqual(await detail.json(), { content_blocks: [] });
+  const media = await fetch(`${base}/v2/contents/${id}/versions/2/media/${id}`, { headers: { Range: "bytes=0-3" } });
+  assert.equal(media.status, 206);
+  assert.equal(media.headers.get("content-range"), "bytes 0-3/10");
+  assert.equal(await media.text(), "mp4!");
+  assert.equal((await fetch(`${base}/v2/contents/${id}/versions/2/media/not-a-uuid`)).status, 404);
+  assert.equal((await fetch(`${base}/v2/contents/${id}`, { method: "POST" })).status, 405);
+  assert.deepEqual(visits, [
+    ["GET", `/v2/contents/${id}`, "Bearer member", undefined],
+    ["GET", `/v2/contents/${id}/versions/2/media/${id}`, "Bearer member", "bytes=0-3"],
   ]);
 });
