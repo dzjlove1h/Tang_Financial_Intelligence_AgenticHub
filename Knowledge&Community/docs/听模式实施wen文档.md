@@ -113,3 +113,8 @@
 3. 短暂断线时，中台和播放器按已收到的分段序号续读。旧任务或流持续不可用时继续读取同一任务的归档，按已播放秒数接续。切换时清理旧音频和订阅，合成在后台继续并写入缓存。
 4. 增量验证从 Knowledge&Community 运行 `node --test --test-name-pattern 'streams the first audio' tests/mobile/listen-browser.test.mjs`。设置 `MOBILE_PLAYWRIGHT` 指向本机 Playwright 依赖。模拟测试让首段提前到达并保留连接，确认完整音频尚未交付时播放已开始。
 5. 2026-12-11，在 Pixel 7 Chromium 配置使用真实文章。Vivian 摘要约 3.6 秒首播，Serena 原文约 3.1 秒首播，两次开始播放时后台均为 `running`。摘要最终归档 70.68 秒。另在本机入口用 iPhone 13 Chromium 配置验证《当 AI 开始研究数学，₿TC 还安全吗？》的明亮女声摘要可直接从缓存播放。 [平台流式接口](../../Data_Platform/docs/022-按需朗读.md#流式播报)
+
+## 10 切换音色时停止旧播报
+
+1. 切换音色时立即停止旧播放器、断开旧语音流并清空缓冲。新音色有缓存时直接播放。
+2. 新音色需合成时，将旧播报的任务 ID 随请求发送给中台。中台确认旧任务仍在生成后，向本地 Qwen 优先提交新音色。新音色首段到达后进入播放。旧任务在片段边界结束，旧流收到 `speech_interrupted`。[平台切换音色接口](../../Data_Platform/docs/022-按需朗读.md#切换音色时打断生成)

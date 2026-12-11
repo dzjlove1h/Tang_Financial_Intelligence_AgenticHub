@@ -14,8 +14,8 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
-from . import object_store, speech_stream
-from .auth import CurrentActor
+from . import object_store, qwen_tts, speech_stream
+from .auth import Actor, CurrentActor
 from .contents import VISIBILITY
 from .db import database
 from .qwen_tts import MODEL
@@ -80,6 +80,7 @@ class SpeechRequest(BaseModel):
     text_source: TextSource = "article"
     format: NarrationFormat = "plain"
     regenerate: bool = False
+    interrupt_job_id: UUID | None = None
 
 
 class ModelSwitch(BaseModel):
@@ -207,7 +208,68 @@ def enqueue(
            RETURNING id AS job_id,status""",
         (actor.org_id, actor.user_id, *key, digest, background),
     )
-    return cursor.fetchone()
+    job = cursor.fetchone()
+    if request.interrupt_job_id is not None and not background and job["status"] == "queued":
+        interrupt_for_switch(
+            cursor, content_id, version, request, voice, actor, job["job_id"], policy["body"]
+        )
+    return job
+
+
+def interrupt_for_switch(
+    cursor,
+    content_id: UUID,
+    version: int,
+    request: SpeechRequest,
+    voice: str,
+    actor: Actor,
+    job_id: str,
+    body: str,
+) -> None:
+    """Start an uncached switch ahead of the worker waiting for the previous voice."""
+    base = qwen_tts.provider_base()
+    cursor.execute(
+        """SELECT t.task_id FROM data.speech_jobs old
+           JOIN data.speech_provider_tasks t ON t.job_id=old.id
+           WHERE old.id=%s AND old.org_id=%s AND old.user_id=%s
+             AND old.content_id=%s AND old.version=%s AND old.voice<>%s
+             AND old.status IN ('queued','running')
+             AND t.provider_url=%s AND t.cleaned_at IS NULL
+             AND NOT EXISTS (SELECT 1 FROM data.speech_provider_tasks new
+                             WHERE new.job_id=%s AND new.cleaned_at IS NULL)
+           ORDER BY t.next_cleanup_at DESC LIMIT 1""",
+        (
+            str(request.interrupt_job_id),
+            actor.org_id,
+            actor.user_id,
+            str(content_id),
+            version,
+            voice,
+            base,
+            job_id,
+        ),
+    )
+    previous = cursor.fetchone()
+    if previous is None:
+        return
+    try:
+        if qwen_tts.provider_task(base, previous["task_id"], timeout=2)["status"] not in (
+            "running",
+            "processing",
+        ):
+            return
+        first = next(part for part in qwen_tts.text_chunks(body) if part.strip())
+        task_id = qwen_tts.submit_chunk(
+            base, first, request.language, voice, stream=True, interrupt_current=True
+        )
+    except (OSError, ValueError, KeyError):
+        # A failed priority dispatch leaves this job available to the ordinary worker.
+        return
+    cursor.execute(
+        """INSERT INTO data.speech_provider_tasks(provider_url,task_id,job_id,lease_id)
+           VALUES (%s,%s,%s,%s)""",
+        (base, task_id, job_id, str(uuid4())),
+    )
 
 
 @router.post("/{content_id}/versions/{version}/speech", responses={202: {"description": "Queued"}})

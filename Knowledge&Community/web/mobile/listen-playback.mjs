@@ -43,6 +43,7 @@ export function createListenPlayback({ audio, api, changed, ended, delay = wait,
   let effective = "article";
   let context;
   let live;
+  let jobId;
 
   function unlock() {
     const AudioContext = globalThis.AudioContext || globalThis.webkitAudioContext;
@@ -82,11 +83,14 @@ export function createListenPlayback({ audio, api, changed, ended, delay = wait,
   }
 
   function cancel() {
+    const previousJobId = jobId;
+    jobId = undefined;
     session?.abort();
     session = undefined;
     phase = "idle";
     release();
     publish("idle");
+    return previousJobId;
   }
 
   async function attach(blob, signal) {
@@ -150,7 +154,9 @@ export function createListenPlayback({ audio, api, changed, ended, delay = wait,
     if (submitted.job_id) {
       const deadline = now() + waitLimit;
       for (let index = 0; !result.playback_url; index++) {
-        if (result.status === "failed") throw new ApiError(503, { kind: "speech_failed" });
+        if (result.status === "failed") {
+          throw new ApiError(503, { kind: result.error_code === "speech_interrupted" ? "speech_interrupted" : "speech_failed" });
+        }
         if (result.status === "revoked") throw new ApiError(404, { kind: "speech_unavailable" });
         if (!["queued", "running"].includes(result.status)) throw new ApiError(502, { kind: "invalid_voice_job" });
         if (now() >= deadline) throw new ApiError(0, { kind: "still_waiting" });
@@ -239,7 +245,7 @@ export function createListenPlayback({ audio, api, changed, ended, delay = wait,
     ended();
   }
 
-  async function start(item, { mode, voice }) {
+  async function start(item, { mode, voice, interruptJobId }) {
     cancel();
     if (mode !== "plaza") unlock();
     const current = new AbortController();
@@ -272,18 +278,23 @@ export function createListenPlayback({ audio, api, changed, ended, delay = wait,
           await notice(voice, signal, separate);
           notified = true;
         };
-        let result = await api.submit(item, { source, format, voice }, signal);
+        let result = await api.submit(item, { source, format, voice, ...(interruptJobId && { interruptJobId }) }, signal);
         signal.throwIfAborted();
         if (result.job_id) {
+          jobId = result.job_id;
           publish("preparing", "正在生成语音");
           if (context) {
             result = await consume(item, result, signal, () => announce(true));
-            if (result.done) return;
+            if (result.done) {
+              if (!signal.aborted) jobId = undefined;
+              return;
+            }
             if (result.error) throw result.error;
           }
         }
         clip = await resolveSpeech(item, result, signal);
         signal.throwIfAborted();
+        jobId = undefined;
         if (live) {
           const position = live.timing().currentTime;
           const paused = phase === "paused" || phase === "ready";
@@ -308,9 +319,11 @@ export function createListenPlayback({ audio, api, changed, ended, delay = wait,
       await play(signal);
     } catch (error) {
       if (signal.aborted) return;
+      jobId = undefined;
       const message = error.kind === "still_waiting" ? "仍在准备语音，可稍后重试或跳过。"
-        : [403, 404, 409].includes(error.status) ? "当前内容暂不可朗读。"
-          : "语音准备失败，请重试。";
+        : error.kind === "speech_interrupted" ? "语音生成已打断，可重新朗读。"
+          : [403, 404, 409].includes(error.status) ? "当前内容暂不可朗读。"
+            : "语音准备失败，请重试。";
       publish("failed", message, error);
       release();
       current.abort();

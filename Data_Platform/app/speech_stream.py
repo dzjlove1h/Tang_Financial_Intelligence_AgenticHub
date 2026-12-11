@@ -39,9 +39,14 @@ def events(read_job: Callable[[], dict], first: dict, from_chunk: int = 0) -> It
             yield line("asset", playback_url=status["playback_url"])
             return
         if status["status"] not in ("queued", "running"):
+            error = status.get("error_code")
             yield line(
                 "error",
-                code="speech_unavailable" if status["status"] == "revoked" else "speech_failed",
+                code="speech_unavailable"
+                if status["status"] == "revoked"
+                else "speech_interrupted"
+                if error == "speech_interrupted"
+                else "speech_failed",
             )
             return
 
@@ -101,6 +106,9 @@ def events(read_job: Callable[[], dict], first: dict, from_chunk: int = 0) -> It
                             part_index += 1
                             offset = 0
                             break
+                        elif kind == "error" and event.get("status") == "cancelled":
+                            yield line("error", code="speech_interrupted")
+                            return
                         elif kind != "start":
                             yield line("fallback")
                             return
