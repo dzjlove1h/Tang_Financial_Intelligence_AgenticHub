@@ -1,4 +1,5 @@
 import { ApiError, wait } from "./contents-api.mjs";
+import { createStreamAudio, speechEvents } from "./listen-stream.mjs";
 
 export const mediaNotice = "该文章将使用AI摘要来解读";
 const waitLimit = 60 * 60 * 1000;
@@ -37,8 +38,22 @@ export function createListenPlayback({ audio, api, changed, ended, delay = wait,
   let session;
   let objectUrl;
   let promptAudio;
+  let promptUrl;
   let phase = "idle";
   let effective = "article";
+  let context;
+  let live;
+
+  function unlock() {
+    const AudioContext = globalThis.AudioContext || globalThis.webkitAudioContext;
+    if (!api.stream || !AudioContext) return;
+    try {
+      context ??= new AudioContext();
+      if (context.state !== "running") void context.resume().catch(() => {});
+    } catch {
+      context = undefined;
+    }
+  }
 
   function publish(next, message = "", error = null) {
     phase = next;
@@ -46,6 +61,8 @@ export function createListenPlayback({ audio, api, changed, ended, delay = wait,
   }
 
   function release() {
+    live?.pause();
+    live = undefined;
     releasePrompt();
     audio.pause();
     audio.removeAttribute("src");
@@ -60,6 +77,8 @@ export function createListenPlayback({ audio, api, changed, ended, delay = wait,
     promptAudio.removeAttribute("src");
     promptAudio.load();
     promptAudio = null;
+    if (promptUrl) URL.revokeObjectURL(promptUrl);
+    promptUrl = undefined;
   }
 
   function cancel() {
@@ -88,6 +107,15 @@ export function createListenPlayback({ audio, api, changed, ended, delay = wait,
 
   async function play(signal) {
     try {
+      if (live) {
+        if (context.state !== "running") {
+          publish("ready", "已就绪，点按播放");
+          return;
+        }
+        publish("playing");
+        live.play();
+        return;
+      }
       await audio.play();
       if (!signal.aborted) publish("playing");
     } catch (error) {
@@ -99,30 +127,27 @@ export function createListenPlayback({ audio, api, changed, ended, delay = wait,
 
   async function versionReady(item, signal) {
     if (item.listen?.mode === "article") return false;
-    let info = (await api.version(item, signal)).listen;
-    if (info?.preview_prepare) info = (await api.prepare(item, signal)).listen;
+    let record = await api.version(item, signal);
+    if (record.listen?.preview_prepare) record = await api.prepare(item, signal);
     const deadline = now() + waitLimit;
     for (let index = 0; ; index++) {
       signal.throwIfAborted();
+      const info = record.listen;
       if (info?.mode === "article") return false;
       if (info?.mode === "unavailable") throw new ApiError(404, { kind: "speech_unavailable" });
-      if (info?.mode === "summary_fallback" && info.fallback_ready) return true;
+      if (info?.mode === "summary_fallback" && (info.fallback_ready
+        || context && (record.summary_status === "succeeded" || record.summary_preview))) return true;
       if (now() >= deadline) throw new ApiError(0, { kind: "still_waiting" });
-      if (info?.mode === "summary_fallback") {
-        publish("preparing", "正在准备 AI 摘要");
-        await delay(nextDelay(index), signal);
-      }
-      info = (await api.version(item, signal)).listen;
       if (!info?.mode) throw new ApiError(404, { kind: "speech_unavailable" });
+      publish("preparing", "正在准备 AI 摘要");
+      await delay(nextDelay(index), signal);
+      record = await api.version(item, signal);
     }
   }
 
-  async function resolveSpeech(item, options, signal) {
-    const submitted = await api.submit(item, options, signal);
-    signal.throwIfAborted();
+  async function resolveSpeech(item, submitted, signal) {
     let result = submitted;
     if (submitted.job_id) {
-      publish("preparing", "正在生成语音");
       const deadline = now() + waitLimit;
       for (let index = 0; !result.playback_url; index++) {
         if (result.status === "failed") throw new ApiError(503, { kind: "speech_failed" });
@@ -134,12 +159,89 @@ export function createListenPlayback({ audio, api, changed, ended, delay = wait,
         signal.throwIfAborted();
       }
     }
-    publish("preparing", "正在加载音频");
+    if (!live) publish("preparing", "正在加载音频");
     return api.asset(item, result.playback_url, signal);
+  }
+
+  async function notice(voice, signal, separate) {
+    const clip = await api.prompt(voice, signal);
+    signal.throwIfAborted();
+    if (separate) {
+      promptAudio = createPromptAudio();
+      promptAudio.preload = "auto";
+      promptAudio.src = typeof clip === "string" ? clip : (promptUrl = URL.createObjectURL(clip));
+      await waitForAudio(promptAudio, signal);
+    } else {
+      await attach(clip, signal);
+    }
+    signal.throwIfAborted();
+    publish("notice", mediaNotice);
+    void (promptAudio || audio).play().catch(() => {});
+    await delay(3000, signal);
+    signal.throwIfAborted();
+    effective = "summary";
+    releasePrompt();
+  }
+
+  async function consume(item, job, signal, onFirstAudio) {
+    const deadline = now() + waitLimit;
+    let nextChunk = 0;
+    for (let attempt = 0; attempt < 3 && now() < deadline; attempt++) {
+      const request = new AbortController();
+      const cancel = () => request.abort(signal.reason);
+      const timeout = setTimeout(() => request.abort(), deadline - now());
+      signal.addEventListener("abort", cancel, { once: true });
+      try {
+        signal.throwIfAborted();
+        const stream = await api.stream(item, job.job_id, request.signal, nextChunk);
+        for await (const event of speechEvents(stream)) {
+          signal.throwIfAborted();
+          if (event.type === "audio") {
+            const first = nextChunk === 0;
+            if (event.sequence !== nextChunk) throw new Error("Unexpected speech sequence");
+            live ??= createStreamAudio(context, finish);
+            live.append(event);
+            nextChunk++;
+            attempt = 0;
+            if (!first) continue;
+            await onFirstAudio().catch((error) => {
+              throw new ApiError(error.status || 502, { kind: "speech_prompt_failed" });
+            });
+            signal.throwIfAborted();
+            publish("ready");
+            await play(signal);
+          } else if (event.type === "completed" && live && event.next_sequence === nextChunk) {
+            live.complete();
+            return { done: true };
+          } else if (event.type === "asset") {
+            return { playback_url: event.playback_url };
+          } else if (event.type === "error") {
+            return { error: new ApiError(event.code === "speech_unavailable" ? 404 : 503, { kind: event.code }) };
+          } else if (event.type === "fallback") {
+            return job;
+          }
+        }
+      } catch (error) {
+        if (signal.aborted || error.kind === "speech_prompt_failed" || [401, 403].includes(error.status)) throw error;
+        if ([404, 405].includes(error.status)) return job;
+      } finally {
+        clearTimeout(timeout);
+        signal.removeEventListener("abort", cancel);
+        request.abort();
+      }
+      if (attempt < 2 && now() < deadline) await delay(450, signal);
+    }
+    return job;
+  }
+
+  function finish() {
+    publish("finished");
+    ended();
   }
 
   async function start(item, { mode, voice }) {
     cancel();
+    if (mode !== "plaza") unlock();
     const current = new AbortController();
     session = current;
     const { signal } = current;
@@ -164,32 +266,41 @@ export function createListenPlayback({ audio, api, changed, ended, delay = wait,
           signal.throwIfAborted();
           if (info?.ready_voices?.includes(voice)) format = "with_intro";
         }
-        if (fallback) {
-          const [notice, summary] = await Promise.all([
-            api.prompt(voice, signal),
-            resolveSpeech(item, { source, format, voice }, signal),
-          ]);
-          signal.throwIfAborted();
-          if (api.directMedia) {
-            await attach(summary, signal);
-            promptAudio = createPromptAudio();
-            promptAudio.preload = "auto";
-            promptAudio.src = notice;
-            await waitForAudio(promptAudio, signal);
-          } else {
-            await attach(notice, signal);
+        let notified = false;
+        const announce = async (separate) => {
+          if (!fallback || notified) return;
+          await notice(voice, signal, separate);
+          notified = true;
+        };
+        let result = await api.submit(item, { source, format, voice }, signal);
+        signal.throwIfAborted();
+        if (result.job_id) {
+          publish("preparing", "正在生成语音");
+          if (context) {
+            result = await consume(item, result, signal, () => announce(true));
+            if (result.done) return;
+            if (result.error) throw result.error;
           }
-          signal.throwIfAborted();
-          publish("notice", mediaNotice);
-          void (promptAudio || audio).play().catch(() => {});
-          await delay(3000, signal);
-          signal.throwIfAborted();
-          effective = "summary";
-          if (api.directMedia) releasePrompt();
-          else clip = summary;
-        } else {
-          clip = await resolveSpeech(item, { source, format, voice }, signal);
         }
+        clip = await resolveSpeech(item, result, signal);
+        signal.throwIfAborted();
+        if (live) {
+          const position = live.timing().currentTime;
+          const paused = phase === "paused" || phase === "ready";
+          await attach(clip, signal);
+          if (position) {
+            await waitForAudio(audio, signal);
+            audio.currentTime = Math.min(position, audio.duration || position);
+          }
+          publish(paused ? "paused" : "ready");
+          if (!paused) await play(signal);
+          return;
+        }
+        if (fallback && api.directMedia) {
+          await attach(clip, signal);
+          clip = undefined;
+        }
+        await announce(api.directMedia);
       }
       signal.throwIfAborted();
       if (clip) await attach(clip, signal);
@@ -207,10 +318,7 @@ export function createListenPlayback({ audio, api, changed, ended, delay = wait,
   }
 
   audio.addEventListener("ended", () => {
-    if (!session?.signal.aborted && phase === "playing" && audio.ended) {
-      publish("finished");
-      ended();
-    }
+    if (!live && !session?.signal.aborted && phase === "playing" && audio.ended) finish();
   });
   audio.addEventListener("error", () => {
     if (session && ["ready", "playing", "paused"].includes(phase)) {
@@ -221,12 +329,23 @@ export function createListenPlayback({ audio, api, changed, ended, delay = wait,
   return {
     start,
     cancel,
+    unlock,
+    timing: () => live ? { ...live.timing(), live: true } : { currentTime: audio.currentTime, duration: audio.duration },
+    seek(value) {
+      if (live) live.seek(value);
+      else audio.currentTime = value;
+    },
     toggle() {
       if (phase === "playing") {
-        audio.pause();
+        if (live) live.pause();
+        else audio.pause();
         publish("paused");
       } else if (session && ["ready", "paused"].includes(phase)) {
-        void play(session.signal);
+        if (!live || context.state === "running") void play(session.signal);
+        else {
+          const { signal } = session;
+          void context.resume().then(() => { if (!signal.aborted) void play(signal); }).catch(() => {});
+        }
       }
     },
   };

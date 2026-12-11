@@ -20,10 +20,13 @@ services:
   mobile-listen:
     image: ${DP_MOBILE_PREVIEW_IMAGE:-tang-data-platform-api:dev}
     command: ["python", "-m", "uvicorn", "app.mobile_listen:app", "--host", "0.0.0.0", "--port", "8000"]
-    environment: *mobile-preview
+    environment:
+      <<: *mobile-preview
+      DP_TTS_BASE_URL: ${DP_TTS_BASE_URL:-http://host.docker.internal:8008}
     ports:
       - "127.0.0.1:18763:8000"
     volumes:
       - ./app/mobile_listen.py:/srv/app/mobile_listen.py:ro
       - ./app/mobile_feed.py:/srv/app/mobile_feed.py:ro
       - ./app/speech.py:/srv/app/speech.py:ro
+      - ./app/speech_stream.py:/srv/app/speech_stream.py:ro

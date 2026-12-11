@@ -9,12 +9,12 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
-from . import object_store
+from . import object_store, speech_stream
 from .auth import CurrentActor
 from .contents import VISIBILITY
 from .db import database
@@ -352,6 +352,59 @@ def job_status(content_id: UUID, version: int, job_id: UUID, actor: CurrentActor
     else:
         row["duration_seconds"] = None
     return row
+
+
+@router.get(
+    "/{content_id}/versions/{version}/speech/jobs/{job_id}/stream", response_class=StreamingResponse
+)
+def stream_job(
+    content_id: UUID,
+    version: int,
+    job_id: UUID,
+    actor: CurrentActor,
+    from_chunk: int = Query(0, ge=0),
+) -> Response:
+    """Read progressive audio for a visible job without submitting another task."""
+
+    def read_job() -> dict:
+        status = job_status(content_id, version, job_id, actor)
+        if status["status"] not in ("queued", "running"):
+            return status
+        with database() as cursor:
+            policy = allowed(
+                cursor,
+                content_id,
+                version,
+                actor,
+                status["text_source"],
+                status["format"],
+                status["language"],
+            )
+            cursor.execute("SELECT input_sha256 FROM data.speech_jobs WHERE id=%s", (str(job_id),))
+            if (
+                hashlib.sha256(policy["body"].encode()).hexdigest()
+                != cursor.fetchone()["input_sha256"]
+            ):
+                raise HTTPException(409, "Speech input changed")
+            cursor.execute(
+                """SELECT provider_url,task_id FROM data.speech_provider_tasks
+                   WHERE job_id=%s AND cleaned_at IS NULL ORDER BY next_cleanup_at DESC,task_id""",
+                (str(job_id),),
+            )
+            return {**status, "body": policy["body"], "receipts": cursor.fetchall()}
+
+    def refresh_job() -> dict:
+        try:
+            return read_job()
+        except HTTPException:
+            # The stream has already sent its HTTP headers.
+            return {"status": "revoked"}
+
+    return StreamingResponse(
+        speech_stream.events(refresh_job, read_job(), from_chunk),
+        media_type="application/x-ndjson",
+        headers={**PRIVATE_AUDIO, "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get("/{content_id}/versions/{version}/speech/{asset_id}")

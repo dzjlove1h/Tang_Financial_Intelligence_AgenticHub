@@ -40,6 +40,13 @@ export function createListenApi(client) {
       if (!uuid.test(id ?? "")) throw new ApiError(400, { kind: "invalid_voice_job" });
       return client.request(`${versionPath(item)}/speech/jobs/${id}`, { signal, endpoint: "speech-job" });
     },
+    stream(item, id, signal, fromChunk = 0) {
+      if (!uuid.test(id ?? "")) throw new ApiError(400, { kind: "invalid_voice_job" });
+      const offset = fromChunk ? `?from_chunk=${fromChunk}` : "";
+      return client.request(`${versionPath(item)}/speech/jobs/${id}/stream${offset}`, {
+        signal, stream: true, retry: false, endpoint: "speech-stream",
+      });
+    },
     asset(item, url, signal) {
       const prefix = `${versionPath(item)}/speech/`;
       if (typeof url !== "string" || !url.startsWith(prefix) || !uuid.test(url.slice(prefix.length))) {

@@ -279,6 +279,7 @@ def process_one() -> bool:
                 lambda: keep_lease(job),
                 lambda provider_url, task_id: track_provider_task(job, provider_url, task_id),
                 previous_tasks,
+                stream=True,
             )
             archive(job, path, duration)
     except Exception as error:

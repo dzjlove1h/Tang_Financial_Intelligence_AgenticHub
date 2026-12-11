@@ -71,16 +71,27 @@ def reusable_tasks(
 
 
 def submit_chunk(
-    base: str, text: str, language: str, voice: str, register_task: Callable[[str, str], None]
+    base: str,
+    text: str,
+    language: str,
+    voice: str,
+    register_task: Callable[[str, str], None],
+    *,
+    stream: bool = False,
 ) -> str:
     """Submit and record a resumable provider ID before polling."""
     request = Request(
-        base + "/tts/tasks",
+        base + ("/tts/stream" if stream else "/tts/tasks"),
         data=json.dumps({"text": text, "language": LANGUAGES[language], "speaker": voice}).encode(),
         headers={"Content-Type": "application/json"},
     )
-    with urlopen(request, timeout=15) as response:
-        task_id = UUID(json.load(response)["task_id"]).hex
+    try:
+        with urlopen(request, timeout=15) as response:
+            task_id = UUID(json.load(response)["task_id"]).hex
+    except HTTPError as error:
+        if stream and error.code in (404, 405):
+            return submit_chunk(base, text, language, voice, register_task)
+        raise
     register_task(base, task_id)
     return task_id
 
@@ -150,6 +161,8 @@ def render(
     keep_lease: Callable[[], None],
     register_task: Callable[[str, str], None],
     previous_tasks: list[tuple[str, str]] | None = None,
+    *,
+    stream: bool = False,
 ) -> float:
     """Synthesize the complete text and store one lossless, seekable FLAC."""
     base = os.getenv("DP_TTS_BASE_URL", "http://host.docker.internal:8008").rstrip("/")
@@ -173,7 +186,7 @@ def render(
                 continue
             keep_lease()
             task_id = saved.get(text_part.strip()) or submit_chunk(
-                base, text_part, language, voice, register_task
+                base, text_part, language, voice, register_task, stream=stream
             )
             fetch_chunk(base, task_id, part, keep_lease)
             with wave.open(str(part), "rb") as reader:
