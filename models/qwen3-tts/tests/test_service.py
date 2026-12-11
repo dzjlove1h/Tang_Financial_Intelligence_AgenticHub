@@ -1,9 +1,11 @@
 import sys
+import sqlite3
 import tempfile
 import threading
 import time
 import types
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -22,8 +24,8 @@ class FakeModel:
     def warmup(self, **kwargs):
         pass
 
-    def generate_custom_voice(self, **kwargs):
-        return [np.zeros(2400, dtype=np.float32)], 24000
+    def generate_custom_voice_streaming(self, **kwargs):
+        yield np.zeros(2400, dtype=np.float32), 24000, {"total_steps_so_far": 8}
 
 
 class FakeInference:
@@ -35,6 +37,61 @@ class FakeInference:
 
 
 class ServiceTest(unittest.TestCase):
+    def test_existing_database_is_migrated_without_losing_tasks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            original = service.DATA, service.DB, service.OUTPUT
+            root = Path(directory)
+            service.DATA, service.DB, service.OUTPUT = root / "data", root / "data/db.sqlite3", root / "output"
+            service.DATA.mkdir()
+            try:
+                with closing(sqlite3.connect(service.DB)) as conn, conn:
+                    conn.execute("""CREATE TABLE tasks (id TEXT PRIMARY KEY, text TEXT NOT NULL,
+                        language TEXT NOT NULL, speaker TEXT NOT NULL, status TEXT NOT NULL,
+                        error TEXT, file_path TEXT, duration_seconds REAL,
+                        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        stream_enabled INTEGER NOT NULL DEFAULT 0,
+                        stream_mode TEXT NOT NULL DEFAULT 'sentence')""")
+                    conn.execute("INSERT INTO tasks(id,text,language,speaker,status,stream_enabled) VALUES (?,?,?,?,?,?)",
+                                 ("b" * 32, "排队", "Chinese", "Serena", "queued", 1))
+                    conn.execute("INSERT INTO tasks(id,text,language,speaker,status) VALUES (?,?,?,?,?)",
+                                 ("c" * 32, "运行中", "Chinese", "Serena", "processing"))
+                service.initialize()
+                queued = service.get_task("b" * 32)
+                failed = service.get_task("c" * 32)
+                self.assertEqual((queued["status"], queued["stream_mode"], queued["priority"], queued["cancel_requested"]),
+                                 ("queued", "model", 0, 0))
+                self.assertEqual(failed["status"], "failed")
+            finally:
+                service.DATA, service.DB, service.OUTPUT = original
+
+    def test_interrupt_at_publish_and_completion_boundaries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            original = service.DATA, service.DB, service.OUTPUT
+            root = Path(directory)
+            service.DATA, service.DB, service.OUTPUT = root / "data", root / "data/db.sqlite3", root / "output"
+            try:
+                service.initialize()
+                task_id = "a" * 32
+                with service.connect() as conn:
+                    conn.execute("INSERT INTO tasks(id,text,language,speaker,status,cancel_requested) VALUES (?,?,?,?,?,1)",
+                                 (task_id, "测试", "Chinese", "Serena", "processing"))
+                temp = service.OUTPUT / f"{task_id}.tmp.wav"
+                target = service.OUTPUT / f"{task_id}.wav"
+                temp.write_bytes(b"test")
+                with self.assertRaises(service.TaskInterrupted):
+                    service.finish_task(task_id, temp, target, 1.0)
+                self.assertFalse(target.exists())
+                with self.assertRaises(service.TaskInterrupted):
+                    service.save_chunk(task_id, 0, 24000, np.ones(10, dtype=np.int16))
+                self.assertFalse((service.chunk_dir(task_id) / "00000000.pcm").exists())
+                with service.connect() as conn:
+                    self.assertEqual(conn.execute("SELECT count(*) FROM task_chunks WHERE task_id=?", (task_id,)).fetchone()[0], 0)
+                service.initialize()
+                self.assertEqual(service.get_task(task_id)["status"], "cancelled")
+            finally:
+                service.DATA, service.DB, service.OUTPUT = original
+
     def test_task_generation_download_and_validation(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -86,9 +143,9 @@ class ServiceTest(unittest.TestCase):
                         started.set()
                         if not release.wait(10):
                             raise RuntimeError("test timed out")
-                        return [np.zeros(2400, dtype=np.float32)], 24000
+                        yield np.zeros(2400, dtype=np.float32), 24000, {"total_steps_so_far": 8}
 
-                    with patch.object(FakeModel, "generate_custom_voice", slow_generate):
+                    with patch.object(FakeModel, "generate_custom_voice_streaming", slow_generate):
                         try:
                             running = client.post("/tts/tasks", json={"text": "正在生成"}).json()["task_id"]
                             self.assertTrue(started.wait(5))

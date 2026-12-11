@@ -9,7 +9,7 @@ import uuid
 import asyncio
 import base64
 import json
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, closing, contextmanager
 from pathlib import Path
 from typing import Literal
 
@@ -29,6 +29,11 @@ SPEAKERS = ("Vivian", "Serena", "Uncle_Fu", "Dylan", "Eric", "Ryan", "Aiden", "O
 LANGUAGES = ("Auto", "Chinese", "English", "Japanese", "Korean", "German", "French", "Russian", "Portuguese", "Spanish", "Italian")
 stop = threading.Event()
 state = {"status": "loading", "error": None}
+CANCEL_MESSAGE = "任务已被新请求打断"
+
+
+class TaskInterrupted(Exception):
+    """The worker observed a request to stop the current generation."""
 
 
 @contextmanager
@@ -56,10 +61,17 @@ def initialize():
             conn.execute("ALTER TABLE tasks ADD COLUMN stream_enabled INTEGER NOT NULL DEFAULT 0")
         if "stream_mode" not in columns:
             conn.execute("ALTER TABLE tasks ADD COLUMN stream_mode TEXT NOT NULL DEFAULT 'sentence'")
+        if "cancel_requested" not in columns:
+            conn.execute("ALTER TABLE tasks ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0")
+        if "priority" not in columns:
+            conn.execute("ALTER TABLE tasks ADD COLUMN priority INTEGER NOT NULL DEFAULT 0")
         conn.execute("""CREATE TABLE IF NOT EXISTS task_chunks (
             task_id TEXT NOT NULL, sequence INTEGER NOT NULL, sample_rate INTEGER NOT NULL,
             PRIMARY KEY (task_id, sequence))""")
-        conn.execute("UPDATE tasks SET status='failed', error='服务重启，任务中断，请重新提交', updated_at=CURRENT_TIMESTAMP WHERE status='processing'")
+        conn.execute("""UPDATE tasks SET
+            status=CASE WHEN cancel_requested=1 THEN 'cancelled' ELSE 'failed' END,
+            error=CASE WHEN cancel_requested=1 THEN ? ELSE '服务重启，任务中断，请重新提交' END,
+            updated_at=CURRENT_TIMESTAMP WHERE status='processing'""", (CANCEL_MESSAGE,))
         conn.execute("UPDATE tasks SET stream_mode='model' WHERE status='queued' AND stream_enabled=1")
 
 
@@ -88,10 +100,34 @@ def save_chunk(task_id: str, sequence: int, sample_rate: int, samples: np.ndarra
     target = directory / f"{sequence:08d}.pcm"
     temp = directory / f"{sequence:08d}.tmp"
     temp.write_bytes(samples.astype("<i2", copy=False).tobytes())
-    os.replace(temp, target)
+    try:
+        with connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            check_interrupted(task_id, conn)
+            os.replace(temp, target)
+            conn.execute("INSERT INTO task_chunks(task_id, sequence, sample_rate) VALUES (?, ?, ?)",
+                         (task_id, sequence, sample_rate))
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def check_interrupted(task_id: str, conn=None):
+    if conn is None:
+        with connect() as connection:
+            return check_interrupted(task_id, connection)
+    task = conn.execute("SELECT cancel_requested FROM tasks WHERE id=?", (task_id,)).fetchone()
+    if task is None or task["cancel_requested"]:
+        raise TaskInterrupted(CANCEL_MESSAGE)
+
+
+def finish_task(task_id: str, temp: Path, target: Path, duration: float):
+    # Serialize the final commit with interrupting submissions.
     with connect() as conn:
-        conn.execute("INSERT INTO task_chunks(task_id, sequence, sample_rate) VALUES (?, ?, ?)",
-                     (task_id, sequence, sample_rate))
+        conn.execute("BEGIN IMMEDIATE")
+        check_interrupted(task_id, conn)
+        os.replace(temp, target)
+        conn.execute("UPDATE tasks SET status='completed', error=NULL, file_path=?, duration_seconds=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                     (str(target), duration, task_id))
 
 
 def get_task(task_id: str):
@@ -127,7 +163,7 @@ def worker():
         with connect() as conn:
             # Serialize claiming a queued task with deletion of that same task.
             conn.execute("BEGIN IMMEDIATE")
-            task = conn.execute("SELECT * FROM tasks WHERE status='queued' ORDER BY rowid LIMIT 1").fetchone()
+            task = conn.execute("SELECT * FROM tasks WHERE status='queued' ORDER BY priority DESC, rowid LIMIT 1").fetchone()
             if task:
                 conn.execute("UPDATE tasks SET status='processing', updated_at=CURRENT_TIMESTAMP WHERE id=?", (task['id'],))
         if not task:
@@ -139,19 +175,15 @@ def worker():
         try:
             audio = []
             sample_rate = None
-            with torch.inference_mode():
-                if task["stream_enabled"]:
-                    iterator = iter_model_audio(model, task["text"], task["language"], task["speaker"], chunks)
-                else:
-                    def whole_audio():
-                        for index, part in enumerate(chunks(task["text"])):
-                            waves, sr = model.generate_custom_voice(text=part, language=task["language"], speaker=task["speaker"])
-                            waveform = np.asarray(waves[0], dtype=np.float32)
-                            if index:
-                                waveform = np.concatenate((np.zeros(int(sr * 0.2), dtype=np.float32), waveform))
-                            yield waveform, sr
-                    iterator = whole_audio()
-                for sequence, (waveform, sr) in enumerate(iterator):
+            with torch.inference_mode(), closing(iter_model_audio(model, task["text"], task["language"], task["speaker"], chunks)) as iterator:
+                sequence = 0
+                while True:
+                    check_interrupted(task["id"])
+                    try:
+                        waveform, sr = next(iterator)
+                    except StopIteration:
+                        break
+                    check_interrupted(task["id"])
                     if sample_rate is not None and sample_rate != sr:
                         raise RuntimeError("生成的音频采样率不一致")
                     sample_rate = sr
@@ -161,13 +193,22 @@ def worker():
                         audio.append(samples)
                     else:
                         audio.append(waveform)
+                    sequence += 1
+            check_interrupted(task["id"])
             merged = np.concatenate(audio)
             sf.write(str(temp), merged, sample_rate, subtype="PCM_16")
-            os.replace(temp, target)
-            update(task["id"], "completed", file_path=str(target), duration=round(len(merged) / sample_rate, 3))
+            finish_task(task["id"], temp, target, round(len(merged) / sample_rate, 3))
+        except TaskInterrupted:
+            temp.unlink(missing_ok=True)
+            update(task["id"], "cancelled", error=CANCEL_MESSAGE)
         except Exception as exc:
             temp.unlink(missing_ok=True)
-            update(task["id"], "failed", error=f"{type(exc).__name__}: {exc}")
+            with connect() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute("SELECT cancel_requested FROM tasks WHERE id=?", (task["id"],)).fetchone()
+                cancelled = row is not None and bool(row["cancel_requested"])
+                conn.execute("UPDATE tasks SET status=?, error=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                             ("cancelled" if cancelled else "failed", CANCEL_MESSAGE if cancelled else f"{type(exc).__name__}: {exc}", task["id"]))
             if "device-side assert" in str(exc).lower():
                 state.update(status="error", error="GPU 计算异常，请重启服务：" + str(exc))
                 return
@@ -196,6 +237,7 @@ class TaskRequest(BaseModel):
     text: str = Field(min_length=1, max_length=20000)
     language: str = "Chinese"
     speaker: str = "Serena"
+    interrupt_current: bool = False
 
     @field_validator("text")
     @classmethod
@@ -240,10 +282,19 @@ def insert_task(body: TaskRequest, stream_enabled: bool):
     if state["status"] == "error":
         raise HTTPException(status_code=503, detail=state["error"])
     task_id = uuid.uuid4().hex
+    interrupted_task_id = None
     with connect() as conn:
-        conn.execute("INSERT INTO tasks(id,text,language,speaker,status,stream_enabled,stream_mode) VALUES (?,?,?,?,?,?,?)",
-                     (task_id, body.text, body.language, body.speaker, "queued", int(stream_enabled), "model"))
+        conn.execute("BEGIN IMMEDIATE")
+        if body.interrupt_current:
+            active = conn.execute("SELECT id FROM tasks WHERE status='processing' ORDER BY rowid LIMIT 1").fetchone()
+            if active:
+                interrupted_task_id = active["id"]
+                conn.execute("UPDATE tasks SET cancel_requested=1, updated_at=CURRENT_TIMESTAMP WHERE id=?", (interrupted_task_id,))
+        conn.execute("INSERT INTO tasks(id,text,language,speaker,status,stream_enabled,stream_mode,priority) VALUES (?,?,?,?,?,?,?,?)",
+                     (task_id, body.text, body.language, body.speaker, "queued", int(stream_enabled), "model", int(body.interrupt_current)))
     result = {"task_id": task_id, "status": "queued"}
+    if body.interrupt_current:
+        result["interrupted_task_id"] = interrupted_task_id
     if stream_enabled:
         result["stream_url"] = f"/tts/tasks/{task_id}/stream"
         result["stream_mode"] = "model"
@@ -259,6 +310,7 @@ def task_response(task: dict):
     task_id = task["id"]
     return {"task_id": task_id, "text": task["text"], "language": task["language"],
             "speaker": task["speaker"], "status": task["status"], "error": task["error"],
+            "cancel_requested": bool(task["cancel_requested"]),
             "file_path": task["file_path"], "duration_seconds": task["duration_seconds"],
             "audio_url": f"/tts/tasks/{task_id}/audio" if task["status"] == "completed" else None,
             "stream_url": f"/tts/tasks/{task_id}/stream" if task["stream_enabled"] else None,
@@ -268,7 +320,7 @@ def task_response(task: dict):
 
 @app.get("/tts/tasks")
 def list_tasks(
-    status: Literal["queued", "processing", "completed", "failed"] | None = None,
+    status: Literal["queued", "processing", "completed", "failed", "cancelled"] | None = None,
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ):
@@ -350,8 +402,8 @@ def stream_snapshot(task_id: str, sequence: int):
     if task["status"] == "completed":
         return {"type": "completed", "task_id": task_id, "next_sequence": sequence,
                 "audio_url": f"/tts/tasks/{task_id}/audio"}
-    if task["status"] == "failed":
-        return {"type": "error", "task_id": task_id, "error": task["error"]}
+    if task["status"] in ("failed", "cancelled"):
+        return {"type": "error", "task_id": task_id, "status": task["status"], "error": task["error"]}
     if task["status"] == "queued" and state["status"] == "error":
         return {"type": "error", "task_id": task_id, "error": "服务不可用，任务仍在队列中：" + str(state["error"])}
     return None

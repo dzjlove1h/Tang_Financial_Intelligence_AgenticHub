@@ -32,6 +32,7 @@ class FakeModel:
     release = threading.Event()
     fail_second = False
     calls = 0
+    inputs = []
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
@@ -42,6 +43,7 @@ class FakeModel:
 
     def generate_custom_voice_streaming(self, **kwargs):
         type(self).calls += 1
+        type(self).inputs.append(kwargs["text"])
         yield np.full(2400, 0.2, dtype=np.float32), 24000, {"total_steps_so_far": 8}
         self.second_started.set()
         if not self.release.wait(10):
@@ -59,6 +61,7 @@ class StreamingTest(unittest.TestCase):
         service.DATA, service.DB, service.OUTPUT, service.MODEL = root / "data", root / "data/db.sqlite3", root / "output", root
         service.state.update(status="loading", error=None)
         FakeModel.calls = 0
+        FakeModel.inputs = []
         FakeModel.fail_second = False
         FakeModel.second_started.clear()
         FakeModel.release.clear()
@@ -136,6 +139,52 @@ class StreamingTest(unittest.TestCase):
             error = json.loads(next(lines))
             self.assertEqual(error["type"], "error")
             self.assertIn("inference failed", error["error"])
+
+    def test_interrupt_stream_prioritizes_new_task_and_preserves_queued_task(self):
+        first = requests.post(self.base + "/tts/stream", json={"text": "原任务。"}, timeout=5).json()
+        self.assertTrue(FakeModel.second_started.wait(5))
+        queued = requests.post(self.base + "/tts/tasks", json={"text": "先前排队。", "interrupt_current": False}, timeout=5).json()
+        original = requests.get(self.base + "/tts/tasks/" + first["task_id"], timeout=5).json()
+        self.assertFalse(original["cancel_requested"])
+        self.assertEqual(requests.get(self.base + "/tts/tasks/" + queued["task_id"], timeout=5).json()["status"], "queued")
+
+        replacement = requests.post(self.base + "/tts/stream", json={"text": "切换音色。", "speaker": "Vivian", "interrupt_current": True}, timeout=5).json()
+        self.assertEqual(replacement["interrupted_task_id"], first["task_id"])
+        self.assertTrue(requests.get(self.base + "/tts/tasks/" + first["task_id"], timeout=5).json()["cancel_requested"])
+        FakeModel.release.set()
+        events = [json.loads(line) for line in requests.get(self.base + first["stream_url"], timeout=10).iter_lines()]
+        self.assertEqual([event["type"] for event in events], ["start", "audio", "error"])
+        self.assertEqual(events[-1]["status"], "cancelled")
+        self.assertEqual(requests.get(self.base + "/tts/tasks/" + first["task_id"], timeout=5).json()["status"], "cancelled")
+        self.assertEqual(requests.get(self.base + "/tts/tasks/" + first["task_id"] + "/audio", timeout=5).status_code, 409)
+
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            replacement_status = requests.get(self.base + "/tts/tasks/" + replacement["task_id"], timeout=5).json()
+            queued_status = requests.get(self.base + "/tts/tasks/" + queued["task_id"], timeout=5).json()
+            if replacement_status["status"] in ("completed", "failed") and queued_status["status"] in ("completed", "failed"):
+                break
+            time.sleep(0.05)
+        self.assertEqual(replacement_status["status"], "completed", replacement_status)
+        self.assertEqual(queued_status["status"], "completed", queued_status)
+        self.assertEqual(FakeModel.inputs, ["原任务。", "切换音色。", "先前排队。"])
+
+    def test_interrupt_ordinary_task(self):
+        first = requests.post(self.base + "/tts/tasks", json={"text": "普通任务。"}, timeout=5).json()
+        self.assertTrue(FakeModel.second_started.wait(5))
+        replacement = requests.post(self.base + "/tts/stream", json={"text": "新的任务。", "interrupt_current": True}, timeout=5).json()
+        self.assertEqual(replacement["interrupted_task_id"], first["task_id"])
+        FakeModel.release.set()
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            status = requests.get(self.base + "/tts/tasks/" + first["task_id"], timeout=5).json()
+            replacement_status = requests.get(self.base + "/tts/tasks/" + replacement["task_id"], timeout=5).json()
+            if status["status"] == "cancelled" and replacement_status["status"] in ("completed", "failed"):
+                break
+            time.sleep(0.05)
+        self.assertEqual(status["status"], "cancelled", status)
+        self.assertEqual(replacement_status["status"], "completed", replacement_status)
+        self.assertIsNone(status["audio_url"])
 
 
 if __name__ == "__main__":

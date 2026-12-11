@@ -40,6 +40,8 @@ Invoke-RestMethod "http://127.0.0.1:8008/tts/tasks/$($task.task_id)"
 
 状态为 `completed` 后，`file_path` 是本机 WAV 路径；也可下载 `audio_url`。任务与结果保存在 `data/` 和 `output/`。运行中的任务在异常重启后标记失败，排队任务会继续处理。
 
+两个创建任务接口均支持可选字段 `interrupt_current`，默认 `false`（排队）；设为 `true` 时请求打断当前生成并优先处理新任务。被打断任务的状态为 `cancelled`，已输出的流式片段会保留，直到删除任务。服务端停止后，客户端仍需自行停止已经缓存的音频。[请求示例和完整说明](API接口手册.md#打断当前任务并切换音色)
+
 ## 流式生成
 
 1. 调用 `POST /tts/stream`，请求体与 `POST /tts/tasks` 相同，立即返回 `task_id`、`status`、`stream_url` 和 `stream_mode: "model"`。
@@ -68,7 +70,7 @@ Invoke-RestMethod "http://127.0.0.1:8008/tts/tasks/$($task.task_id)"
 | `POST /tts/stream` / `GET /tts/tasks/{task_id}/stream` | 创建流式任务 / 接收或重放 PCM 分段 |
 | `DELETE /tts/tasks/{task_id}` | 删除任务及其本地音频；成功返回 ID 和 `deleted` 状态 |
 
-删除排队任务会取消它；正在生成的任务返回 HTTP 409，需要等生成结束后再删除。不存在的 ID 返回 HTTP 404。文件已不存在时仍可删除对应记录；如果删除文件失败，接口返回错误并保留记录。
+删除排队任务会取消它；正在生成的任务返回 HTTP 409，需要等生成结束或被打断后再删除。不存在的 ID 返回 HTTP 404。文件已不存在时仍可删除对应记录；如果删除文件失败，接口返回错误并保留记录。
 
 ```powershell
 # 查看最近 20 条生成完成的记录

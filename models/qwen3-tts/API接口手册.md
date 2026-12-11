@@ -38,6 +38,7 @@
 | `text` | 字符串，必填 | 非空，最多 20000 个字符。 |
 | `language` | 字符串 | 默认 `Chinese`；还支持 `Auto`、`English`、`Japanese`、`Korean`、`German`、`French`、`Russian`、`Portuguese`、`Spanish`、`Italian`。 |
 | `speaker` | 字符串 | 默认 `Serena`，可选音色见下表；语言和音色值不区分大小写。 |
+| `interrupt_current` | 布尔值 | 默认 `false`。为 `true` 时请求打断当前生成的任务，并让新任务优先于普通排队任务执行。两个创建接口都支持。 |
 
 | 音色值 | 描述 | 推荐语言 |
 | --- | --- | --- |
@@ -64,6 +65,23 @@
 
 任务 ID 是服务生成的 32 位小写十六进制字符串。模型仍在加载时可以排队；已进入 `error` 状态时提交返回 HTTP 503。输入或参数不合法返回 HTTP 422。
 
+### 打断当前任务并切换音色
+
+```json
+{
+  "text": "改用这个音色朗读。",
+  "language": "Chinese",
+  "speaker": "Vivian",
+  "interrupt_current": true
+}
+```
+
+服务会请求停止全局当前正在生成的任务，并将新任务放在普通排队任务之前；已排队的其他任务保留。多个带打断标记的排队任务按提交顺序处理。`interrupt_current=false` 或省略时，既不打断，也不插队。
+
+开启打断时，创建响应还包含 `interrupted_task_id`：如果提交时存在正在生成的任务，该字段为其 ID；否则为 `null`。这表示**打断请求已接受**，不是旧任务已经停止。旧任务会在模型下一个可中断的音频片段边界停止，状态变为 `cancelled`，随后新任务开始生成。若旧任务恰好已完成，则没有可打断的当前任务。
+
+被打断任务已经产生的流式片段保留，可继续读取并最终收到 `error` 事件（`status: "cancelled"`）；不会产生完整 WAV，`audio_url` 为 `null`。后续可通过删除任务清理片段。服务无法收回客户端已经接收或缓存的音频：切换音色时，客户端若要立即停止旧声音，应同时停止自己的播放器并丢弃旧音频缓冲。
+
 ## 模型级流式音频
 
 通过 `POST /tts/stream` 创建任务后，对返回的 `stream_url` 发起 `GET`。响应是 `application/x-ndjson`，每行一个 JSON 对象，事件按顺序出现：
@@ -73,7 +91,7 @@
 | `start` | `task_id`、`from_chunk`、`stream_mode` | 流连接建立；新任务的 `stream_mode` 为 `model`。 |
 | `audio` | `task_id`、`sequence`、`sample_rate`、`channels`、`encoding`、`audio_base64` | 一段音频；`sequence` 从 0 开始递增。 |
 | `completed` | `task_id`、`next_sequence`、`audio_url` | 生成完成，`audio_url` 指向完整 WAV。 |
-| `error` | `task_id`、`error` | 生成或读取失败，流终止。 |
+| `error` | `task_id`、`error`，部分事件含 `status` | 生成或读取失败，或任务被打断，流终止。被打断时 `status` 为 `cancelled`。 |
 
 `audio_base64` 解码后是单声道、有符号 16 位小端 PCM（`encoding=pcm_s16le`）。客户端应读取每段的 `sample_rate`，将 PCM 按 `sequence` 排序播放或拼接；每段是原始 PCM，并非独立 WAV。当前模型通常输出 24000 Hz。流在模型生成过程中逐段发送；为控制上下文，长文本会拆成约 100 字以内的文本段，每段内部仍为模型级流式生成。
 
@@ -95,9 +113,9 @@ Python 流式读取示例（在 `models/qwen3-tts` 目录执行）：
 
 ## 查询、下载与删除
 
-`GET /tts/tasks?status=completed&limit=20&offset=0` 返回 `{ "total", "limit", "offset", "items" }`。`status` 可省略，或为 `queued`、`processing`、`completed`、`failed`；`limit` 为 1–100，默认 20；`offset` 为非负整数，默认 0。任务按创建顺序倒序返回。
+`GET /tts/tasks?status=completed&limit=20&offset=0` 返回 `{ "total", "limit", "offset", "items" }`。`status` 可省略，或为 `queued`、`processing`、`completed`、`failed`、`cancelled`；`limit` 为 1–100，默认 20；`offset` 为非负整数，默认 0。任务按创建顺序倒序返回。
 
-`GET /tts/tasks/{task_id}` 返回原文、语言、音色、状态、错误、音频路径、时长和创建/更新时间。时间字符串为 UTC。`queued` 是等待中，`processing` 是生成中，`completed` 是成功，`failed` 是失败；成功时 `audio_url` 可用于下载 WAV，失败时 `error` 说明原因。响应的 `file_path` 是服务所在机器的绝对路径，不适用于其他机器直接读取。
+`GET /tts/tasks/{task_id}` 返回原文、语言、音色、状态、错误、音频路径、时长和创建/更新时间。时间字符串为 UTC。`queued` 是等待中，`processing` 是生成中，`completed` 是成功，`failed` 是失败，`cancelled` 是被打断；`cancel_requested=true` 表示已收到打断请求，旧任务仍可能正在停止。成功时 `audio_url` 可用于下载 WAV，失败或被打断时 `error` 说明原因。响应的 `file_path` 是服务所在机器的绝对路径，不适用于其他机器直接读取。
 
 `GET /tts/tasks/{task_id}/audio` 对完成的任务返回 `audio/wav`；任务未完成返回 HTTP 409，不存在或音频文件缺失返回 HTTP 404。
 
