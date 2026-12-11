@@ -42,6 +42,7 @@ export function mountListen(root, api) {
   let state = { phase: "idle" };
   let barTimer;
   let hideTimer;
+  let audioTimer;
   let wasPreparing = false;
   let revision = 0;
   let startingRevision;
@@ -92,6 +93,11 @@ export function mountListen(root, api) {
     changed(update) {
       state = update;
       showProgress(update.phase);
+      if (update.phase === "playing" && playback.timing().live) audioTimer ??= setInterval(renderAudio, 160);
+      else {
+        clearInterval(audioTimer);
+        audioTimer = undefined;
+      }
       render();
     },
     ended() {
@@ -100,13 +106,14 @@ export function mountListen(root, api) {
   });
 
   function renderAudio() {
-    const duration = Number.isFinite(audio.duration) ? audio.duration : 0;
+    const timing = playback.timing();
+    const duration = Number.isFinite(timing.duration) ? timing.duration : 0;
     const isTrack = ["ready", "playing", "paused", "finished"].includes(state.phase);
     seek.disabled = !duration || !isTrack;
     seek.max = duration || 1;
-    seek.value = isTrack ? audio.currentTime || 0 : 0;
-    byId("elapsed").textContent = clock(isTrack ? audio.currentTime : 0);
-    byId("duration").textContent = duration && isTrack ? clock(duration) : "—";
+    seek.value = isTrack ? timing.currentTime || 0 : 0;
+    byId("elapsed").textContent = clock(isTrack ? timing.currentTime : 0);
+    byId("duration").textContent = duration && isTrack && (!timing.live || timing.complete) ? clock(duration) : "—";
   }
 
   function render() {
@@ -276,7 +283,10 @@ export function mountListen(root, api) {
 
   function toggle() {
     if (["playing", "ready", "paused"].includes(state.phase)) playback.toggle();
-    else if (!["preparing", "notice"].includes(state.phase)) void start();
+    else if (!["preparing", "notice"].includes(state.phase)) {
+      if (mode !== "plaza") playback.unlock();
+      void start();
+    }
   }
 
   for (const control of [play, icon]) control.addEventListener("click", toggle);
@@ -293,7 +303,7 @@ export function mountListen(root, api) {
     if (keepPlaying) void start();
   });
   for (const event of ["loadedmetadata", "timeupdate", "durationchange"]) audio.addEventListener(event, renderAudio);
-  seek.addEventListener("input", () => { if (!seek.disabled) audio.currentTime = Number(seek.value); });
+  seek.addEventListener("input", () => { if (!seek.disabled) playback.seek(Number(seek.value)); });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden && visible && ["preparing", "notice"].includes(state.phase)) {
       revision++;
@@ -313,6 +323,7 @@ export function mountListen(root, api) {
         if (mode !== "plaza") select(undefined);
       }
       if (initial) {
+        if (initial.mode !== "plaza") playback.unlock();
         revision++;
         abortList();
         mode = initial.mode;

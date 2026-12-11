@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import { createMobileServer } from "../../scripts/serve-mobile.mjs";
@@ -170,4 +171,62 @@ test("07 preparation is visibly pending until speech bytes arrive", async (t) =>
   }
   await page.waitForFunction(() => document.querySelector("#listen-audio").currentTime > 0);
   assert.equal(await page.getByLabel("朗读进度").isDisabled(), false);
+});
+
+test("streams the first audio before completion through the mobile proxy", async (t) => {
+  let stream;
+  let submitted = 0;
+  const jobs = [];
+  const pcm = wav.subarray(44).toString("base64");
+  const event = JSON.stringify({ type: "audio", sequence: 0, sample_rate: 24000, channels: 1,
+    encoding: "pcm_s16le", audio_base64: pcm }) + "\n";
+  const upstream = createServer((request, response) => {
+    const { pathname: path, search } = new URL(request.url, "http://localhost");
+    if (path === "/v1/contents") return response.end(JSON.stringify({ items: [items[0]] }));
+    if (path.includes("/models/")) return response.end(JSON.stringify({
+      default_voice: "Serena", voices: [{ id: "Serena", label: "温柔女声" }],
+    }));
+    if (path.endsWith("/speech")) {
+      submitted++;
+      response.writeHead(202);
+      return response.end(JSON.stringify({ job_id: uuid(9), status: "queued" }));
+    }
+    jobs.push(path + search);
+    if (path.endsWith(`/jobs/${uuid(9)}/stream`)) {
+      stream = response;
+      response.writeHead(200, { "Content-Type": "application/x-ndjson" });
+      response.write('{"type":"waiting"}\n');
+      if (search === "?from_chunk=1") return;
+      response.write(event.slice(0, 24));
+      setTimeout(() => response.write(event.slice(24)), 350);
+    } else {
+      response.writeHead(404);
+      response.end();
+    }
+  }).listen(0, "127.0.0.1");
+  await once(upstream, "listening");
+  const server = createMobileServer({ upstream: `http://127.0.0.1:${upstream.address().port}` }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.close(); upstream.closeAllConnections(); upstream.close(); });
+  const browser = await chromium.launch({ args: ["--no-proxy-server"] });
+  t.after(() => browser.close());
+  const page = await browser.newPage(devices["Pixel 7"]);
+  await page.goto(`http://127.0.0.1:${server.address().port}`, { waitUntil: "domcontentloaded" });
+  await page.getByRole("button", { name: "听模式" }).click();
+  await page.getByRole("button", { name: "开始朗读" }).click();
+  await page.locator("#listen-preparation").waitFor();
+  await page.waitForFunction(() => Number(document.querySelector("#listen-seek").value) > 0.1);
+  assert.equal(stream.writableEnded, false);
+  assert.equal(await page.locator("#listen-duration").textContent(), "—");
+  await page.locator("#listen-toggle").click();
+  assert.equal(await page.locator("#listen-toggle").textContent(), "继续朗读");
+  const reconnect = page.waitForResponse((response) => response.url().endsWith("/stream?from_chunk=1"));
+  stream.end();
+  await reconnect;
+  stream.end('{"type":"completed","next_sequence":1}\n');
+  await page.locator("#listen-toggle").click();
+  await page.locator("#listen-duration").getByText("00:02").waitFor();
+  assert.equal(submitted, 1);
+  const path = `/v1/contents/${items[0].id}/versions/1/speech/jobs/${uuid(9)}/stream`;
+  assert.deepEqual(jobs, [path, `${path}?from_chunk=1`]);
 });

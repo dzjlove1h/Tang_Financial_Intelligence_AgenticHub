@@ -70,7 +70,7 @@ function imageUrls(article) {
 
 export function createContentsClient({ onUnauthorized, timeoutMs = 8000, retryDelayMs = 450,
   fetcher = globalThis.fetch, log = (event) => console.debug("中台内容请求", event) }) {
-  async function attempt(path, { endpoint, signal, method = "GET", body, audio = false }) {
+  async function attempt(path, { endpoint, signal, method = "GET", body, audio = false, stream = false }) {
     if (signal?.aborted) throw signal.reason;
     const request = new AbortController();
     const cancel = () => request.abort(signal.reason);
@@ -79,8 +79,9 @@ export function createContentsClient({ onUnauthorized, timeoutMs = 8000, retryDe
     const started = performance.now();
     let status = 0;
     let requestId;
+    let keepAbort = false;
     try {
-      const headers = { Accept: audio ? "audio/*" : "application/json" };
+      const headers = { Accept: stream ? "application/x-ndjson" : audio ? "audio/*" : "application/json" };
       if (body !== undefined) headers["Content-Type"] = "application/json";
       const response = await fetcher(path, {
         method, headers, body: body === undefined ? undefined : JSON.stringify(body),
@@ -95,6 +96,14 @@ export function createContentsClient({ onUnauthorized, timeoutMs = 8000, retryDe
         if (status === 401) onUnauthorized?.({ path });
         throw new ApiError(status, { requestId, retryAfter: response.headers.get("Retry-After") });
       }
+      if (stream) {
+        if (response.body && /^application\/x-ndjson\b/i.test(response.headers.get("Content-Type") || "")) {
+          keepAbort = true;
+          return response.body;
+        }
+        void response.body?.cancel().catch(() => {});
+        throw new ApiError(status, { requestId, kind: "invalid_response" });
+      }
       return audio ? await response.blob() : await response.json();
     } catch (error) {
       if (error instanceof ApiError) throw error;
@@ -103,7 +112,7 @@ export function createContentsClient({ onUnauthorized, timeoutMs = 8000, retryDe
       throw new ApiError(0, { requestId, kind: request.signal.aborted ? "timeout" : "network" });
     } finally {
       clearTimeout(timer);
-      signal?.removeEventListener("abort", cancel);
+      if (!keepAbort) signal?.removeEventListener("abort", cancel);
       if (!signal?.aborted || status === 401) {
         log({ endpoint, status, requestId, elapsedMs: Math.round(performance.now() - started) });
       }

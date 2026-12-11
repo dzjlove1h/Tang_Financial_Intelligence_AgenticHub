@@ -158,4 +158,5 @@ app.add_api_route(
     dependencies=[Depends(prepare_summary_access)],
 )
 app.add_api_route(f"{PREFIX}/speech/jobs/{{job_id}}", speech.job_status, methods=["GET"])
+app.add_api_route(f"{PREFIX}/speech/jobs/{{job_id}}/stream", speech.stream_job, methods=["GET"])
 app.add_api_route(f"{PREFIX}/speech/{{asset_id}}", speech.play, methods=["GET"])

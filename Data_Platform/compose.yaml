@@ -49,6 +49,7 @@ services:
       PGDATABASE: platform
       PGUSER: dp_app
       PGPASSWORD: ${APP_DB_PASSWORD}
+      DP_TTS_BASE_URL: ${DP_TTS_BASE_URL:-http://host.docker.internal:8008}
     ports:
       - "127.0.0.1:${DP_PORT:-18761}:8000"
     healthcheck:

@@ -34,12 +34,15 @@ function answer(response, status, code) {
 async function proxyContents(request, response, upstreamUrl, authorization) {
   const signal = new AbortController();
   response.once("close", () => signal.abort());
-  const accepts = upstreamUrl.pathname.includes("/images/") ? "image/*" : "application/json, audio/*";
+  const streaming = upstreamUrl.pathname.endsWith("/stream");
+  const accepts = streaming ? "application/x-ndjson"
+    : upstreamUrl.pathname.includes("/images/") ? "image/*" : "application/json, audio/*";
   const audio = /\/speech\/[0-9a-f-]{36}$|^\/v1\/speech\/prompts\//i.test(upstreamUrl.pathname);
   const headers = { Accept: accepts };
   if (authorization) headers.Authorization = authorization;
   if (audio && /^bytes=(?:\d+-\d*|-\d+)$/.test(request.headers.range ?? "")) headers.Range = request.headers.range;
 
+  let timeout;
   try {
     let body;
     if (request.method === "POST") {
@@ -59,16 +62,18 @@ async function proxyContents(request, response, upstreamUrl, authorization) {
       body = Buffer.concat(chunks, length);
       headers["Content-Type"] = "application/json";
     }
+    timeout = setTimeout(() => signal.abort(), audio ? 60000 : 15000);
     const upstream = await fetch(upstreamUrl, {
       method: request.method,
       headers,
       body,
       redirect: "error",
-      signal: AbortSignal.any([signal.signal, AbortSignal.timeout(audio ? 60000 : 15000)]),
+      signal: signal.signal,
     });
+    if (streaming) clearTimeout(timeout);
     const forwarded = { "Cache-Control": "no-store" };
     for (const name of ["content-type", "x-request-id", "retry-after", "x-content-type-options",
-      "accept-ranges", "content-range", ...(audio ? ["content-length"] : [])]) {
+      "accept-ranges", "content-range", "x-accel-buffering", ...(audio ? ["content-length"] : [])]) {
       const value = upstream.headers.get(name);
       if (value) forwarded[name] = value;
     }
@@ -79,12 +84,14 @@ async function proxyContents(request, response, upstreamUrl, authorization) {
     if (response.destroyed) return;
     if (response.headersSent) response.destroy();
     else answer(response, 502, "data_platform_unavailable");
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
 const loopbackHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i;
 const contentsPath = /^\/v1\/contents(?:\/[0-9a-f-]{36}(?:\/images\/[0-9a-f-]{36})?)?$/i;
-const listeningPath = /^\/v1\/contents\/[0-9a-f-]{36}\/versions\/[1-9]\d*(?:\/processing|\/listen\/prepare|\/speech(?:\/(?:jobs\/)?[0-9a-f-]{36})?)?$/i;
+const listeningPath = /^\/v1\/contents\/[0-9a-f-]{36}\/versions\/[1-9]\d*(?:\/processing|\/listen\/prepare|\/speech(?:\/[0-9a-f-]{36}|\/jobs\/[0-9a-f-]{36}(?:\/stream)?)?)?$/i;
 const audioPromptPath = /^\/v1\/speech\/prompts\/media-summary\/(?:Vivian|Serena|Uncle_Fu|Dylan)$/;
 
 export function createMobileServer({ upstream = "http://127.0.0.1:18761", previewToken,
