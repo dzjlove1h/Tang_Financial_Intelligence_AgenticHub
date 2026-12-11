@@ -1,0 +1,8 @@
+.venv/
+.venv-stream/
+model/
+output/
+data/
+logs/
+__pycache__/
+*.pyc
