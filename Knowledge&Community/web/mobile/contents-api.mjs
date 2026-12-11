@@ -35,19 +35,37 @@ function text(value) {
   return typeof value === "string" ? value : "";
 }
 
+const shanghaiDate = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
+});
+
+export function isDateOnly(value) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value);
+}
+
+function articleDisplayTime(item) {
+  const timestamp = [item.display_time, item.published_at, item.collected_at]
+    .map(text).find((value) => Number.isFinite(Date.parse(value)));
+  if (!timestamp || isDateOnly(timestamp)) return timestamp || "";
+
+  const date = new Date(timestamp);
+  if (date.getTime() !== Date.parse(text(item.published_at))) return timestamp;
+  // Older WeChat exports stored date-only publications as midnight in UTC+8.
+  const legacyWeChatDate = item.platform === "wechat" && item.published_precision == null
+    && date.toISOString().endsWith("T16:00:00.000Z");
+  return item.published_precision === "day" || legacyWeChatDate ? shanghaiDate.format(date) : timestamp;
+}
+
 function metadata(item) {
   const details = {
     id: item.id,
     title: text(item.title) || "未命名文章",
     platform: text(item.platform),
     author: text(item.author_name),
-    displayTime: text(item.display_time || item.published_at || item.collected_at),
+    displayTime: articleDisplayTime(item),
   };
   if (Number.isSafeInteger(item.version) && item.version > 0) details.version = item.version;
-  if (typeof item.summary_status === "string") {
-    details.summaryStatus = item.summary_status;
-    details.summaryPreview = text(item.summary_preview);
-  }
+  if (typeof item.summary_status === "string") details.summaryStatus = item.summary_status;
   if (item.listen?.mode) details.listen = item.listen;
   return details;
 }

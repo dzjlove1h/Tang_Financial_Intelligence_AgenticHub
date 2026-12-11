@@ -27,9 +27,6 @@ export function createListenApi(client) {
         method: "POST", body: {}, signal, endpoint: "listen-prepare",
       });
     },
-    summary(item, signal) {
-      return client.request(`${versionPath(item)}/processing`, { signal, endpoint: "listen-summary" });
-    },
     submit(item, { source, format, voice, interruptJobId }, signal) {
       return client.request(`${versionPath(item)}/speech`, {
         method: "POST", signal, endpoint: "speech-submit",

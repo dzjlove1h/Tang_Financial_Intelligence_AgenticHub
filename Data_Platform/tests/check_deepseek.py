@@ -9,12 +9,15 @@ from urllib.error import HTTPError
 
 from fastapi import HTTPException
 
-from app.auth import Actor
-from app.deepseek import ChatRequest, chat_completion, list_models
+from app.deepseek import ChatRequest, chat_completion, list_models, router
 
 
 class DeepSeekTests(unittest.TestCase):
-    actor = Actor("org", "member", "member")
+
+    def test_endpoints_need_no_member_token(self):
+        # 权限体系未上线前，DeepSeek 接口不要求成员令牌（端口只在本机发布）。
+        for route in router.routes:
+            self.assertEqual(route.dependant.dependencies, [], route.path)
 
     @patch.dict("os.environ", {"DEEPSEEK_API_KEY": "test-only-provider-key"})
     def test_models_match_upstream_access_and_filter_unknown_ids(self):
@@ -22,7 +25,7 @@ class DeepSeekTests(unittest.TestCase):
             "app.deepseek.urlopen",
             return_value=io.BytesIO(b'{"data":[{"id":"unknown"},{"id":"deepseek-v4-pro"}]}'),
         ):
-            models = list_models(self.actor)
+            models = list_models()
         self.assertEqual([item.id for item in models.items], ["deepseek-v4-pro"])
         self.assertIsNone(models.default_model)
 
@@ -48,7 +51,7 @@ class DeepSeekTests(unittest.TestCase):
         with patch(
             "app.deepseek.urlopen", return_value=io.BytesIO(json.dumps(upstream).encode())
         ) as forward:
-            response = chat_completion(request, self.actor)
+            response = chat_completion(request)
         forwarded = forward.call_args.args[0]
         payload = json.loads(forwarded.data)
         self.assertEqual(payload["model"], "deepseek-v4-pro")
@@ -68,7 +71,7 @@ class DeepSeekTests(unittest.TestCase):
             patch("app.deepseek.urlopen", side_effect=error),
             self.assertRaises(HTTPException) as failed,
         ):
-            list_models(self.actor)
+            list_models()
         self.assertEqual(failed.exception.status_code, 429)
         self.assertEqual(failed.exception.headers, {"Retry-After": "8"})
 

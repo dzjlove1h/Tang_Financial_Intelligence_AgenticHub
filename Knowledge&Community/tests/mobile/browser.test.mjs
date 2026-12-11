@@ -23,358 +23,357 @@ after(async () => {
   server?.close();
 });
 
+const uuid = (number) => `00000000-0000-0000-0000-${String(number).padStart(12, "0")}`;
+
 function item(number, fields = {}) {
   return {
-    id: `00000000-0000-0000-0000-${String(number).padStart(12, "0")}`,
-    title: `验收文章 ${number}`,
-    author_name: "验收编辑部",
-    platform: "x",
-    display_time: "2026-12-09T16:20:00Z",
-    body_preview: "可读正文预览",
-    ...fields,
+    id: uuid(number), version: 1, title: `验收文章 ${number}`, author_name: "验收编辑部", platform: "x",
+    display_time: "2026-12-09T16:20:00Z", body_preview: "可读正文预览", source_url: "https://x.com/a/status/1", ...fields,
   };
 }
 
-async function open(t, respond, device = "Pixel 7") {
+const paragraphs = (count, label = "正文") => Array.from({ length: count }, (_, index) => ({ text: `${label}第 ${index + 1} 段。` }));
+
+/**
+ * 打开一个移动端页面，并按需模拟接口：
+ * list(route, query) / detail(route, id) / v2(route, id) / summary(route, body)
+ */
+async function open(t, mocks = {}, device = "Pixel 7") {
   const context = await browser.newContext(typeof device === "string" ? devices[device] : device);
   t.after(() => context.close());
-  if (respond) await context.route("**/v1/contents**", respond);
+  await context.route("**/v1/contents**", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/v1/contents") return mocks.list ? mocks.list(route, url.searchParams) : route.fulfill({ json: { items: [], next_cursor: null } });
+    const detail = /^\/v1\/contents\/([0-9a-f-]{36})$/.exec(url.pathname);
+    if (detail && mocks.detail) return mocks.detail(route, detail[1]);
+    if (mocks.other) return mocks.other(route, url);
+    return route.fulfill({ status: 404, json: { code: "not_found" } });
+  });
+  await context.route("**/v2/contents/**", (route) => {
+    const id = /^\/v2\/contents\/([0-9a-f-]{36})$/.exec(new URL(route.request().url()).pathname)?.[1];
+    if (id && mocks.v2) return mocks.v2(route, id);
+    if (mocks.media) return mocks.media(route);
+    return route.fulfill({ status: 404, json: { code: "not_found" } });
+  });
+  await context.route("**/bridge/summary/stream", (route) => (mocks.summary
+    ? mocks.summary(route, route.request().postDataJSON())
+    : route.fulfill({ status: 503, json: { code: "deepseek_not_configured" } })));
   const page = await context.newPage();
   page.setDefaultTimeout(6500);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  t.after(() => assert.deepEqual(errors, [], "no uncaught page errors"));
   return page;
 }
 
-async function previewFor(t, previewToken) {
-  const preview = createMobileServer({ previewToken, upstream: process.env.MOBILE_TEST_API }).listen(0, "127.0.0.1");
-  t.after(() => preview.close());
-  await once(preview, "listening");
-  return `http://127.0.0.1:${preview.address().port}`;
-}
+const reply = (route, items, next = null) => route.fulfill({ json: { items, next_cursor: next } });
+const ndjson = (events) => `${events.map((event) => JSON.stringify(event)).join("\n")}\n`;
+const card = (page, title) => page.locator("#feed .item", { hasText: title });
 
-function reply(route, items, next = null) {
-  return route.fulfill({ json: { items, next_cursor: next } });
-}
-
-test("03 timeline uses one request, merges days across pages and rejects a stale filter", async (t) => {
+test("01 the feed shows the wordmark without a page title, groups by day and pages on scroll", async (t) => {
   const first = item(1);
   const second = item(2);
   const previousDay = item(3, { display_time: "2026-12-09T15:59:00Z", body_preview: null });
-  const wechat = item(4, { platform: "wechat" });
   const requests = [];
+  const page = await open(t, {
+    list(route, query) {
+      assert.equal(route.request().headers().authorization, undefined);
+      requests.push(query.toString());
+      return query.has("cursor") ? reply(route, [first, second, previousDay]) : reply(route, [first], first.id);
+    },
+  });
+  // 固定“今天”为上海时间 12 月 10 日：16:20Z 属于 10 日，15:59Z 属于 9 日。
+  await page.clock.setFixedTime(new Date("2026-12-10T12:00:00+08:00"));
+  await page.goto(base);
+  await card(page, previousDay.title).waitFor();
+  assert.deepEqual(requests, ["limit=20", `limit=20&cursor=${first.id}`], "the next page loads when the list end is visible");
+  assert.equal(await page.locator("#page-feed .wordmark").innerText(), "领宽科技");
+  assert.equal(await page.locator("#page-feed h1").count(), 0, "no large page title");
+  assert.equal(await card(page, first.title).count(), 1, "duplicate rows across pages are merged");
+  assert.deepEqual(await page.locator("#feed h2.day").evaluateAll((days) => days.map((day) => day.firstChild.textContent)),
+    ["今天", "昨天"], "Shanghai day boundaries");
+  assert.match(await page.locator("#feed h2.day small").last().innerText(), /12月9日/);
+  assert.equal(await card(page, previousDay.title).locator("p").count(), 0, "no preview row without a body preview");
+  await page.locator("#feed .more", { hasText: "已经到底了" }).waitFor();
+  assert.deepEqual(await page.locator("#dock [data-go]").allInnerTexts().then((labels) => labels.map((label) => label.trim())),
+    ["信息广场", "企业广场", "我的"]);
+});
+
+test("02 channels filter by platform and a slow stale reply never replaces the newer channel", async (t) => {
+  const x = item(1);
+  const wechat = item(2, { platform: "wechat", title: "公众号文章" });
   let unblock;
-  const pending = new Promise((resolve) => { unblock = resolve; });
-  t.after(unblock);
-  const page = await open(t, async (route) => {
-    const query = new URL(route.request().url()).searchParams;
-    assert.equal(route.request().headers().authorization, undefined);
-    requests.push(query.toString());
-    if (query.get("platform") === "x") {
-      await pending;
-      await reply(route, [first]).catch(() => {});
-    } else if (query.get("platform") === "wechat") {
-      await reply(route, [wechat]);
-    } else if (query.has("cursor")) {
-      await reply(route, [first, second, previousDay]);
-    } else {
-      await reply(route, [first], first.id);
-    }
+  const slow = new Promise((resolve) => { unblock = resolve; });
+  t.after(() => unblock());
+  const requests = [];
+  const page = await open(t, {
+    async list(route, query) {
+      requests.push(query.get("platform") || "all");
+      if (query.get("platform") === "x") { await slow; return reply(route, [x]).catch(() => {}); }
+      if (query.get("platform") === "wechat") return reply(route, [wechat]);
+      if (query.get("platform") === "douyin") return reply(route, []);
+      return reply(route, [x, wechat]);
+    },
   });
   await page.goto(base);
-  await page.getByRole("button", { name: first.title }).waitFor();
-  assert.deepEqual(requests, ["limit=20"]);
-  await page.getByRole("button", { name: "加载更多" }).click();
-  await page.getByRole("button", { name: previousDay.title }).waitFor();
-  assert.equal(requests[1], `limit=20&cursor=${first.id}`);
-  assert.equal(await page.locator(".feed-day").count(), 2);
-  assert.equal(await page.locator(".feed-day").first().locator("li").count(), 2);
-  assert.equal(await page.locator(".feed-day").last().locator(".excerpt").count(), 0);
-  assert.equal(await page.getByRole("button", { name: "加载更多" }).isVisible(), false);
-
-  const slow = page.waitForRequest((request) => request.url().includes("platform=x"));
-  await page.getByLabel("按来源平台筛选").selectOption("x");
-  await slow;
-  await page.getByLabel("按来源平台筛选").selectOption("wechat");
-  await page.getByRole("button", { name: wechat.title }).waitFor();
+  await card(page, wechat.title).waitFor();
+  const channels = page.locator("#channels");
+  await channels.getByRole("button", { name: "X", exact: true }).click();
+  await channels.getByRole("button", { name: "公众号", exact: true }).click();
+  await card(page, wechat.title).waitFor();
   unblock();
-  await page.waitForFunction(() => document.querySelector("#timeline").getAttribute("aria-busy") === "false");
-  assert.equal(await page.getByRole("button", { name: first.title }).isVisible(), false);
-  assert.equal(await page.getByRole("button", { name: wechat.title }).isVisible(), true);
+  await page.waitForTimeout(300);
+  assert.equal(await card(page, x.title).count(), 0, "stale X reply is ignored");
+  assert.equal(await channels.getByRole("button", { name: "公众号", exact: true }).getAttribute("aria-pressed"), "true");
+
+  await channels.getByRole("button", { name: "抖音", exact: true }).click();
+  await page.getByText("抖音暂无文章").waitFor();
+  await page.getByRole("button", { name: "查看全部" }).click();
+  await card(page, x.title).waitFor();
+  assert.deepEqual(requests, ["all", "x", "wechat", "douyin", "all"]);
+});
+
+test("03 weak-network failures keep loaded rows, retry the failed page and explain a 401", async (t) => {
+  const first = item(1);
+  const second = item(2);
+  let listCalls = 0;
+  let failMore = true;
+  const page = await open(t, {
+    list(route, query) {
+      listCalls++;
+      if (listCalls <= 2) return route.fulfill({ status: 503, json: {} });  // 首屏失败（含一次自动重试）
+      if (query.has("cursor") && failMore) { failMore = false; return route.fulfill({ status: 401, json: {} }); }
+      return query.has("cursor") ? reply(route, [second]) : reply(route, [first], first.id);
+    },
+  });
+  await page.goto(base);
+  await page.getByText("信息广场暂时打不开").waitFor();
+  await page.getByRole("button", { name: "重新加载" }).click();
+  await card(page, first.title).waitFor();
+  await page.getByRole("button", { name: /访问凭据已失效.*点此重试/ }).click();
+  await card(page, second.title).waitFor();
+  assert.equal(await card(page, first.title).count(), 1, "rows loaded before the failure stay in place");
+});
+
+test("04 the reader lays out v2 text, inline images and videos, and returns to the list position", async (t) => {
+  const rows = Array.from({ length: 12 }, (_, index) => item(index + 1, { platform: "wechat", title: `长列表文章 ${index + 1}` }));
+  const target = rows[9];
+  const media = (n) => `/v2/contents/${target.id}/versions/1/media/${uuid(100 + n)}`;
+  const page = await open(t, {
+    list: (route) => reply(route, rows),
+    v2: (route, id) => route.fulfill({ json: {
+      id, version: 1, platform: "wechat", title: target.title, author_name: "验收编辑部", source_url: "https://mp.weixin.qq.com/s/a",
+      published_at: "2026-12-09T07:30:00Z", body_text: "第一段\n第二段",
+      content_blocks: [
+        { type: "paragraph", text: "图文第一段。" },
+        { type: "image", availability: "ready", url: media(1), media_type: "image/png" },
+        { type: "paragraph", text: "图文第二段。" },
+        { type: "image", availability: "pending" },
+        { type: "video", availability: "ready", url: media(2), media_type: "video/mp4" },
+        { type: "video", availability: "reference_only" },
+        { type: "image", availability: "ready", url: "https://evil.example/x.png" },
+      ],
+    } }),
+    media: (route) => route.fulfill({ status: 404, body: "" }),
+  });
+  await page.goto(base);
+  await card(page, target.title).scrollIntoViewIfNeeded();
+  const listY = await page.evaluate(() => window.scrollY);
+  assert.ok(listY > 0);
+  await card(page, target.title).click();
+  const article = page.locator("#page-article .article");
+  await article.getByText("图文第二段。").waitFor();
+  assert.equal(await page.evaluate(() => location.hash), `#/a/${target.id}`);
+  assert.equal(await article.locator("h1").innerText(), target.title);
+  assert.deepEqual(await article.locator(".prose > *").evaluateAll((nodes) => nodes.map((node) => node.tagName + (node.className ? `.${node.className.split(" ")[0]}` : ""))),
+    ["P", "BUTTON.figure", "P", "DIV.figure", "VIDEO.video", "DIV.video-card", "DIV.figure"]);
+  await article.locator(".prose .figure.broken").first().waitFor();
+  assert.match(await article.locator(".prose > .figure").nth(1).innerText(), /图片/);
+  assert.equal(await article.locator("video").getAttribute("src"), media(2));
+  assert.equal(await article.locator('img[src^="https://evil"]').count(), 0, "only same-origin v2 media URLs are loaded");
+  assert.match(await article.locator(".video-card").innerText(), /视频在公众号/);
+  assert.deepEqual(await page.locator(".fab-bar .fab").allInnerTexts(), ["听", "原", "评"]);
+  // 「评」是占位入口（aria-disabled），点按只提示暂未开放。
+  await page.getByRole("button", { name: "评论（暂未开放）" }).click({ force: true });
+  await page.locator("#toast", { hasText: "评论暂未开放" }).waitFor();
+
+  await page.getByRole("button", { name: "返回" }).click();
+  await card(page, target.title).waitFor();
+  await page.waitForFunction((y) => Math.abs(window.scrollY - y) < 3, listY);
+});
+
+test("05 the v1 fallback keeps archived pictures after the text and removes a title repeated as the first line", async (t) => {
+  const target = item(1, { platform: "douyin", title: "抖音标题很长很长的一句话，后面", source_url: "https://www.douyin.com/video/7" });
+  const imageId = uuid(50);
+  const page = await open(t, {
+    list: (route) => reply(route, [target]),
+    detail: (route, id) => route.fulfill({ json: { ...target, id,
+      paragraphs: [{ text: "抖音标题很长很长的一句话，后面还有半句。" }, { text: "第二行说明。" }],
+      images: [{ id: imageId, url: `/v1/contents/${id}/images/${imageId}` }], has_unavailable_images: true } }),
+    other: (route) => route.fulfill({ status: 404, body: "" }),
+  });
+  await page.goto(`${base}/#/a/${target.id}`);
+  const article = page.locator("#page-article .article");
+  await article.getByText("第二行说明。").waitFor();
+  assert.equal(await article.locator(".prose p").first().innerText(), "…还有半句。");
+  assert.match(await article.locator(".figures-head").innerText(), /原文配图 · 1/);
+  assert.equal(await article.locator(".video-card.hero").count(), 1, "the douyin video leads the page");
+  assert.match(await article.locator(".video-card.hero").innerText(), /视频在抖音/);
+  assert.equal(await article.getByText("旧版详情接口").count(), 0);
+});
+
+test("06 AI summary streams on tap, survives closing the sheet and offers retry after a failure", async (t) => {
+  const target = item(1, { platform: "wechat", title: "陶冬最新分享" });
+  const text = "## 一句话\n陶冬认为美股或将调整。\n## 关键信息\n- 市值为 GDP 的 2.3 倍\n## 观点\n1. 陶冬：AI 机会在应用\n## 关键词\n美股、AI\n## 分类\n宏观经济\n";
+  let calls = 0;
+  let release;
+  const page = await open(t, {
+    list: (route) => reply(route, [target]),
+    v2: (route, id) => route.fulfill({ json: { id, version: 1, platform: "wechat", title: target.title,
+      content_blocks: [{ type: "paragraph", text: "正文。" }] } }),
+    async summary(route, body) {
+      calls++;
+      assert.deepEqual(body, { content_id: target.id });
+      if (calls === 1) return route.fulfill({ contentType: "application/x-ndjson", body: ndjson([{ type: "stage", stage: "reading" }, { type: "error", code: "rate_limited" }]) });
+      await new Promise((resolve) => { release = resolve; });
+      return route.fulfill({ contentType: "application/x-ndjson", body: ndjson([
+        { type: "stage", stage: "reading" }, { type: "material", coverage: "完整", paragraphs: 1, images: 0, videos: 0, via: "v2" },
+        { type: "stage", stage: "writing" }, ...text.match(/[\s\S]{1,8}/g).map((piece) => ({ type: "delta", text: piece })),
+        { type: "done", template: "finance-zh-stream-v1" },
+      ]) });
+    },
+  });
+  await page.goto(`${base}/#/a/${target.id}`);
+  await page.getByText("正文。").waitFor();
+  assert.equal(calls, 0, "nothing is generated before the tap");
+  await page.locator(".ai-entry").click();
+  const sheet = page.locator("#summary-sheet");
+  await sheet.getByText("请求太频繁，请稍后再试").waitFor();
+  await sheet.getByRole("button", { name: "重新生成" }).click();
+  await sheet.locator(".gen").waitFor();
+  await sheet.getByRole("button", { name: "关闭摘要" }).click();
+  release();
+  await page.locator(".ai-entry").click();
+  await sheet.locator(".sum-lead", { hasText: "陶冬认为美股或将调整。" }).waitFor();
+  assert.equal(calls, 2, "closing the sheet keeps the running generation");
+  assert.deepEqual(await sheet.locator(".points li").allInnerTexts(), ["陶冬：AI 机会在应用"]);
+  assert.equal(await sheet.locator(".num").first().innerText(), "2.3 倍");
+  await sheet.getByRole("button", { name: "听摘要" }).waitFor();
+  await sheet.getByText("由 AI 根据原文现场生成").waitFor();
+  await page.goto(`${base}/#/`);
+  assert.equal(await page.locator("#feed .ai-chip").count(), 0, "summaries are not previewed in the list");
 });
 
 test("07 mobile proportions hold at narrow, standard, large and short landscape viewports", async (t) => {
-  const longTitle = "移动端版式验收：制造业库存回升使得采购业务需要同步调整供应周期和运营资金安排，并重新核对季度订单、原料交付和企业现金流预测";
-  const articles = [item(1, { title: longTitle }), ...Array.from({ length: 14 }, (_, index) => item(index + 2))];
-  const display = [
-    { width: 320, height: 568 }, { width: 360, height: 640 }, { width: 390, height: 844 },
-    { width: 430, height: 932 }, { width: 844, height: 390 },
-  ];
-  for (const viewport of display) {
-    await t.test(`${viewport.width}×${viewport.height}`, async (size) => {
-      const page = await open(size, (route) => {
-        if (new URL(route.request().url()).pathname === "/v1/contents") return reply(route, articles);
-        return route.fulfill({ json: {
-          ...articles[0], source_url: "https://example.org/mobile",
-          paragraphs: Array.from({ length: 25 }, (_, index) => ({ text: `第 ${index + 1} 段可滚动的移动端验收正文。` })),
-        } });
-      }, { ...devices["iPhone 13"], viewport, screen: viewport });
+  const rows = Array.from({ length: 6 }, (_, index) => item(index + 1, { platform: ["wechat", "x", "xiaohongshu", "douyin"][index % 4],
+    title: `一个用来检查折行的很长很长的标题，包含 English words 和数字 2026 ${index}` }));
+  for (const [width, height] of [[320, 568], [360, 640], [390, 844], [430, 932], [844, 390]]) {
+    await t.test(`${width}×${height}`, async (t) => {
+      const page = await open(t, {
+        list: (route) => reply(route, rows),
+        v2: (route, id) => route.fulfill({ json: { id, version: 1, platform: "wechat", title: rows[0].title,
+          content_blocks: paragraphs(30).map((block) => ({ type: "paragraph", ...block })) } }),
+      }, { viewport: { width, height }, isMobile: width < 800, hasTouch: true, deviceScaleFactor: 2 });
       await page.goto(base);
-      const title = page.getByRole("button", { name: longTitle });
-      await title.waitFor();
+      await card(page, rows[5].title).waitFor();
+      const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+      assert.ok(await fits(), "feed has no horizontal overflow");
+      const dock = await page.locator("#dock").boundingBox();
+      assert.ok(dock.y + dock.height <= height + 1 && dock.height >= 48, "dock sits at the bottom with a usable height");
+      await page.evaluate(() => window.scrollTo(0, 400));
+      const bar = await page.locator("#channels").boundingBox();
+      assert.ok(bar.y >= -1 && bar.y < 60, "channel bar stays reachable while scrolling");
 
-      for (const theme of ["light", "dark"]) {
-        assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
-        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), viewport.width);
-        const filter = await page.getByLabel("按来源平台筛选").boundingBox();
-        const weekday = await page.locator(".feed-date .day").first().boundingBox();
-        assert.ok(weekday.x + weekday.width <= filter.x, "日期文字与筛选器不重叠");
-        assert.ok(await title.evaluate((node) => node.clientHeight > parseFloat(getComputedStyle(node).lineHeight)), "长标题换行");
-        await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
-        const dock = await page.locator("#dock").boundingBox();
-        const lastCard = await page.locator(".story").last().boundingBox();
-        assert.ok(lastCard.y + lastCard.height <= dock.y + 1, "最后一条没有被导航遮挡");
-        await page.evaluate(() => scrollTo(0, 0));
-        if (theme === "light") await page.getByRole("button", { name: "切换为暗灰主题" }).click();
+      await card(page, rows[0].title).click();
+      await page.getByText("正文第 30 段。").waitFor();
+      assert.ok(await fits(), "reader has no horizontal overflow");
+      for (const fab of await page.locator(".fab-bar .fab").all()) {
+        const box = await fab.boundingBox();
+        assert.ok(box.x >= 0 && box.x + box.width <= width && box.y + box.height <= height && box.width >= 40, "floating action is reachable");
       }
-
-      await title.click();
-      const dialog = page.getByRole("dialog");
-      await dialog.getByText("第 1 段可滚动的移动端验收正文。").waitFor();
-      const readingArea = dialog.locator(".sheet-body");
-      assert.ok(await readingArea.evaluate((node) => node.scrollHeight > node.clientHeight));
-      const rect = await dialog.boundingBox();
-      assert.ok(rect.y >= 0 && rect.y + rect.height <= viewport.height + 1);
-      const original = dialog.getByRole("link", { name: "原文", exact: true });
-      const before = await original.boundingBox();
-      await readingArea.evaluate((node) => { node.scrollTop = node.scrollHeight; });
-      assert.ok(await readingArea.evaluate((node) => node.scrollTop > 0));
-      const after = await original.boundingBox();
-      assert.ok(Math.abs(before.y - after.y) <= 1 && after.x > viewport.width / 2);
-      assert.equal(await original.getAttribute("href"), "https://example.org/mobile");
+      const size = await page.locator(".prose p").first().evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+      assert.ok(size >= 15, `body text is readable (${size}px)`);
     });
   }
 });
 
-test("07 live API covers member reads and normal versus throttled mobile timing", {
+test("08 the company plaza stays on labeled demo data and 我的 keeps reading preferences", async (t) => {
+  const page = await open(t, { list: (route) => reply(route, [item(1)]) });
+  await page.goto(base);
+  await card(page, "验收文章 1").waitFor();
+  await page.locator('#dock [data-go="plaza"]').click();
+  await page.locator("#page-plaza").getByText("演示数据").first().waitFor();
+  const quote = page.locator("#plaza .quote").first();
+  await quote.waitFor();
+  const story = await quote.innerText();
+  await quote.click();
+  await page.locator("#page-article .article h1").waitFor();
+  assert.match(await page.locator("#page-article .article").innerText(), /演示数据/);
+  assert.ok(story.length > 0);
+  await page.goBack();
+  await page.locator("#plaza .quote").first().waitFor();
+
+  await page.locator('#dock [data-go="me"]').click();
+  await page.locator("#me").getByText("阅读偏好").waitFor();
+  await page.locator("#me").getByRole("button", { name: "暗灰" }).click();
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark");
+  await page.locator("#me").getByRole("button", { name: "大", exact: true }).click();
+  await page.reload();
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark");
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.readingSize), "2");
+  for (const placeholder of ["我的收藏", "收听记录", "评论与发表"]) {
+    assert.match(await page.locator("#me").getByText(placeholder).locator("..").innerText(), /敬请期待/);
+  }
+});
+
+test("09 live API covers member reads and normal versus throttled mobile timing", {
   skip: !process.env.MOBILE_TEST_SESSION_FILE && "requires a local two-member API fixture",
 }, async (t) => {
   const { owner, other } = JSON.parse(await readFile(process.env.MOBILE_TEST_SESSION_FILE, "utf8"));
-  const ownerPreview = await previewFor(t, owner);
-  const otherPreview = await previewFor(t, other);
+  async function previewFor(previewToken) {
+    const preview = createMobileServer({ previewToken, upstream: process.env.MOBILE_TEST_API }).listen(0, "127.0.0.1");
+    t.after(() => preview.close());
+    await once(preview, "listening");
+    return `http://127.0.0.1:${preview.address().port}`;
+  }
+  const ownerPreview = await previewFor(owner);
+  const otherPreview = await previewFor(other);
   const timings = [];
   for (const network of ["正常", "受限网络"]) {
-    const page = await open(t, null);
+    const context = await browser.newContext(devices["Pixel 7"]);
+    t.after(() => context.close());
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
     if (network === "受限网络") {
-      const cdp = await page.context().newCDPSession(page);
+      const cdp = await context.newCDPSession(page);
       await cdp.send("Network.emulateNetworkConditions", {
         offline: false, latency: 300, downloadThroughput: 160000, uploadThroughput: 64000, connectionType: "cellular3g",
       });
     }
-    const requests = [];
-    page.on("request", (request) => {
-      const url = new URL(request.url());
-      if (url.pathname.startsWith("/v1/contents")) requests.push(url.pathname + url.search);
-    });
-    const filter = page.getByLabel("按来源平台筛选");
     const report = { network };
     let start = performance.now();
     await page.goto(ownerPreview);
-    await page.locator(".story").first().waitFor();
+    await page.locator("#feed .item").first().waitFor();
     report.firstListMs = Math.round(performance.now() - start);
-    assert.deepEqual(requests, ["/v1/contents?limit=20"]);
-    await page.getByRole("button", { name: "加载更多" }).click();
-    await page.waitForFunction(() => document.querySelectorAll(".story").length === 23);
+    await page.locator("#feed .more", { hasText: "已经到底了" }).scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => document.querySelectorAll("#feed .item").length === 23);
 
     start = performance.now();
-    await filter.selectOption("wechat");
-    const wechat = page.getByRole("button", { name: /^移动验收公众号/ });
+    await page.locator("#channels").getByRole("button", { name: "公众号", exact: true }).click();
+    const wechat = page.locator("#feed .item", { hasText: /移动验收公众号/ }).first();
     await wechat.waitFor();
     report.filterMs = Math.round(performance.now() - start);
     start = performance.now();
     await wechat.click();
-    await page.getByRole("dialog").getByText("自有验收正文第一段。", { exact: true }).waitFor();
+    await page.getByText("自有验收正文第一段。", { exact: true }).waitFor();
     report.detailMs = Math.round(performance.now() - start);
-    assert.match(requests.at(-1), /^\/v1\/contents\/[0-9a-f-]{36}$/);
-    await page.getByRole("button", { name: "关闭" }).click();
-    assert.equal(await filter.inputValue(), "wechat");
+    await page.getByRole("button", { name: "返回" }).click();
+    assert.equal(await page.locator("#channels").getByRole("button", { name: "公众号", exact: true }).getAttribute("aria-pressed"), "true");
 
     await page.goto(otherPreview);
-    await page.getByRole("button", { name: /^移动验收资料乙/ }).waitFor();
-    assert.equal(await wechat.count(), 0);
+    await page.locator("#feed .item", { hasText: /移动验收资料乙/ }).first().waitFor();
+    assert.equal(await page.locator("#feed .item", { hasText: /移动验收公众号/ }).count(), 0);
     timings.push(report);
   }
   t.diagnostic(JSON.stringify(timings));
-});
-
-test("04 reader opens authorized text and restores scroll and focus", async (t) => {
-  const items = Array.from({ length: 18 }, (_, index) => item(index + 1));
-  const opened = [];
-  const page = await open(t, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/v1/contents") return reply(route, items);
-    const id = path.split("/").at(-1);
-    opened.push(id);
-    if (id === items[12].id) return route.fulfill({ status: 403, json: { code: "forbidden" } });
-    return route.fulfill({ json: {
-      ...items.find((entry) => entry.id === id),
-      paragraphs: id === items[11].id ? [] : [{ text: "正文 <b>作为文本</b>" }],
-      source_url: "https://example.org/article",
-    } });
-  });
-
-  await page.goto(base);
-  const opener = page.getByRole("button", { name: items[10].title, exact: true });
-  await opener.scrollIntoViewIfNeeded();
-  const beforeScroll = await page.evaluate(() => scrollY);
-  assert.ok(beforeScroll > 0);
-  assert.deepEqual(opened, []);
-  await opener.click();
-  await page.getByText("正文 <b>作为文本</b>").waitFor();
-  const dialog = page.getByRole("dialog");
-  assert.equal(await dialog.getByRole("heading", { name: items[10].title }).count(), 1);
-  assert.equal(await dialog.getByText("原文章", { exact: true }).count(), 0);
-  assert.equal(await dialog.getByText("查看原文", { exact: true }).count(), 0);
-  assert.deepEqual(await dialog.locator(".article-actions > *").allTextContents(), ["听", "原文", "发表"]);
-  assert.equal(await dialog.getByRole("button", { name: "听", exact: true }).isEnabled(), false);
-  assert.equal(await dialog.getByRole("button", { name: "发表", exact: true }).isEnabled(), false);
-  assert.equal(await dialog.getByRole("link", { name: "原文", exact: true }).getAttribute("href"), "https://example.org/article");
-  await page.getByRole("button", { name: "关闭" }).click();
-  await page.getByRole("dialog").waitFor({ state: "hidden" });
-  assert.equal(await opener.evaluate((button) => document.activeElement === button), true);
-  assert.ok(Math.abs(await page.evaluate(() => scrollY) - beforeScroll) <= 2);
-
-  await page.getByRole("button", { name: items[11].title, exact: true }).click();
-  await page.getByText("暂无可读正文。").waitFor();
-  assert.equal(await dialog.getByRole("link", { name: "原文", exact: true }).isVisible(), true);
-  await page.keyboard.press("Escape");
-  const revoked = page.getByRole("button", { name: items[12].title, exact: true });
-  await revoked.click();
-  await page.getByText("这篇文章暂不可访问。").waitFor();
-  assert.equal(await dialog.getByRole("link", { name: "原文", exact: true }).count(), 0);
-  await page.getByRole("button", { name: "关闭" }).click();
-  assert.equal(await revoked.count(), 0);
-});
-
-test("04 reader displays original archived pictures and a broken image fallback", async (t) => {
-  const article = item(1);
-  const imageId = item(2).id;
-  const unavailableId = item(3).id;
-  const imagePath = `/v1/contents/${article.id}/images/`;
-  const page = await open(t, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/v1/contents") return reply(route, [article]);
-    if (path === imagePath + imageId) {
-      return route.fulfill({ contentType: "image/gif",
-        body: Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64") });
-    }
-    if (path === imagePath + unavailableId) return route.fulfill({ status: 404 });
-    return route.fulfill({ json: {
-      ...article, paragraphs: [{ text: "正文保持可读" }], source_url: "https://example.org/article",
-      images: [{ id: imageId, url: imagePath + imageId }, { id: unavailableId, url: imagePath + unavailableId }],
-      has_unavailable_images: true,
-    } });
-  });
-  await page.goto(base);
-  await page.getByRole("button", { name: article.title }).click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("heading", { name: "原文配图" }).waitFor();
-  const image = dialog.getByRole("img", { name: "原文配图 1" });
-  await image.scrollIntoViewIfNeeded();
-  await page.waitForFunction(() => document.querySelector(".article-gallery img")?.naturalWidth > 0);
-  await dialog.getByText("这张配图暂不可用。").waitFor();
-  assert.equal(await dialog.getByText("正文保持可读").isVisible(), true);
-  assert.equal(await dialog.getByText("部分配图尚未归档。").isVisible(), true);
-  assert.equal(await dialog.getByRole("link", { name: "原文", exact: true }).isVisible(), true);
-});
-
-test("05 weak-network retries preserve pagination, distinguish empty, and recover from a 401", async (t) => {
-  const first = item(1);
-  const second = item(2);
-  const fresh = item(3, { title: "成员乙的文章" });
-  let initialFailures = 0;
-  let pages = 0;
-  let expired = false;
-  let recovered = false;
-  const page = await open(t, async (route) => {
-    const query = new URL(route.request().url()).searchParams;
-    if (recovered) return reply(route, [fresh]);
-    if (expired) return route.fulfill({ status: 401, json: { code: "unauthorized" } });
-    if (query.has("platform")) return reply(route, []);
-    if (query.has("cursor")) {
-      assert.equal(query.get("cursor"), first.id);
-      pages++;
-      if (pages === 1) return route.fulfill({ status: 503, json: { code: "unavailable" } });
-      return reply(route, [second]);
-    }
-    if (initialFailures++ < 2) return route.abort("internetdisconnected");
-    return reply(route, [first], first.id);
-  });
-  await page.goto(base);
-  const retry = page.getByRole("button", { name: "重试", exact: true });
-  await retry.waitFor();
-  assert.equal(initialFailures, 2);
-  await retry.click();
-  const old = page.getByRole("button", { name: first.title });
-  await old.waitFor();
-  await page.getByRole("button", { name: "加载更多", exact: true }).click();
-  const retryPage = page.getByRole("button", { name: "重试加载更多" });
-  await retryPage.waitFor();
-  assert.equal(await old.isVisible(), true);
-  assert.equal(pages, 1);
-  await retryPage.click();
-  await page.getByRole("button", { name: second.title }).waitFor();
-  assert.equal(pages, 2);
-
-  await page.getByLabel("按来源平台筛选").selectOption("douyin");
-  await page.getByText("暂无符合条件的文章。").waitFor();
-  await page.getByRole("button", { name: "查看全部平台" }).click();
-  await old.waitFor();
-  expired = true;
-  await page.getByRole("button", { name: "刷新" }).click();
-  await page.getByText("暂时无法读取信息广场，请稍后重试。").waitFor();
-  assert.equal(await old.count(), 0);
-  recovered = true;
-  await retry.click();
-  await page.getByRole("button", { name: fresh.title }).waitFor();
-  assert.equal(await old.count(), 0);
-});
-
-test("06 listening, summaries and labeled plaza demos preserve the real feed", async (t) => {
-  const posts = Array.from({ length: 20 }, (_, index) => item(index + 1, {
-    platform: "wechat", version: 1, summary_status: "succeeded", summary_preview: "验收摘要",
-  }));
-  let feedCalls = 0;
-  const page = await open(t, (route) => {
-    if (new URL(route.request().url()).searchParams.get("listen") !== "true") feedCalls++;
-    return reply(route, posts);
-  });
-  await page.route("**/v1/speech/models/qwen3-tts", (route) =>
-    route.fulfill({ json: { default_voice: "Serena", voices: [{ id: "Serena", label: "温柔女声" }] } }));
-  await page.goto(base);
-  assert.equal(await page.locator("script[src='/demo-samples.js']").count(), 0);
-  const filter = page.getByLabel("按来源平台筛选");
-  await page.getByRole("button", { name: posts[0].title, exact: true }).waitFor();
-  await filter.selectOption("wechat");
-  await page.getByRole("button", { name: posts[0].title, exact: true }).waitFor();
-
-  await page.getByRole("button", { name: "AI 摘要" }).click();
-  await page.locator("#summary-list .excerpt").first().waitFor();
-  await page.getByRole("button", { name: "原文章" }).click();
-  await page.evaluate(() => scrollTo(0, 530));
-  const position = await page.evaluate(() => scrollY);
-  assert.ok(position > 0);
-
-  await page.getByRole("button", { name: "听模式" }).click();
-  await page.locator("#listen-track").getByText(posts[0].title, { exact: true }).waitFor();
-  await page.locator("#dock").getByRole("button", { name: "企业广场" }).click();
-  await page.getByText("演示数据", { exact: true }).waitFor();
-  assert.ok(await page.locator(".post").count() > 0);
-  await page.getByRole("button", { name: "我的", exact: true }).click();
-  await page.getByRole("button", { name: "航运价格周度跟踪" }).click();
-  await page.getByRole("heading", { name: "演示文章" }).waitFor();
-  await page.getByRole("button", { name: "关闭" }).click();
-
-  await page.getByRole("button", { name: "信息广场" }).click();
-  assert.equal(await filter.inputValue(), "wechat");
-  assert.ok(Math.abs(await page.evaluate(() => scrollY) - position) <= 2);
-  assert.equal(feedCalls, 2);
 });

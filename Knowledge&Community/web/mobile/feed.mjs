@@ -1,173 +1,142 @@
-import { platforms } from "./contents-api.mjs";
-import { element, errorMessage, sourceMeta } from "./view.mjs";
+// 信息广场：频道 + 按天分组的信息流，滚动到底自动加载下一页。
+import { listContents } from "./data.mjs";
+import { button, contentItem, dayKey, dayLabel, el, errorText, platforms, skeleton, stateBlock } from "./ui.mjs";
 
-const timeZone = "Asia/Shanghai";
-const dayKey = new Intl.DateTimeFormat("sv-SE", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
-const dateLabel = new Intl.DateTimeFormat("zh-CN", { timeZone, month: "long", day: "numeric" });
-const weekday = new Intl.DateTimeFormat("zh-CN", { timeZone, weekday: "long" });
-const clock = new Intl.DateTimeFormat("zh-CN", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-
-function articleCard(item, date, openArticle) {
-  const row = element("li", "story");
-  const time = element("time", null, date ? clock.format(date) : "—");
-  if (date) time.dateTime = item.displayTime;
-  const heading = element("h3", "story-title");
-  const action = element("button", null, item.title);
-  action.type = "button";
-  action.addEventListener("click", () => openArticle(item, action));
-  heading.append(action);
-  const body = element("div", "story-body");
-  body.append(heading, sourceMeta(item));
-  if (item.preview) body.append(element("p", "excerpt", item.preview));
-  row.append(time, body);
-  return row;
-}
-
-function createDay(date, key) {
-  const section = element("section", "feed-day");
-  const heading = element("h2", "datebar feed-date");
-  const day = element("time", null, date ? dateLabel.format(date) : "日期未知");
-  if (date) day.dateTime = key;
-  heading.append(day);
-  if (date) heading.append(element("span", "day", weekday.format(date)));
-  const list = element("ol", "timeline");
-  section.append(heading, list);
-  return { section, list };
-}
-
-export function createFeed(root, { openArticle }) {
-  const filter = root.querySelector("#platform");
-  const timeline = root.querySelector("#timeline");
-  const status = root.querySelector("#feed-message");
-  const pageStatus = root.querySelector("#page-message");
-  const next = root.querySelector("#next-page");
-  const retry = root.querySelector("#retry-feed");
-  const refresh = root.querySelector("#refresh-feed");
-  const clear = root.querySelector("#clear-platform");
-  for (const [value, name] of platforms) filter.add(new Option(name, value));
-
+export function createFeed({ channels, root, onOpen }) {
+  const tabs = [["", "全部"], ...platforms];
+  const items = [];
   const rows = new Map();
-  const days = new Map();
-  let client = null;
-  let inFlight = null;
+  let platform = "";
   let cursor = null;
-  let failedAction = null;
+  let request = null;
+  let failed = null;
+  let lastDay = null;
+  const list = el("div");
+  const tail = el("div", "more");
+  const sentinel = el("div");
+  root.replaceChildren(list, tail, sentinel);
 
-  function clearItems() {
-    cursor = null;
+  for (const [value, label] of tabs) {
+    const tab = button("channel", label, () => {
+      if (platform === value) return refresh();
+      platform = value;
+      paintTabs();
+      window.scrollTo(0, 0);
+      reset();
+      void load("initial");
+      tab.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
+    }, { "aria-pressed": "false" });
+    tab.dataset.value = value;
+    channels.append(tab);
+  }
+  function paintTabs() {
+    for (const tab of channels.children) tab.setAttribute("aria-pressed", String(tab.dataset.value === platform));
+  }
+  paintTabs();
+
+  function reset() {
+    request?.controller.abort();
+    request = null;
+    items.length = 0;
     rows.clear();
-    days.clear();
-    timeline.replaceChildren();
-    root.classList.remove("has-feed-items");
+    cursor = null;
+    lastDay = null;
+    list.replaceChildren();
   }
 
-  function append(items) {
-    for (const item of items) {
+  function append(page) {
+    for (const item of page) {
       if (rows.has(item.id)) continue;
-      const parsed = new Date(item.displayTime);
-      const date = Number.isNaN(parsed.getTime()) ? null : parsed;
-      const key = date ? dayKey.format(date) : "unknown";
-      let group = days.get(key);
-      if (!group) {
-        group = createDay(date, key);
-        days.set(key, group);
-        timeline.append(group.section);
+      const date = new Date(item.displayTime);
+      const key = Number.isNaN(date.getTime()) ? "unknown" : dayKey(date);
+      if (key !== lastDay) {
+        lastDay = key;
+        const label = key === "unknown" ? { name: "日期未知", sub: "" } : dayLabel(date);
+        list.append(el("h2", "day", label.name, el("small", null, label.sub)));
       }
-      const row = articleCard(item, date, openArticle);
-      group.list.append(row);
-      rows.set(item.id, { row, key });
+      const row = contentItem(item, onOpen);
+      rows.set(item.id, row);
+      items.push(item);
+      list.append(row);
     }
-    root.classList.toggle("has-feed-items", rows.size > 0);
   }
 
-  function cancel() {
-    inFlight?.controller.abort();
-    inFlight = null;
-  }
-
-  function renderControls() {
-    const loadingMore = inFlight?.action === "more";
-    refresh.disabled = Boolean(inFlight);
-    next.disabled = Boolean(inFlight);
-    next.hidden = !cursor;
-    next.textContent = loadingMore ? "加载中…" : failedAction === "more" ? "重试加载更多" : "加载更多";
-    retry.hidden = !failedAction || failedAction === "more";
-    clear.hidden = Boolean(inFlight || failedAction || rows.size || !filter.value);
-    timeline.setAttribute("aria-busy", String(Boolean(inFlight)));
+  function paintTail() {
+    if (request?.action === "initial" || request?.action === "refresh") {
+      tail.replaceChildren();
+      if (!items.length) list.replaceChildren(skeleton(5));
+      return;
+    }
+    if (failed) {
+      const text = errorText(failed.error);
+      if (!items.length) {
+        list.replaceChildren(stateBlock({ title: "信息广场暂时打不开", text, action: "重新加载", onAction: () => load(failed.action) }));
+        tail.replaceChildren();
+      } else tail.replaceChildren(button("btn small ghost", `${text} · 点此重试`, () => load(failed.action)));
+      return;
+    }
+    if (!items.length) {
+      list.replaceChildren(stateBlock({
+        title: "这里还没有内容", text: platform ? `${platforms.get(platform)}暂无文章` : "稍后再来看看",
+        action: platform ? "查看全部" : "刷新", onAction: () => platform ? channels.firstElementChild.click() : refresh(),
+      }));
+      tail.replaceChildren();
+      return;
+    }
+    tail.replaceChildren(request ? el("span", "spinner") : cursor ? "" : "已经到底了");
   }
 
   async function load(action) {
-    if (!client || inFlight || (action === "more" && !cursor)) return;
-    const request = { controller: new AbortController(), action, platform: filter.value };
-    const requestedCursor = action === "more" ? cursor : null;
-    inFlight = request;
-    failedAction = null;
-    status.textContent = action === "initial" ? "正在加载文章…" : action === "refresh" ? "正在刷新…" : "";
-    pageStatus.textContent = "";
-    renderControls();
-
+    if (request || (action === "more" && !cursor)) return;
+    const pending = { controller: new AbortController(), action };
+    request = pending;
+    failed = null;
+    paintTail();
     try {
-      const page = await client.list({ platform: request.platform, cursor: requestedCursor,
-        signal: request.controller.signal, retry: action === "initial" });
-      if (inFlight !== request || filter.value !== request.platform) return;
-      if (action !== "more") clearItems();
+      const page = await listContents({ platform, cursor: action === "more" ? cursor : null, signal: pending.controller.signal });
+      if (request !== pending) return;
+      if (action !== "more") { items.length = 0; rows.clear(); lastDay = null; list.replaceChildren(); }
       append(page.items);
-      cursor = page.nextCursor === requestedCursor ? null : page.nextCursor;
-      status.textContent = rows.size ? "" : "暂无符合条件的文章。";
+      cursor = page.nextCursor && page.nextCursor !== cursor ? page.nextCursor : null;
     } catch (error) {
-      if (inFlight !== request) return;
-      failedAction = action;
-      (action === "more" ? pageStatus : status).textContent = errorMessage(error);
+      if (pending.controller.signal.aborted) return;
+      failed = { action, error };
     } finally {
-      if (inFlight === request) {
-        inFlight = null;
-        renderControls();
+      if (request === pending) {
+        request = null;
+        paintTail();
+        // 一页不够填满屏幕时，哨兵一直可见、观察器不会再次触发，这里主动接着加载。
+        requestAnimationFrame(() => { if (nearEnd() && cursor && !failed && !request) void load("more"); });
       }
     }
   }
 
-  function changePlatform() {
-    cancel();
-    clearItems();
-    void load("initial");
+  function refresh() {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    void load("refresh");
   }
 
-  filter.addEventListener("change", changePlatform);
-  clear.addEventListener("click", () => {
-    filter.value = "";
-    filter.focus();
-    changePlatform();
-  });
-  refresh.addEventListener("click", () => void load("refresh"));
-  next.addEventListener("click", () => void load("more"));
-  retry.addEventListener("click", () => void load(failedAction));
+  const nearEnd = () => !root.closest(".page")?.hidden && sentinel.getBoundingClientRect().top < innerHeight + 600;
+
+  new IntersectionObserver((entries) => {
+    if (entries.some((entry) => entry.isIntersecting) && cursor && !failed) void load("more");
+  }, { rootMargin: "600px 0px" }).observe(sentinel);
 
   return {
-    connect(session) {
-      client = session;
-      void load("initial");
-    },
-    resetAccess() {
-      cancel();
-      clearItems();
-      failedAction = "initial";
-      status.textContent = "暂时无法读取信息广场，请稍后重试。";
-      pageStatus.textContent = "";
-      renderControls();
-    },
-    remove(id) {
-      const entry = rows.get(id);
-      if (!entry) return;
-      rows.delete(id);
-      entry.row.remove();
-      const day = days.get(entry.key);
-      if (!day.list.hasChildNodes()) {
-        day.section.remove();
-        days.delete(entry.key);
+    start() { void load("initial"); },
+    refresh,
+    items: () => items,
+    platform: () => platform,
+    more: () => cursor ? load("more").then(() => items) : Promise.resolve(items),
+    markPlaying(id, paused) {
+      for (const [key, row] of rows) {
+        row.classList.toggle("playing", key === id);
+        row.querySelector(".eq")?.remove();
+        if (key === id) {
+          const eq = el("span", paused ? "eq paused" : "eq", el("i"), el("i"), el("i"));
+          row.querySelector("h3").prepend(eq);
+        }
       }
-      root.classList.toggle("has-feed-items", rows.size > 0);
-      if (!rows.size && !inFlight && !failedAction) status.textContent = "暂无符合条件的文章。";
-      renderControls();
     },
   };
 }
