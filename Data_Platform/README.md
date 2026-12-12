@@ -135,6 +135,8 @@ docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api py
 
 管理员可用 `PUT /v1/collectors/wechat/settings` 设置 `collector_type`，手动任务也可单独指定版本。兼容默认值 `weixinmp_v1` 可能恢复微信窗口。需要在最小化状态工作时，明确选择 `weixinmp_v2`。后台任务固定使用独立的 `WeixinMp-Background.exe`，只读微信已渲染页面和本机公众号主页索引。没有足够的最新发布证据时会记录失败，不会打开微信或自动切至原版。单独的 `snapshot` 命令可导出带时间标记的快照。压缩包原版 `WeixinMp-Python.exe` 保留自动导航。[切换与后台诊断](docs/016-任务恢复.md#公众号采集器版本)
 
+独立桌面实验版 [WeixinMp-Isolated](tools/weixinmp_isolated/README.md) 仅提供 Windows 命令行。工作桌面已有微信时，真实搜索和最新采集直接停止。可用 `probe` 在独立测试窗核验本机已有主页及正文，结果标为快照。当前中台仍只分派原有两个版本。
+
 在 Windows 的 Data_Platform 目录运行。需要已启动并完成迁移的 Compose 数据中台，以及已登录的 Windows 微信 4.2.1.52。来源须处于活跃关注状态，且已允许保存正文和原始快照。用 `GET /v1/sources` 返回的公众号来源 ID 指定任务。
 
 ```powershell
