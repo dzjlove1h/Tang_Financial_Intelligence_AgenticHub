@@ -545,7 +545,10 @@ class WorkerDispatchTests(unittest.TestCase):
                 self.assertEqual(
                     launch.call_args.args[0],
                     [
-                        str(package / "WeixinMp-Python.exe"),
+                        str(
+                            package
+                            / ("WeixinMp-Background.exe" if background else "WeixinMp-Python.exe")
+                        ),
                         "latest",
                         "--no-mouse",
                         *background,

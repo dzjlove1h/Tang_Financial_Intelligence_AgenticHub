@@ -110,7 +110,38 @@ $target = if ($location) { ([Uri]::new([Uri]$url, [string]$location)).AbsolutePa
 """
 
 
-def check_url(value, shell, expected, *, include_text=False):
+def _post_fields(source):
+    """Read public WeChat photo/text post fields without running any page script."""
+
+    def meta(key):
+        match = re.search(r'<meta\s+property="og:' + key + r'"\s+content="([^"]*)"', source)
+        return html.unescape(match[1]).strip() if match else ""
+
+    def field(key):
+        fields = set(re.findall(r"(?m)^\s*" + key + r":\s*'((?:[^'\\]|\\.)*)'", source))
+        if len(fields) != 1:
+            return ""
+        raw = fields.pop()
+        decoded = re.sub(r"\\x([a-fA-F0-9]{2})", lambda m: chr(int(m[1], 16)), raw)
+        return html.unescape(decoded).strip()
+
+    text, title = field("content_noencode"), meta("title")
+    timestamp = field("create_timestamp")
+    if not text or not timestamp.isdigit():
+        return {}
+    return dict(
+        title=title or text.splitlines()[0][:80],
+        text=text,
+        bodyChars=len(text),
+        status="readable",
+        original=meta("url"),
+        published=int(timestamp),
+        publisher=field("nick_name"),
+        author_id=field("user_name"),
+    )
+
+
+def check_url(value, shell, expected, *, include_text=False, profile=False):
     url = public_article_url(value)
     if not url:
         return {"status": "invalid_url"}
@@ -118,7 +149,7 @@ def check_url(value, shell, expected, *, include_text=False):
     try:
         response = subprocess.run(
             [shell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", FETCH_PAGE],
-            input=url + "\n",
+            input=(value if profile else url) + "\n",
             encoding="utf-8",
             capture_output=True,
             check=True,
@@ -130,7 +161,24 @@ def check_url(value, shell, expected, *, include_text=False):
         result["status"] = "request_failed"
         return result
 
-    return parse_reply(url, reply, expected, include_text=include_text)
+    result = parse_reply(url, reply, expected, include_text=include_text)
+    if profile and result["status"] == "no_article" and include_text and expected is None:
+        result.update(_post_fields(reply["page"] or ""))
+    elif profile and result["status"] == "readable":
+        page = reply["page"]
+
+        def variable(name):
+            match = re.search(r"^\s*var " + name + r'\s*=\s*"([^"]*)";', page, re.M)
+            return html.unescape(match[1]) if match else ""
+
+        name = re.search(r'<a\b[^>]*\bid="js_name"[^>]*>(.*?)</a>', page, re.S)
+        result.update(
+            publisher=html.unescape(name[1]).strip() if name else "",
+            author_id=variable("user_name"),
+            original=variable("msg_link"),
+            published=int(variable("ct")) if variable("ct").isdigit() else None,
+        )
+    return result
 
 
 def parse_reply(url: str, reply: dict, expected: str | None, *, include_text: bool = False) -> dict:
@@ -170,10 +218,15 @@ def parse_reply(url: str, reply: dict, expected: str | None, *, include_text: bo
     return result
 
 
+def shell_path() -> str:
+    """Resolve a PowerShell executable for public HTTP requests."""
+    system_shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    return shutil.which("pwsh.exe") or str(system_shell)
+
+
 def read_public_article(url: str, title: str | None = None) -> dict:
     """Return text only for a readable first-party article matching the requested title."""
-    system_shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    return check_url(url, shutil.which("pwsh.exe") or str(system_shell), title, include_text=True)
+    return check_url(url, shell_path(), title, include_text=True)
 
 
 def main():

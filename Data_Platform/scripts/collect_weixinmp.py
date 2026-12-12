@@ -47,6 +47,10 @@ BACKGROUND_FAILURES = (
     "weixinmp_account_not_found",
     "weixinmp_account_ambiguous",
     "weixinmp_profile_not_rendered",
+    "weixinmp_profile_cache_unavailable",
+    "weixinmp_profile_cache_stale",
+    "weixinmp_article_identity_mismatch",
+    "weixinmp_latest_unconfirmed",
     "weixinmp_article_card_missing",
     "weixinmp_article_link_not_exposed",
     "weixinmp_verification_required",
@@ -131,7 +135,9 @@ def _latest(
 ) -> bytes:
     package = PACKAGES[collector_type]
     no_mouse = no_mouse or collector_type == "weixinmp_v2"
-    exe = package / "WeixinMp-Python.exe"
+    exe = package / (
+        "WeixinMp-Background.exe" if collector_type == "weixinmp_v2" else "WeixinMp-Python.exe"
+    )
     args = [str(exe), "latest"]
     if no_mouse:
         args.append("--no-mouse")

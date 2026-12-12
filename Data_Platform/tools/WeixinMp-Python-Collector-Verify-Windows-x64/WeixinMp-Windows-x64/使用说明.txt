@@ -1,31 +1,34 @@
-WeixinMp Python 版 · Windows x64 · 支持 --no-mouse
+微信公众号采集 · Windows x64 · 微信 4.2.1.52
 
-使用条件
-64 位 Windows 和系统的 .NET Framework 4.x 组件。
-启动并登录电脑版微信 4.2.1.52。EXE 内置 Python 运行时和依赖。
+启动并登录电脑微信，在当前目录使用 PowerShell 运行。EXE 已包含依赖。
 
-解压后，在 PowerShell 进入本目录运行：
-
-  .\WeixinMp-Python.exe status
-  .\WeixinMp-Python.exe search "腾讯科技" --no-mouse
-  .\WeixinMp-Python.exe latest "腾讯科技" --no-mouse
+一、原版程序
+  .\WeixinMp-Python.exe search "创业邦" --no-mouse
+  .\WeixinMp-Python.exe latest "创业邦" --no-mouse
   .\WeixinMp-Python.exe latest "腾讯科技" "深圳市腾讯" --no-mouse
 
-本项目适配版仅提供后台模式，兼容 --no-mouse 和 --background 参数。status 只读检查微信状态和可用页面数量。
-后台搜索需要微信已渲染搜一搜页面。程序不会恢复窗口或调用前台采集，检测到微信前台或窗口变化会停止。
-后台 latest 要求存在同名已渲染的公众号主页，最新文章需有可读取的原文链接或匹配的已渲染文章。
-没有主页时返回 weixinmp_profile_not_rendered。单独读取已知文章可用 .\WeixinMp-Python.exe article "链接" --title "预期标题"。
-标准输出为 UTF-8 JSON，标准错误包含 WEIXINMP_MONITOR 监测结果。不传这两个参数时也只走后台。
-同名时可追加认证主体关键词，多个查询可在脚本中顺序运行。
+原版文件与压缩包一致。保留搜索、打开主页、打开文章、获取链接和正文、关闭页签的功能。
+--no-mouse 不移动鼠标，但可能恢复微信窗口或影响焦点。
 
-包内源码可用 uv 运行：
+二、独立后台程序
+  .\WeixinMp-Background.exe status
+  .\WeixinMp-Background.exe search "创业邦" --background
+  .\WeixinMp-Background.exe latest "36氪" --background
+  .\WeixinMp-Background.exe snapshot "创业邦"
+  .\WeixinMp-Background.exe article "微信公开文章链接" --title "预期标题"
 
-  uv run --python 3.12 .\WeixinMp.py latest "腾讯科技" --no-mouse
+默认只读已有页面和微信本机的公众号主页索引，不打开新页或自动调用原版。
+latest 需要带日期的已渲染主页和链接，或能与搜一搜更新时间核对的近期主页索引。
+snapshot 可单独读取最近 6 小时内已更新的主页索引，返回其中最新的头条和正文。
+snapshot_only 仅代表快照时点。search_update_match 表示搜索更新时间与快照相符。
+主页索引不会因读取自动刷新。缺少主页或证据不足时，latest 返回失败。
+实验参数 --submit-search 可能让微信获得焦点，不能和 --background 同时使用。
+标准输出为 UTF-8 JSON。标准错误的 WEIXINMP_MONITOR 记录可见窗口、前台与鼠标变化。
 
-文章链接核验
+三、原文核验
   .\WeixinMp-Verify.exe "https://mp.weixin.qq.com/s/wtKVafZ-mcm4HGP-oXj7dA"
   .\WeixinMp-Verify.exe "链接一" "链接二"
   .\WeixinMp-Verify.exe "链接" --title "预期标题"
 
-核验命令直接读取公开文章页，可单独运行。它优先使用 PowerShell 7，也支持系统自带的 Windows PowerShell 5.1。输出 JSON 数组，readable 表示取得了标题及非空正文，bodyChars 是正文字符数。verification_required 表示请求被转到验证页。全部可读且通过指定的标题检查时退出码为 0，其他检查结果为 1。
-核验工具源码为 WeixinMpVerify.py。两个 EXE 均可直接运行，无需另装 Python。
+核验命令直接读取公开文章。readable 表示取得标题和非空正文。verification_required 表示微信要求验证。
+原版源码入口为 WeixinMp.py。后台源码入口为 WeixinMpBackground.py。两者可分别通过 uv run --python 3.12 执行。

@@ -12,8 +12,8 @@ from unittest.mock import Mock, patch
 from scripts.collect_weixinmp import PACKAGES, _latest
 from scripts.run_collectors import failure
 
-TOOL = runpy.run_path(str(PACKAGES["weixinmp_v2"] / "WeixinMp.py"))
 with patch.object(sys, "path", [str(PACKAGES["weixinmp_v2"]), *sys.path]):
+    TOOL = runpy.run_path(str(PACKAGES["weixinmp_v2"] / "WeixinMpBackground.py"))
     import WeixinMpRendered as rendered
 Automation = TOOL["WeixinAutomation"]
 ACCOUNT = "经纬创投"
@@ -147,7 +147,7 @@ class BackgroundTests(unittest.TestCase):
             controls.submit(ACCOUNT)
         controls.ui.AutoSetFocus = False
         field.CurrentValue = "旧的关键词"
-        with patch.object(rendered.time, "monotonic", side_effect=[0, 9]):
+        with patch.object(rendered.time, "monotonic", side_effect=[0, 0, 9]):
             with self.assertRaisesRegex(rendered.BackgroundError, "input_not_applied"):
                 controls.submit(ACCOUNT)
         button.Invoke.assert_called_once_with()
@@ -169,7 +169,9 @@ class BackgroundTests(unittest.TestCase):
             patch.object(rendered, "SearchControls", return_value=controls),
             patch.object(rendered.time, "monotonic", side_effect=[0, 1, 6, 9, 11]),
         ):
-            self.assertEqual(rendered.search(self.app, controls.guard, ACCOUNT), [None] * 4)
+            self.assertEqual(
+                rendered.search(self.app, controls.guard, ACCOUNT, submit=True), [None] * 4
+            )
         button.Invoke.assert_called_once_with()
         controls.submit.assert_called_once_with(ACCOUNT)
         controls.resubmit_if_stale(ACCOUNT, old + "changed")
@@ -195,6 +197,7 @@ class BackgroundTests(unittest.TestCase):
         pages = [(10, doc, rendered.SEARCH + "?type=0&query=" + ACCOUNT)]
         with (
             patch.object(rendered, "_documents", return_value=pages),
+            patch.object(rendered, "read_profiles", return_value={}),
             patch.object(rendered, "WindowMonitor"),
             patch.object(rendered, "SearchControls") as controls,
         ):

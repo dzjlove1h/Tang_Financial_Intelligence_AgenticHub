@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from ctypes import wintypes
 from urllib.parse import parse_qs, urlsplit
 
+from WeixinMpProfile import article_head, read_profiles
 from WeixinMpVerify import public_article_url, read_public_article
 
 SEARCH = "weixin://resourceid/Search/app.html"
@@ -28,7 +29,9 @@ def _process_ids(automation, name):
 class WindowMonitor:
     """Sample window state while the action runs. Never restore, move or hide any window."""
 
-    def __init__(self, automation, main):
+    def __init__(self, automation, main, *, passive=False):
+        self.passive = passive
+        self.baseline = None
         self.automation = automation
         self.win = automation.win
         self.main = main
@@ -44,6 +47,7 @@ class WindowMonitor:
             window_changes=0,
             pointer_changes=0,
             minimized_before=bool(self.win.IsIconic(main)),
+            hidden_before=not bool(self.win.IsWindowVisible(main)),
         )
 
     def sample(self):
@@ -61,14 +65,19 @@ class WindowMonitor:
         pointer = (point.x, point.y)
         if not self.stats["samples"]:
             self.initial = visible
+            if getattr(self, "passive", False) and not visible:
+                self.baseline = foreground
         else:
+            if foreground != self.foreground:
+                self.baseline = None
             self.stats["pointer_changes"] += int(self.pointer != pointer)
             self.stats["foreground_changes"] += int(self.foreground != foreground)
         self.foreground, self.pointer = foreground, pointer
         self.stats["samples"] += 1
         if self.win.process_id(foreground) in self.ids:
             self.stats["wechat_foreground"] = True
-            self.failure = "weixinmp_foreground_detected"
+            if foreground != getattr(self, "baseline", None):
+                self.failure = "weixinmp_foreground_detected"
         if visible != self.initial:
             self.stats["window_changes"] += 1
             self.failure = "weixinmp_window_changed"
@@ -95,7 +104,10 @@ class WindowMonitor:
     def check(self):
         if self.failure:
             raise BackgroundError(self.failure)
-        if self.win.process_id(self.win.GetForegroundWindow()) in self.ids:
+        foreground = self.win.GetForegroundWindow()
+        if self.win.process_id(foreground) in self.ids and foreground != getattr(
+            self, "baseline", None
+        ):
             self.stats["wechat_foreground"] = True
             self.failure = "weixinmp_foreground_detected"
             raise BackgroundError(self.failure)
@@ -117,6 +129,8 @@ class WindowMonitor:
             if thread.is_alive():
                 self.failure = "weixinmp_monitor_failed"
             self.stats["minimized_after"] = bool(self.win.IsIconic(self.main))
+            if "hidden_before" in self.stats:
+                self.stats["hidden_after"] = not bool(self.win.IsWindowVisible(self.main))
             print("WEIXINMP_MONITOR", json.dumps(self.stats), file=sys.stderr, flush=True)
             self.check()
 
@@ -227,14 +241,27 @@ class SearchControls:
         self.guard()
         if field.CurrentIsReadOnly or self.ui.AutoSetFocus:
             raise BackgroundError("weixinmp_background_unavailable")
-        if field.CurrentValue != query:
+        old = field.CurrentValue
+        retry_at = time.monotonic() + 1.6 if old != query else None
+        if old != query:
             field.SetValue(query)
         # A minimized renderer updates its UIA value asynchronously. Never submit stale text.
         until = time.monotonic() + 8
         while time.monotonic() < until:
             time.sleep(0.15)
             self.guard()
-            if self.controls()[0].CurrentValue == query:
+            current = self.controls()[0]
+            if retry_at is not None and time.monotonic() >= retry_at:
+                retry_at = None
+                if (
+                    current.CurrentValue == old
+                    and not current.CurrentIsReadOnly
+                    and not self.ui.AutoSetFocus
+                ):
+                    self.guard()
+                    current.SetValue(query)
+                    continue
+            if current.CurrentValue == query:
                 # A minimized page may still have a pending input event after UIA reflects it.
                 time.sleep(1.1)
                 field, button = self.controls()
@@ -274,7 +301,7 @@ def _matching_cards(controls, doc, query):
     ]
 
 
-def search(automation, guard, query):
+def search(automation, guard, query, *, submit=False):
     """Return exact official-account cards. Never click an account or article result."""
     controls = SearchControls(None, guard)
     doc, url = controls.locate(automation)
@@ -287,6 +314,8 @@ def search(automation, guard, query):
         cards = _matching_cards(controls, doc, query)
         if cards:
             return cards
+    if not submit:
+        return []
     controls.submit(query)
     retry_after = time.monotonic() + 5
     may_retry = not is_result(url)
@@ -387,6 +416,7 @@ def status(automation) -> dict:
     return {
         "wechat_foreground": monitor.stats["wechat_foreground"],
         "minimized": monitor.stats["minimized_before"],
+        "hidden": monitor.stats["hidden_before"],
         "search_ready": ready,
         "auto_set_focus": bool(controls.ui.AutoSetFocus),
         "search_pages": len(handles),
@@ -398,15 +428,51 @@ def status(automation) -> dict:
 def run(automation, args):
     """Run a monitored search or latest request. A blocked stage never starts the UI workflow."""
     handle = automation.weixin_window()
-    monitor = WindowMonitor(automation, handle)
+    submit = getattr(args, "submit_search", False)
+    monitor = WindowMonitor(automation, handle, passive=not submit)
     with monitor.observe():
-        cards = search(automation, monitor.check, args.account)
+        if args.command == "snapshot":
+            profiles = read_profiles({args.account})
+            if args.account not in profiles:
+                raise BackgroundError("weixinmp_profile_not_rendered")
+            head = article_head(profiles[args.account])
+            monitor.check()
+            return head.fetch(confirmed=False)
+        try:
+            cards = search(automation, monitor.check, args.account, submit=submit)
+        except BackgroundError as exc:
+            if submit or str(exc) != "weixinmp_background_unavailable":
+                raise
+            cards = []
         if args.command == "search":
-            return cards
+            if cards:
+                return cards
+            # Do not write a keyword into an invisible Chromium window by default.
+            profiles = read_profiles({args.account})
+            if args.account not in profiles:
+                return []
+            head = article_head(profiles[args.account])
+            return [head.account + " 公众号"]
         matches = [card for card in cards if args.subject.strip().casefold() in card.casefold()]
-        if not matches:
+        if not matches and (args.subject or submit):
             raise BackgroundError("weixinmp_account_not_found")
         if len(matches) > 1:
             raise BackgroundError("weixinmp_account_ambiguous")
         monitor.check()
-        return latest(automation, args.account, list(_documents(automation)))
+        try:
+            return latest(automation, args.account, list(_documents(automation)))
+        except BackgroundError as error:
+            if str(error) not in (
+                "weixinmp_profile_not_rendered",
+                "weixinmp_article_link_not_exposed",
+            ):
+                raise
+            profiles = read_profiles({args.account})
+            if args.account not in profiles:
+                raise
+            head = article_head(profiles[args.account])
+            if not matches:
+                raise BackgroundError("weixinmp_latest_unconfirmed")
+            head.confirm(matches[0], time.time())
+            monitor.check()
+            return head.fetch(confirmed=True)
