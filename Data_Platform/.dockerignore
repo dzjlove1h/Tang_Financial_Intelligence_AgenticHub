@@ -5,3 +5,4 @@
 !database/
 !database/migrations/
 !database/migrations/*.sql
+!tools/WeixinMp-Python-Collector-Verify-Windows-x64/WeixinMp-Windows-x64/WeixinMpVerify.py

@@ -16,7 +16,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from uuid import UUID, uuid4
 
-from scripts import run_collectors
+from scripts import collect_weixinmp, run_collectors
 from scripts.collector_timing import TIMING_ENV, forward_timings, measure_stage, stage_durations_ms
 
 
@@ -104,18 +104,170 @@ class CollectorApiTests(unittest.TestCase):
             timeout=20,
         )
 
-    def worker(self, output, response, code=0, stderr=b""):
+    def worker(self, output, response, code=0, stderr=b"", *, platform="xiaohongshu"):
         fixture = subprocess.CompletedProcess([], code, json.dumps(response).encode(), stderr)
         with (
             patch.object(run_collectors, "run_command", return_value=fixture) as process,
             patch.object(
                 sys,
                 "argv",
-                ["run_collectors", "--once", "--platform", "xiaohongshu", "--output", str(output)],
+                ["run_collectors", "--once", "--platform", platform, "--output", str(output)],
             ),
         ):
             run_collectors.main()
         return process
+
+    def test_wechat_collector_selection_quality_and_retry_snapshot(self):
+        settings = "/collectors/wechat/settings"
+        old, new = "weixinmp_v1", "weixinmp_v2"
+        self.assertEqual(self.api("GET", settings)["collector_type"], old)
+        self.api("PUT", settings, {"enabled": True, "collector_type": "other"}, status=422)
+        config = {"enabled": True, "collector_type": new}
+        self.api("PUT", settings, config, token=self.member, status=403)
+        self.api("PUT", "/collectors/x/settings", config, status=422)
+        self.api("PUT", settings, {"enabled": True})
+        source = self.api(
+            "POST",
+            "/sources",
+            {
+                "platform": "wechat",
+                "display_name": "采集器切换验收",
+                "scope": "personal",
+            },
+        )["id"]
+        jobs = f"/sources/{source}/collection-jobs"
+        issues = f"/collection-failures?source_id={source}"
+        schedule = f"/sources/{source}/collection-schedule"
+        request = {"operation_id": str(uuid4())}
+        self.api("POST", jobs, {**request, "collector_type": "invalid"}, status=422)
+        self.api("POST", jobs, request, token=self.member, status=404)
+        first = self.api("POST", jobs, request, status=202)
+        self.assertEqual(first["collector_type"], old)
+        self.assertEqual(self.api("PUT", settings, config)["collector_type"], new)
+        self.assertEqual(self.api("GET", settings, token=self.other_org)["collector_type"], old)
+        self.api("PUT", settings, {"enabled": False})
+        self.assertEqual(self.api("PUT", settings, {"enabled": True})["collector_type"], new)
+        self.assertEqual(self.api("POST", jobs, request, status=202), first)
+        self.api("POST", jobs, {**request, "collector_type": new}, status=409)
+        missing = {
+            "article_id": "fixture",
+            "body_available": False,
+            "export_body_chars": 0,
+            "body_chars": 0,
+            "image_references": 0,
+            "media_references": 0,
+            "ready": {"raw": 1},
+            "media_status": "detail_unavailable",
+            "detail_error": "detail_timeout",
+            "text": "private body",
+            "article_url": "private link",
+        }
+        successful = {
+            **missing,
+            "body_available": True,
+            "export_body_chars": 30,
+            "body_chars": 30,
+            "media_status": "extracted",
+            "media_references": 4,
+            "image_references": 2,
+            "ready": {"image": 2, "cover": 1, "raw": 1},
+            "detail_error": None,
+        }
+
+        def dispatch(report, version, code=0):
+            with tempfile.TemporaryDirectory() as output, patch.object(sys, "platform", "win32"):
+                proc = self.worker(output, report, code, platform="wechat")
+            cmd = proc.call_args.args[0]
+            self.assertIn("--no-mouse", cmd)
+            self.assertEqual(cmd[cmd.index("--collector-type") + 1], version)
+            self.assertIn(source, cmd)
+
+        dispatch(missing, old)
+        work = jobs + "/" + first["id"]
+        self.assertEqual(self.api("GET", work)["status"], "retrying")
+        failure = self.api("GET", issues + "&collector_type=" + old)[0]
+        self.assertEqual(failure["collector_type"], old)
+        self.assertFalse(failure["quality"]["body_available"])
+        self.assertEqual(failure["quality"]["detail_error"], "detail_timeout")
+        self.assertNotIn("private", str(failure))
+        self.assertEqual(self.api("GET", issues + "&collector_type=" + new), [])
+        self.clock_due("collector_jobs", "ready_at", "id", first["id"])
+        dispatch({"error": "weixinmp_login_required"}, old, 1)
+        self.assertEqual(self.api("GET", work)["status"], "failed")
+        self.assertEqual(self.api("POST", work + "/retry", status=202)["collector_type"], old)
+        dispatch(successful, old)
+        detail = self.api("GET", work)
+        self.assertEqual(detail["status"], "succeeded")
+        self.assertIsNone(detail["attempt_history"][1]["quality"])
+        self.assertEqual(detail["attempt_history"][2]["quality"], detail["quality"])
+        self.assertEqual(detail["quality"]["images_ready"], 2)
+        self.assertEqual(detail["quality"]["image_references"], 2)
+        self.assertEqual(detail["quality"]["body_chars"], 30)
+        self.assertNotIn("private", str(detail))
+        self.assertEqual(self.api("GET", issues, token=self.member), [])
+        self.assertEqual(self.api("GET", jobs + "?collector_type=" + new), [])
+
+        manual = self.api(
+            "POST", jobs, {"operation_id": str(uuid4()), "collector_type": old}, status=202
+        )
+        self.assertEqual(manual["collector_type"], old)
+        dispatch(successful, old)
+        self.assertEqual(self.api("GET", settings)["collector_type"], new)
+        self.api("PUT", schedule, {"enabled": True, "interval_seconds": 3600})
+        self.clock_due("collector_schedules", "next_run_at", "source_id", source)
+        dispatch(successful, new)
+        listed = self.api("GET", f"/collection-jobs?source_id={source}&collector_type={new}")[
+            "items"
+        ]
+        self.assertEqual(len(listed), 1)
+        self.assertEqual(listed[0]["trigger"], "scheduled")
+        self.assertEqual(listed[0]["quality"], detail["quality"])
+        self.assertEqual(listed, self.api("GET", jobs + "?collector_type=" + new))
+        self.api("GET", "/collection-jobs?collector_type=other", status=422)
+        self.api("GET", issues + "&collector_type=other", status=422)
+        observed = self.api("POST", jobs, {"operation_id": str(uuid4())}, status=202)
+        desktop = {
+            "samples": 30,
+            "foreground_changes": 0,
+            "window_changes": 0,
+            "pointer_changes": 0,
+            "wechat_foreground": False,
+            "minimized_before": True,
+            "minimized_after": True,
+        }
+        dispatch({"error": "weixinmp_profile_not_rendered", "desktop": desktop}, new, 1)
+        blocked = self.api("GET", jobs + "/" + observed["id"])
+        self.assertEqual(blocked["status"], "failed")
+        self.assertEqual(blocked["quality"]["desktop"], desktop)
+        self.assertIsNone(blocked["quality"]["body_chars"])
+        self.assertEqual(
+            self.api("GET", issues + "&collector_type=" + new)[0]["quality"]["desktop"], desktop
+        )
+        last = self.api("POST", jobs, {"operation_id": str(uuid4())}, status=202)
+        self.assertEqual(last["collector_type"], new)
+        legacy = subprocess.check_output(
+            [
+                "docker",
+                "compose",
+                "exec",
+                "-T",
+                "api",
+                "python",
+                "-m",
+                "app.collector_queue",
+                "claim",
+                "--platform",
+                "wechat",
+            ],
+            timeout=30,
+        )
+        self.assertIsNone(json.loads(legacy))
+        claimed = run_collectors.queue("claim", ["--platform", "wechat"])
+        self.assertEqual(claimed["id"], last["id"])
+        run_collectors.queue("complete", [], {"job_id": last["id"], "attempt": 1})
+        mismatch = self.api("GET", issues + "&collector_type=" + new)[0]
+        self.assertEqual(mismatch["errors"][0]["reason"], "collector_type_mismatch")
+        self.assertFalse(mismatch["errors"][0]["retryable"])
 
     def test_http_configuration_retry_recovery_and_failure_history(self):
         platform = "/collectors/xiaohongshu/settings"
@@ -132,6 +284,12 @@ class CollectorApiTests(unittest.TestCase):
         issues = f"/collection-failures?source_id={source}"
         self.api("POST", jobs, {"operation_id": str(uuid4())}, status=409)
         self.api("PUT", platform, {"enabled": True})
+        self.api(
+            "POST",
+            jobs,
+            {"operation_id": str(uuid4()), "collector_type": "weixinmp_v1"},
+            status=422,
+        )
         self.assertFalse(self.api("GET", platform, token=self.other_org)["enabled"])
         self.assertFalse(self.api("GET", schedule)["enabled"])
         self.api("PUT", schedule, {"enabled": True, "interval_seconds": 1}, status=422)
@@ -319,8 +477,88 @@ class CollectorApiTests(unittest.TestCase):
         self.api("GET", path + f"?cursor={private['id']}", token=self.member, status=422)
         self.api("GET", path + f"?cursor={uuid4()}", status=422)
 
+    def test_verify_uses_only_visible_current_wechat_content(self):
+        # A deliberately invalid stored URL must never cause a network request.
+        for platform in ("wechat", "x"):
+            source = self.api(
+                "POST",
+                "/sources",
+                {
+                    "platform": platform,
+                    "display_name": "核验权限测试",
+                    "scope": "personal",
+                },
+            )["id"]
+            content = uuid4()
+            subprocess.run(
+                [
+                    "docker",
+                    "compose",
+                    "exec",
+                    "-T",
+                    "db",
+                    "psql",
+                    "-Xq",
+                    "-v",
+                    "ON_ERROR_STOP=1",
+                    "-U",
+                    "postgres",
+                    "-d",
+                    "platform",
+                    "-c",
+                    f"""INSERT INTO data.contents
+                    (id,platform,source_id,identity_key,title,body_text,source_url,author_name,version,content_hash)
+                    VALUES ('{content}','{platform}','{UUID(source)}','{content}','Test','',
+                            'https://example.org/reject','Test',1,'test');
+                    INSERT INTO data.source_contents(source_id,content_id)
+                    VALUES ('{UUID(source)}','{content}')""",
+                ],
+                check=True,
+                timeout=20,
+            )
+            path = f"/contents/{content}/verify"
+            self.api("POST", path, token=self.member, status=404)
+            self.api("POST", path, token=self.other_org, status=404)
+            if platform == "wechat":
+                result = self.api("POST", path, {"url": "https://mp.weixin.qq.com/s/ignored"})
+                self.assertEqual(result["content_id"], str(content))
+                self.assertEqual(result["version"], 1)
+                self.assertEqual(result["status"], "invalid_url")
+            else:
+                self.api("POST", path, status=422)
+
 
 class WorkerDispatchTests(unittest.TestCase):
+    def test_collector_selection_is_a_fixed_package_not_an_executable_path(self):
+        self.assertEqual(set(collect_weixinmp.PACKAGES), {"weixinmp_v1", "weixinmp_v2"})
+        self.assertEqual(len(set(collect_weixinmp.PACKAGES.values())), 2)
+        for version, package in collect_weixinmp.PACKAGES.items():
+            with (
+                self.subTest(collector=version),
+                patch(
+                    "scripts.collect_weixinmp.subprocess.run",
+                    return_value=subprocess.CompletedProcess([], 0, b"{}", b""),
+                ) as launch,
+            ):
+                collect_weixinmp._latest("经纬创投", "", no_mouse=True, collector_type=version)
+                background = ["--background"] if version == "weixinmp_v2" else []
+                self.assertEqual(
+                    launch.call_args.args[0],
+                    [
+                        str(package / "WeixinMp-Python.exe"),
+                        "latest",
+                        "--no-mouse",
+                        *background,
+                        "经纬创投",
+                    ],
+                )
+                self.assertEqual(launch.call_args.kwargs["cwd"], package)
+        with patch("scripts.collect_weixinmp.subprocess.run", side_effect=FileNotFoundError):
+            with self.assertRaisesRegex(RuntimeError, "weixinmp_package_missing"):
+                collect_weixinmp._latest("经纬创投", "", collector_type="weixinmp_v2")
+        with self.assertRaises(KeyError):
+            collect_weixinmp._latest("经纬创投", "", collector_type="../untrusted")
+
     def test_failed_stage_timing_survives_nested_collector_capture(self):
         captured = io.StringIO()
         with (

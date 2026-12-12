@@ -29,6 +29,18 @@ PERMANENT = {
     "unsupported_host",
     "wechat_body_and_raw_storage_policies_required",
     "weixinmp_login_required",
+    "weixinmp_package_missing",
+    "weixinmp_package_outdated",
+    "weixinmp_background_unavailable",
+    "weixinmp_foreground_detected",
+    "weixinmp_window_changed",
+    "weixinmp_monitor_failed",
+    "weixinmp_autofocus_enabled",
+    "weixinmp_profile_not_rendered",
+    "weixinmp_article_link_not_exposed",
+    "weixinmp_verification_required",
+    "weixinmp_title_mismatch",
+    "weixinmp_version_unsupported",
     "weixinmp_account_ambiguous",
     "weixinmp_account_not_found",
     "douyin_source_profile_required",
@@ -94,6 +106,8 @@ def command_for(job: dict, output: Path, container_name: str) -> list[str]:
             source,
             "--run-weixinmp",
             "--no-mouse",
+            "--collector-type",
+            job.get("collector_type") or "weixinmp_v1",
         ]
     if platform == "douyin":
         return [
@@ -201,7 +215,10 @@ def get_errors(platform: str, result: subprocess.CompletedProcess, output: Path)
         ]
     if platform == "wechat":
         if report.get("error"):
-            return [failure("discovery", report["error"])]
+            stage = "launch" if report["error"] == "weixinmp_package_missing" else "discovery"
+            return [failure(stage, report["error"])]
+        if not report:
+            return [failure("worker", "collector_result_unavailable")]
         errors = []
         if report.get("detail_error") and not report.get("body_available"):
             errors.append(failure("detail", report["detail_error"], report.get("article_id")))
@@ -220,22 +237,52 @@ def get_errors(platform: str, result: subprocess.CompletedProcess, output: Path)
     ]
 
 
-def execute(job: dict, root: Path) -> tuple[list[dict], dict[str, int]]:
-    """Return code-based diagnostics and measured stage durations from the adapter run."""
+def wechat_quality(report: dict) -> dict | None:
+    """Return bounded observations from an ingestion report, never raw article data."""
+    desktop = {"desktop": report["desktop"]} if report.get("desktop") else {}
+    if report.get("error") or "body_chars" not in report:
+        return desktop or None
+    counts = {
+        key: report[key]
+        for key in ("export_body_chars", "body_chars", "image_references", "media_references")
+    }
+    counts["images_ready"] = report["ready"].get("image", 0)
+    if any(type(value) is not int or value < 0 for value in counts.values()):
+        raise ValueError("invalid_wechat_measurements")
+    if report["media_status"] not in ("extracted", "detail_unavailable", "not_provided"):
+        raise ValueError("invalid_wechat_media_status")
+    error = report.get("detail_error")
+    return {
+        **desktop,
+        **counts,
+        "body_available": counts["body_chars"] > 0,
+        "media_status": report["media_status"],
+        "detail_error": failure("detail", error)["reason"] if error else None,
+    }
+
+
+def execute(job: dict, root: Path) -> tuple[list[dict], dict[str, int], dict | None]:
+    """Return code-based diagnostics, measured stage durations and optional article quality."""
     output = root / job["source_id"]
     platform = job["platform"]
     name = f"dp-collect-{job['id']}-{job['attempt']}"
     stderr = b""
+    quality = None
     try:
         output.mkdir(parents=True, exist_ok=True)
         if platform == "douyin":
             for report in ("summary-selected.json", "archive-selected.json"):
                 (output / report).unlink(missing_ok=True)
         if platform == "wechat" and sys.platform != "win32":
-            return [failure("launch", "unsupported_host")], {}
+            return [failure("launch", "unsupported_host")], {}, None
         result = run_command(command_for(job, output, name), job["timeout_seconds"])
         stderr = result.stderr
         errors = get_errors(platform, result, output)
+        if platform == "wechat":
+            report = read_report(result.stdout)
+            quality = wechat_quality(report)
+            if not errors and (not quality or "body_chars" not in quality):
+                errors = [failure("worker", "collector_result_unavailable")]
         if result.returncode and not errors:
             errors = [failure("launch", f"collector_exit_{abs(result.returncode)}")]
     except subprocess.TimeoutExpired as error:
@@ -248,12 +295,15 @@ def execute(job: dict, root: Path) -> tuple[list[dict], dict[str, int]]:
             except (OSError, subprocess.SubprocessError):
                 log.warning("Collector container cleanup deferred for job %s", job["id"])
         errors = [failure("worker", "collector_timeout")]
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         errors = [failure("worker", "collector_result_unavailable")]
-    return errors, stage_durations_ms(stderr)
+    return errors, stage_durations_ms(stderr), quality
 
 
 def queue(command: str, args: list[str], data: dict | None = None) -> dict | None:
+    # Older workers ignore collector_type and would launch v1 on a v2 lease.
+    if command == "claim" and (not args or "wechat" in args):
+        args = [*args, "--supports-weixinmp-v2"]
     process = subprocess.run(
         [
             "docker",
@@ -291,13 +341,15 @@ def main() -> None:
                 job = queue("claim", filters)
                 if job:
                     started = time.perf_counter_ns()
-                    errors, durations = execute(job, args.output.resolve())
+                    errors, durations, quality = execute(job, args.output.resolve())
                     pending = {
                         "job_id": job["id"],
                         "attempt": job["attempt"],
                         "errors": errors,
                         "execution_ms": (time.perf_counter_ns() - started) // NS_PER_MS,
                         "stage_durations_ms": durations,
+                        "collector_type": job.get("collector_type"),
+                        "quality": quality,
                     }
             if pending:
                 saved = queue("complete", [], pending)

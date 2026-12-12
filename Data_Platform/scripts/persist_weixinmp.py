@@ -59,6 +59,7 @@ def ingest(
         if stored_id and account_id and stored_id != account_id:
             raise ValueError("configured_account_id_mismatch")
         article = observation(payload, source["account"], stored_id or account_id)
+        export_body_chars = len(article["public_text"])
         if resolve_detail:
             article = fetch_detail(article)
     key = article["article_id"]
@@ -71,7 +72,10 @@ def ingest(
         "source_id": source_id,
         "article_id": key,
         "article_url": article["article_url"],
+        "export_body_chars": export_body_chars,
+        "body_chars": len(article["public_text"]),
         "body_available": bool(article["public_text"]),
+        "image_references": sum(asset["role"] == "image" for asset in article["assets"]),
         "media_status": article["media_status"],
         "media_references": len(article["assets"]),
         "detail_source": article.get("detail_source", "discovery_export"),

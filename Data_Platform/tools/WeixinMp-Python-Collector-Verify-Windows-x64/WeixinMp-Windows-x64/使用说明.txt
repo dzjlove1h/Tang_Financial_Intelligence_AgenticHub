@@ -1,0 +1,31 @@
+WeixinMp Python 版 · Windows x64 · 支持 --no-mouse
+
+使用条件
+64 位 Windows 和系统的 .NET Framework 4.x 组件。
+启动并登录电脑版微信 4.2.1.52。EXE 内置 Python 运行时和依赖。
+
+解压后，在 PowerShell 进入本目录运行：
+
+  .\WeixinMp-Python.exe status
+  .\WeixinMp-Python.exe search "腾讯科技" --no-mouse
+  .\WeixinMp-Python.exe latest "腾讯科技" --no-mouse
+  .\WeixinMp-Python.exe latest "腾讯科技" "深圳市腾讯" --no-mouse
+
+本项目适配版仅提供后台模式，兼容 --no-mouse 和 --background 参数。status 只读检查微信状态和可用页面数量。
+后台搜索需要微信已渲染搜一搜页面。程序不会恢复窗口或调用前台采集，检测到微信前台或窗口变化会停止。
+后台 latest 要求存在同名已渲染的公众号主页，最新文章需有可读取的原文链接或匹配的已渲染文章。
+没有主页时返回 weixinmp_profile_not_rendered。单独读取已知文章可用 .\WeixinMp-Python.exe article "链接" --title "预期标题"。
+标准输出为 UTF-8 JSON，标准错误包含 WEIXINMP_MONITOR 监测结果。不传这两个参数时也只走后台。
+同名时可追加认证主体关键词，多个查询可在脚本中顺序运行。
+
+包内源码可用 uv 运行：
+
+  uv run --python 3.12 .\WeixinMp.py latest "腾讯科技" --no-mouse
+
+文章链接核验
+  .\WeixinMp-Verify.exe "https://mp.weixin.qq.com/s/wtKVafZ-mcm4HGP-oXj7dA"
+  .\WeixinMp-Verify.exe "链接一" "链接二"
+  .\WeixinMp-Verify.exe "链接" --title "预期标题"
+
+核验命令直接读取公开文章页，可单独运行。它优先使用 PowerShell 7，也支持系统自带的 Windows PowerShell 5.1。输出 JSON 数组，readable 表示取得了标题及非空正文，bodyChars 是正文字符数。verification_required 表示请求被转到验证页。全部可读且通过指定的标题检查时退出码为 0，其他检查结果为 1。
+核验工具源码为 WeixinMpVerify.py。两个 EXE 均可直接运行，无需另装 Python。

@@ -133,6 +133,8 @@ docker compose run --rm --no-deps -T -v "${PWD}:/workspace" -w /workspace api py
 
 ## 微信公众号最新文章采集
 
+管理员可用 `PUT /v1/collectors/wechat/settings` 设置 `collector_type`，手动任务也可单独指定版本。兼容默认值 `weixinmp_v1` 可能恢复微信窗口。需要在最小化状态工作时，明确选择 `weixinmp_v2`。新版只使用已渲染的搜索页、主页和文章，不会改用旧版。缺少主页或链接时会记录失败，暂未实现仅凭公众号名就能在所有情况下后台获取最新文章。[切换与后台诊断](docs/016-任务恢复.md#公众号采集器版本)
+
 在 Windows 的 Data_Platform 目录运行。需要已启动并完成迁移的 Compose 数据中台，以及已登录的 Windows 微信 4.2.1.52。来源须处于活跃关注状态，且已允许保存正文和原始快照。用 `GET /v1/sources` 返回的公众号来源 ID 指定任务。
 
 ```powershell

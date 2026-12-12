@@ -10,7 +10,13 @@ from psycopg2.extras import RealDictCursor
 from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
 from .auth import Actor, CurrentActor
-from .collector_queue import ATTEMPT_LIMIT, ELIGIBLE, Platform
+from .collector_queue import (
+    ATTEMPT_LIMIT,
+    DEFAULT_WECHAT_COLLECTOR,
+    ELIGIBLE,
+    Platform,
+    WechatCollector,
+)
 from .db import database
 from .sources import visible_source
 
@@ -22,11 +28,16 @@ JOB_SOURCE = """FROM data.collector_jobs j JOIN data.sources s ON s.id=j.source_
 SOURCE_VISIBILITY = "s.org_id=%s AND (s.scope='organization' OR s.owner_id=%s)"
 JOB_TIMING = """j.*,
     greatest(0,extract(epoch FROM (coalesce(j.finished_at,now())-j.created_at))*1000)::bigint AS elapsed_ms,
-    (SELECT sum(a.execution_ms)::bigint FROM data.collector_attempts a WHERE a.job_id=j.id) AS execution_ms"""
+    (SELECT sum(a.execution_ms)::bigint FROM data.collector_attempts a WHERE a.job_id=j.id) AS execution_ms,
+    (SELECT t.quality FROM data.collector_attempts t WHERE t.job_id=j.id AND t.attempt=j.attempts) AS quality"""
 
 
 class Switch(BaseModel):
     enabled: bool
+
+
+class PlatformSettings(Switch):
+    collector_type: WechatCollector | None = None
 
 
 class CollectionSchedule(Switch):
@@ -35,10 +46,12 @@ class CollectionSchedule(Switch):
 
 class Trigger(BaseModel):
     operation_id: UUID
+    collector_type: WechatCollector | None = None
 
 
 class JobFilters(BaseModel):
     platform: Platform | None = None
+    collector_type: WechatCollector | None = None
     source_id: UUID | None = None
     status: JobStatus | None = None
     created_from: AwareDatetime | None = None
@@ -53,28 +66,48 @@ class JobFilters(BaseModel):
         return self
 
 
+def _collector_type(platform: Platform, value: WechatCollector | None) -> WechatCollector | None:
+    if platform == "wechat":
+        return value or DEFAULT_WECHAT_COLLECTOR
+    if value is not None:
+        raise HTTPException(422, "collector_type is only supported for WeChat")
+    return None
+
+
+def _settings(platform: Platform, row: dict | None) -> dict:
+    result = {"platform": platform, "enabled": bool(row and row["enabled"])}
+    if platform == "wechat":
+        result["collector_type"] = _collector_type(platform, row and row["collector_type"])
+    return result
+
+
 @router.get("/collectors/{platform}/settings")
 def get_settings(platform: Platform, actor: CurrentActor) -> dict:
     with database() as cursor:
         cursor.execute(
-            "SELECT enabled FROM data.collector_platform_settings WHERE org_id=%s AND platform=%s",
+            """SELECT enabled,collector_type FROM data.collector_platform_settings
+               WHERE org_id=%s AND platform=%s""",
             (actor.org_id, platform),
         )
         row = cursor.fetchone()
-    return {"platform": platform, "enabled": bool(row and row["enabled"])}
+    return _settings(platform, row)
 
 
 @router.put("/collectors/{platform}/settings")
-def configure_platform(platform: Platform, settings: Switch, actor: CurrentActor) -> dict:
+def configure_platform(platform: Platform, settings: PlatformSettings, actor: CurrentActor) -> dict:
     if actor.role != "admin":
         raise HTTPException(403, "Administrator required")
+    selected = _collector_type(platform, settings.collector_type)
     with database() as cursor:
         cursor.execute(
-            """INSERT INTO data.collector_platform_settings(org_id,platform,enabled) VALUES (%s,%s,%s)
-               ON CONFLICT(org_id,platform) DO UPDATE SET enabled=excluded.enabled""",
-            (actor.org_id, platform, settings.enabled),
+            """INSERT INTO data.collector_platform_settings AS p
+                   (org_id,platform,enabled,collector_type) VALUES (%s,%s,%s,%s)
+               ON CONFLICT(org_id,platform) DO UPDATE SET enabled=excluded.enabled,
+                   collector_type=coalesce(%s,p.collector_type,excluded.collector_type)
+               RETURNING enabled,collector_type""",
+            (actor.org_id, platform, settings.enabled, selected, settings.collector_type),
         )
-    return {"platform": platform, "enabled": settings.enabled}
+        return _settings(platform, cursor.fetchone())
 
 
 @router.get("/sources/{source_id}/collection-schedule")
@@ -115,17 +148,20 @@ def configure_schedule(source_id: UUID, schedule: CollectionSchedule, actor: Cur
         return cursor.fetchone()
 
 
-def require_eligible(cursor, source_id: UUID) -> None:
+def require_eligible(cursor: RealDictCursor, source_id: UUID) -> dict:
+    """Return the eligible platform and its default collector, or raise HTTP 409."""
     cursor.execute(
-        f"""SELECT 1 FROM data.sources s JOIN data.source_accounts a ON a.id=s.account_id
+        f"""SELECT a.platform,p.collector_type FROM data.sources s JOIN data.source_accounts a ON a.id=s.account_id
             JOIN data.collector_platform_settings p ON p.org_id=s.org_id AND p.platform=a.platform
             WHERE s.id=%s AND {ELIGIBLE}""",
         (str(source_id),),
     )
-    if not cursor.fetchone():
+    row = cursor.fetchone()
+    if not row:
         raise HTTPException(
             409, "Collection requires an enabled platform and an active followed source"
         )
+    return row
 
 
 @router.post("/sources/{source_id}/collection-jobs", status_code=202)
@@ -138,12 +174,17 @@ def trigger_collection(source_id: UUID, request: Trigger, actor: CurrentActor) -
         )
         existing = cursor.fetchone()
         if existing:
+            if request.collector_type and request.collector_type != existing["collector_type"]:
+                raise HTTPException(409, "Operation already submitted with another collector")
             return existing
-        require_eligible(cursor, source_id)
+        settings = require_eligible(cursor, source_id)
+        selected = _collector_type(
+            settings["platform"], request.collector_type or settings["collector_type"]
+        )
         cursor.execute(
-            """INSERT INTO data.collector_jobs(source_id,operation_id,trigger,attempt_limit)
-               VALUES (%s,%s,'manual',%s) ON CONFLICT DO NOTHING RETURNING *""",
-            (*key, ATTEMPT_LIMIT),
+            """INSERT INTO data.collector_jobs(source_id,operation_id,trigger,attempt_limit,collector_type)
+               VALUES (%s,%s,'manual',%s,%s) ON CONFLICT DO NOTHING RETURNING *""",
+            (*key, ATTEMPT_LIMIT, selected),
         )
         job = cursor.fetchone()
         if not job:
@@ -171,6 +212,7 @@ def query_jobs(cursor: RealDictCursor, actor: Actor, filters: JobFilters) -> lis
             WHERE {SOURCE_VISIBILITY}
               AND (%s::uuid IS NULL OR j.source_id=%s)
               AND (%s::text IS NULL OR a.platform=%s)
+              AND (%s::text IS NULL OR j.collector_type=%s)
               AND (%s::text IS NULL OR j.status=%s)
               AND (%s::timestamptz IS NULL OR j.created_at >= %s)
               AND (%s::timestamptz IS NULL OR j.created_at < %s)
@@ -183,6 +225,8 @@ def query_jobs(cursor: RealDictCursor, actor: Actor, filters: JobFilters) -> lis
             source_id,
             filters.platform,
             filters.platform,
+            filters.collector_type,
+            filters.collector_type,
             filters.status,
             filters.status,
             filters.created_from,
@@ -210,10 +254,16 @@ def list_collection_jobs(actor: CurrentActor, filters: Annotated[JobFilters, Que
 
 
 @router.get("/sources/{source_id}/collection-jobs")
-def list_jobs(source_id: UUID, actor: CurrentActor, limit: Limit = 50) -> list[dict]:
+def list_jobs(
+    source_id: UUID,
+    actor: CurrentActor,
+    limit: Limit = 50,
+    collector_type: WechatCollector | None = None,
+) -> list[dict]:
     with database() as cursor:
         visible_source(cursor, actor, source_id)
-        return query_jobs(cursor, actor, JobFilters(source_id=source_id, limit=limit))[:limit]
+        filters = JobFilters(source_id=source_id, limit=limit, collector_type=collector_type)
+        return query_jobs(cursor, actor, filters)[:limit]
 
 
 @router.get("/sources/{source_id}/collection-jobs/{job_id}")
@@ -265,6 +315,7 @@ def redrive(source_id: UUID, job_id: UUID, actor: CurrentActor) -> dict:
 def failures(
     actor: CurrentActor,
     platform: Platform | None = None,
+    collector_type: WechatCollector | None = None,
     source_id: UUID | None = None,
     unresolved_only: bool = False,
     limit: Limit = 50,
@@ -273,13 +324,14 @@ def failures(
     """List failed attempts, including failures later resolved by another attempt."""
     with database() as cursor:
         cursor.execute(
-            f"""SELECT f.*,j.source_id,j.status AS job_status,
+            f"""SELECT f.*,j.source_id,j.collector_type,j.status AS job_status,
                       CASE WHEN j.status='retrying' THEN j.ready_at END AS next_retry_at,
                       a.platform,coalesce(s.display_label,a.display_name) AS display_name
                FROM data.collector_attempts f JOIN data.collector_jobs j ON j.id=f.job_id
                JOIN data.sources s ON s.id=j.source_id JOIN data.source_accounts a ON a.id=s.account_id
                WHERE f.status='failed' AND {SOURCE_VISIBILITY}
                  AND (%s::text IS NULL OR a.platform=%s) AND (%s::uuid IS NULL OR s.id=%s)
+                 AND (%s::text IS NULL OR j.collector_type=%s)
                  AND (NOT %s OR j.status<>'succeeded')
                ORDER BY f.finished_at DESC,f.job_id,f.attempt DESC LIMIT %s OFFSET %s""",
             (
@@ -289,6 +341,8 @@ def failures(
                 platform,
                 str(source_id) if source_id else None,
                 str(source_id) if source_id else None,
+                collector_type,
+                collector_type,
                 unresolved_only,
                 limit,
                 offset,

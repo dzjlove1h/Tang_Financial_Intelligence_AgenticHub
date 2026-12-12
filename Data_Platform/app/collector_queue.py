@@ -12,6 +12,8 @@ from pydantic import BaseModel, Field, StringConstraints
 from .db import database
 
 Platform = Literal["x", "wechat", "douyin", "xiaohongshu"]
+WechatCollector = Literal["weixinmp_v1", "weixinmp_v2"]
+DEFAULT_WECHAT_COLLECTOR: WechatCollector = "weixinmp_v1"
 PLATFORMS = ("x", "wechat", "douyin", "xiaohongshu")
 JOB_TIMEOUT = 900
 ATTEMPT_LIMIT = 3
@@ -30,12 +32,38 @@ class Failure(BaseModel):
     external_id: Code | None = None
 
 
+class DesktopObservation(BaseModel):
+    samples: int = Field(ge=0)
+    foreground_changes: int = Field(ge=0)
+    window_changes: int = Field(ge=0)
+    pointer_changes: int = Field(ge=0)
+    wechat_foreground: bool
+    minimized_before: bool
+    minimized_after: bool
+
+
+class ArticleQuality(BaseModel):
+    """Limited measurements only. Never persist the article or the worker's raw output here."""
+
+    desktop: DesktopObservation | None = None
+    export_body_chars: int | None = Field(default=None, ge=0)
+    body_chars: int | None = Field(default=None, ge=0)
+    body_available: bool | None = None
+    media_status: Code | None = None
+    media_references: int | None = Field(default=None, ge=0)
+    image_references: int | None = Field(default=None, ge=0)
+    images_ready: int | None = Field(default=None, ge=0)
+    detail_error: Code | None = None
+
+
 class Completion(BaseModel):
     job_id: UUID
     attempt: int = Field(ge=1)
     errors: list[Failure] = Field(default_factory=list)
     execution_ms: Milliseconds | None = None
     stage_durations_ms: dict[TimedStage, Milliseconds] = Field(default_factory=dict)
+    collector_type: WechatCollector | None = None
+    quality: ArticleQuality | None = None
 
 
 def finish_attempt(cursor: RealDictCursor, job: dict, item: Completion) -> dict:
@@ -45,7 +73,7 @@ def finish_attempt(cursor: RealDictCursor, job: dict, item: Completion) -> dict:
     seconds = min(300, 5 * 2 ** min(6, job["attempts"] - 1))
     cursor.execute(
         """UPDATE data.collector_attempts SET status=%s,finished_at=now(),errors=%s,
-              execution_ms=%s,stage_durations_ms=%s,
+              execution_ms=%s,stage_durations_ms=%s,quality=%s,
               retry_at=CASE WHEN %s THEN now()+make_interval(secs=>%s) END
            WHERE job_id=%s AND attempt=%s""",
         (
@@ -53,6 +81,7 @@ def finish_attempt(cursor: RealDictCursor, job: dict, item: Completion) -> dict:
             Json([e.model_dump() for e in item.errors]),
             item.execution_ms,
             Json(item.stage_durations_ms),
+            Json(item.quality.model_dump()) if item.quality else None,
             retry,
             seconds,
             job["id"],
@@ -79,10 +108,18 @@ def complete(item: Completion) -> dict | None:
             return None
         if job["status"] != "running":
             return job
+        # An older host worker only knows v1. Do not attribute its output to v2.
+        if item.collector_type != job["collector_type"] and not (
+            item.collector_type is None and job["collector_type"] == DEFAULT_WECHAT_COLLECTOR
+        ):
+            item.errors = [
+                Failure(stage="worker", reason="collector_type_mismatch", retryable=False)
+            ]
+            item.quality = None
         return finish_attempt(cursor, job, item)
 
 
-def claim(platforms: list[str]) -> dict | None:
+def claim(platforms: list[str], *, supports_weixinmp_v2: bool = False) -> dict | None:
     """Expire abandoned leases, enqueue the next due source and lease one eligible job."""
     with database() as cursor:
         # Serialize lease selection across hosts so each platform has at most one active process.
@@ -103,7 +140,7 @@ def claim(platforms: list[str]) -> dict | None:
             )
         cursor.execute(
             f"""WITH due AS (
-                   SELECT q.source_id FROM data.collector_schedules q
+                   SELECT q.source_id,p.collector_type FROM data.collector_schedules q
                    JOIN data.sources s ON s.id=q.source_id JOIN data.source_accounts a ON a.id=s.account_id
                    JOIN data.collector_platform_settings p ON p.org_id=s.org_id AND p.platform=a.platform
                    WHERE q.enabled AND q.next_run_at<=now() AND a.platform=ANY(%s) AND {ELIGIBLE}
@@ -111,25 +148,27 @@ def claim(platforms: list[str]) -> dict | None:
                                     AND j.status IN ('queued','running','retrying'))
                    ORDER BY q.next_run_at,q.source_id LIMIT 1 FOR UPDATE OF q SKIP LOCKED
                ), enqueued AS (
-                   INSERT INTO data.collector_jobs(source_id,operation_id,trigger)
-                   SELECT source_id,gen_random_uuid(),'scheduled' FROM due
+                   INSERT INTO data.collector_jobs(source_id,operation_id,trigger,collector_type)
+                   SELECT source_id,gen_random_uuid(),'scheduled',collector_type FROM due
                    ON CONFLICT DO NOTHING RETURNING source_id
                ) UPDATE data.collector_schedules q SET next_run_at=now()+make_interval(secs=>interval_seconds)
                  FROM enqueued e WHERE e.source_id=q.source_id""",
             (platforms,),
         )
         cursor.execute(
-            f"""SELECT j.id,j.source_id,a.platform,a.handle,coalesce(s.display_label,a.display_name) AS name
+            f"""SELECT j.id,j.source_id,j.collector_type,a.platform,a.handle,
+                       coalesce(s.display_label,a.display_name) AS name
                 FROM data.collector_jobs j JOIN data.sources s ON s.id=j.source_id
                 JOIN data.source_accounts a ON a.id=s.account_id
                 JOIN data.collector_platform_settings p ON p.org_id=s.org_id AND p.platform=a.platform
                 WHERE j.status IN ('queued','retrying') AND j.ready_at<=now() AND a.platform=ANY(%s)
+                  AND (%s OR j.collector_type IS DISTINCT FROM 'weixinmp_v2')
                   AND {ELIGIBLE}
                   AND NOT EXISTS(SELECT 1 FROM data.collector_jobs r JOIN data.sources rs ON rs.id=r.source_id
                                  JOIN data.source_accounts ra ON ra.id=rs.account_id
                                  WHERE r.status='running' AND ra.platform=a.platform)
                 ORDER BY j.ready_at,j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED""",
-            (platforms,),
+            (platforms, supports_weixinmp_v2),
         )
         job = cursor.fetchone()
         if job is None:
@@ -153,9 +192,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("claim", "complete"))
     parser.add_argument("--platform", action="append", choices=PLATFORMS)
+    parser.add_argument("--supports-weixinmp-v2", action="store_true")
     args = parser.parse_args()
     result = (
-        claim(args.platform or list(PLATFORMS))
+        claim(args.platform or list(PLATFORMS), supports_weixinmp_v2=args.supports_weixinmp_v2)
         if args.command == "claim"
         else complete(Completion.model_validate_json(sys.stdin.buffer.read()))
     )

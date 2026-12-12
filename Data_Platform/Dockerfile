@@ -23,6 +23,7 @@ CMD ["python","-m","app.media"]
 
 FROM runtime AS api
 COPY app/ app/
+COPY tools/WeixinMp-Python-Collector-Verify-Windows-x64/WeixinMp-Windows-x64/WeixinMpVerify.py tools/WeixinMp-Python-Collector-Verify-Windows-x64/WeixinMp-Windows-x64/
 COPY database/migrations/ database/migrations/
 USER 65534:65534
 CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

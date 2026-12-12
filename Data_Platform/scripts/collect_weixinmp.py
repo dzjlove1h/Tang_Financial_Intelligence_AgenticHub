@@ -12,10 +12,23 @@ from scripts.weixinmp_adapter import MAX_BYTES
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "tools" / "WeixinMp-Python-Windows-x64" / "WeixinMp-Python-Windows-x64"
+PACKAGES = {
+    "weixinmp_v1": PACKAGE,
+    "weixinmp_v2": ROOT
+    / "tools"
+    / "WeixinMp-Python-Collector-Verify-Windows-x64"
+    / "WeixinMp-Windows-x64",
+}
 WINDOWS_FAILURES = {
     "多个公众号": "weixinmp_account_ambiguous",
     "没有找到名称匹配": "weixinmp_account_not_found",
     "登录电脑微信": "weixinmp_login_required",
+    "此脚本按电脑微信": "weixinmp_version_unsupported",
+    "公众号搜索结果没有加载完成": "weixinmp_search_timeout",
+    "微信控件已经离开可见区域": "weixinmp_control_not_visible",
+    "微信主窗口未能恢复": "weixinmp_window_unavailable",
+    "微信后台搜索控件不可用": "weixinmp_background_unavailable",
+    "unrecognized arguments: --background": "weixinmp_package_outdated",
     "未能切到前台": "weixinmp_window_not_foreground",
     "没有保持在前台": "weixinmp_window_not_foreground",
     "目标控件被其他窗口遮挡": "weixinmp_window_obstructed",
@@ -23,6 +36,26 @@ WINDOWS_FAILURES = {
     "图文没有加载完成": "weixinmp_article_load_incomplete",
     "已有一个 WeixinMp": "weixinmp_busy",
 }
+BACKGROUND_FAILURES = (
+    "weixinmp_foreground_detected",
+    "weixinmp_window_changed",
+    "weixinmp_monitor_failed",
+    "weixinmp_autofocus_enabled",
+    "weixinmp_background_unavailable",
+    "weixinmp_search_timeout",
+    "weixinmp_input_not_applied",
+    "weixinmp_account_not_found",
+    "weixinmp_account_ambiguous",
+    "weixinmp_profile_not_rendered",
+    "weixinmp_article_card_missing",
+    "weixinmp_article_link_not_exposed",
+    "weixinmp_verification_required",
+    "weixinmp_title_mismatch",
+    "weixinmp_no_article",
+    "weixinmp_redirect",
+    "weixinmp_http_error",
+    "weixinmp_request_failed",
+)
 
 
 def _pipeline(
@@ -68,18 +101,66 @@ def _pipeline(
     return result
 
 
+def _desktop_observation(output: str) -> dict:
+    counts = ("samples", "foreground_changes", "window_changes", "pointer_changes")
+    flags = ("wechat_foreground", "minimized_before", "minimized_after")
+    for line in output.splitlines():
+        if not line.startswith("WEIXINMP_MONITOR "):
+            continue
+        try:
+            data = json.loads(line.partition(" ")[2])
+            if (
+                isinstance(data, dict)
+                and all(type(data.get(key)) is int and data[key] >= 0 for key in counts)
+                and all(type(data.get(key)) is bool for key in flags)
+            ):
+                return {key: data[key] for key in counts + flags}
+        except ValueError:
+            continue
+    return {}
+
+
 @measure_stage("discovery")
-def _latest(account: str, subject: str, *, no_mouse: bool = False) -> bytes:
-    exe = PACKAGE / "WeixinMp-Python.exe"
+def _latest(
+    account: str,
+    subject: str,
+    *,
+    no_mouse: bool = False,
+    collector_type: str = "weixinmp_v1",
+    desktop: dict | None = None,
+) -> bytes:
+    package = PACKAGES[collector_type]
+    no_mouse = no_mouse or collector_type == "weixinmp_v2"
+    exe = package / "WeixinMp-Python.exe"
     args = [str(exe), "latest"]
     if no_mouse:
         args.append("--no-mouse")
+        if collector_type == "weixinmp_v2":
+            # The original --no-mouse flag by itself may restore minimized windows.
+            args.append("--background")
+    if account.startswith("-") or subject.startswith("-"):
+        args.append("--")
     args.append(account)
     if subject:
         args.append(subject)
-    proc = subprocess.run(args, cwd=PACKAGE, capture_output=True, timeout=120, check=False)
+    try:
+        proc = subprocess.run(
+            args,
+            cwd=package,
+            capture_output=True,
+            timeout=120,
+            check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if no_mouse else 0,
+        )
+    except FileNotFoundError as error:
+        raise RuntimeError("weixinmp_package_missing") from error
     output = proc.stderr.decode("utf-8", errors="replace")
+    if desktop is not None and collector_type == "weixinmp_v2":
+        desktop.update(_desktop_observation(output))
     if proc.returncode:
+        for line in output.splitlines():
+            if line in BACKGROUND_FAILURES:
+                raise RuntimeError(line)
         reason = next(
             (code for phrase, code in WINDOWS_FAILURES.items() if phrase in output),
             f"weixinmp_exit_{proc.returncode}",
@@ -87,7 +168,10 @@ def _latest(account: str, subject: str, *, no_mouse: bool = False) -> bytes:
         raise RuntimeError(reason)
     if len(proc.stdout) > MAX_BYTES:
         raise RuntimeError("collector_output_too_large")
-    if "微信页签未能全部关闭" in output or "微信页签归属未能确认" in output:
+    if any(
+        reason in output
+        for reason in ("微信页签未能全部关闭", "微信页签归属未能确认", "微信标签页未能自动关闭")
+    ):
         print("本次采集仍有未关闭的微信页签。", file=sys.stderr)
     return proc.stdout
 
@@ -103,6 +187,7 @@ def main() -> int:
     mode.add_argument("--json-file", type=Path, help="Reuse an existing UTF-8 latest export")
     parser.add_argument("--subject", default="", help="Certification subject for one account")
     parser.add_argument("--account-id", help="Expected WeChat account ID for one account")
+    parser.add_argument("--collector-type", choices=tuple(PACKAGES), default="weixinmp_v1")
     parser.add_argument(
         "--no-mouse", action="store_true", help="Do not use global mouse or keyboard input"
     )
@@ -113,6 +198,7 @@ def main() -> int:
         parser.error("The bundled collector requires an interactive Windows session")
     failed = False
     for source_id in dict.fromkeys(args.source_id):
+        desktop = {}
         try:
             if args.json_file:
                 with args.json_file.open("rb") as export:
@@ -127,7 +213,13 @@ def main() -> int:
                     and args.account_id != source["external_account_id"]
                 ):
                     raise RuntimeError("configured_account_id_mismatch")
-                data = _latest(source["account"], args.subject, no_mouse=args.no_mouse)
+                data = _latest(
+                    source["account"],
+                    args.subject,
+                    no_mouse=args.no_mouse,
+                    collector_type=args.collector_type,
+                    desktop=desktop,
+                )
             result = _pipeline("ingest", source_id, args.account_id, data)
             if result.get("failures"):
                 failed = True
@@ -138,6 +230,10 @@ def main() -> int:
                 "source_id": str(source_id),
                 "error": str(error) if isinstance(error, RuntimeError) else type(error).__name__,
             }
+        if args.run_weixinmp:
+            result["collector_type"] = args.collector_type
+        if desktop:
+            result["desktop"] = desktop
         print(json.dumps(result, ensure_ascii=True), flush=True)
     return int(failed)
 

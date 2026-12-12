@@ -93,6 +93,9 @@ class PipelineTest(unittest.TestCase):
             env={**os.environ, "PGOPTIONS": "-c role=dp_app"},
         )
         first = json.loads(process.stdout)
+        self.assertEqual(first["body_chars"], len(payload["text"]))
+        self.assertEqual(first["export_body_chars"], first["body_chars"])
+        self.assertEqual(first["image_references"], 0)
         self.assertEqual(first["new_versions"], 1)
         self.assertEqual(first["ready"], {"raw": 1})
         with patch.dict(os.environ, {"PGOPTIONS": "-c role=dp_app"}):
@@ -150,6 +153,9 @@ class PipelineTest(unittest.TestCase):
                 )
             self.assertEqual(linked["ready"], {"raw": 1, "image": 1, "video": 1})
             self.assertEqual(linked["media_references"], 3)
+            self.assertEqual(linked["export_body_chars"], 0)
+            self.assertEqual(linked["body_chars"], len("原文正文"))
+            self.assertEqual(linked["image_references"], 1)
         with database() as cur:
             cur.execute(
                 """SELECT c.body_text,c.version,o.object_key,o.sha256

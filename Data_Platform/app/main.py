@@ -26,6 +26,7 @@ from .sources import router as sources_router
 from .speech import model_router as speech_model_router
 from .speech import router as speech_router
 from .storage import router as storage_router
+from .wechat_verification import router as wechat_verification_router
 
 app = FastAPI(title="Tang Data Platform", version="0.1")
 install_error_contract(app)
@@ -33,6 +34,7 @@ app.include_router(sources_router)
 app.include_router(imports_router)
 app.include_router(ingestion_router)
 app.include_router(contents_router)
+app.include_router(wechat_verification_router)
 app.include_router(article_detail_router)
 app.include_router(scheduling_router)
 app.include_router(collectors_router)
