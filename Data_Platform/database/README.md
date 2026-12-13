@@ -37,3 +37,5 @@
 | 028 | [视频分段恢复与重试](migrations/028_video_transcript_segments.sql) | `tests/check_summary_video.py` |
 | 029 | [摘要统一使用 DeepSeek 及来源专用授权](migrations/029_deepseek_summary_only.sql) | `summary`、`summary-deepseek` |
 | 030 | [公众号采集器配置、任务版本和逐次质量记录](migrations/030_wechat_collectors.sql) | `tests.check_collectors` 核验版本选择、重试和监测字段 |
+| 031 | [文章阅读结构与媒体角色](migrations/031_article_reading.sql) | 媒体角色、尺寸、原文引用和历史回填的摘要触发控制 |
+| 032 | [阅读补录版本的加工边界](migrations/032_reading_repair_scope.sql) | 版本保留补录标记，自动摘要、转写、预生成语音跳过补录版本 |

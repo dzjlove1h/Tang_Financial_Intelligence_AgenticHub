@@ -10,11 +10,12 @@ from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
-from . import object_store
+from . import article_detail, object_store
+from .auth import Actor, current_actor
 from .db import database
 from .http_errors import install_error_contract
+from .reading import IMAGE_TYPES, enrich_page
 
-IMAGE_TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif", "image/avif")
 IMAGE_CATALOG = """FROM data.content_objects o
                    JOIN data.contents c ON c.id=o.content_id AND c.version=o.version
                    JOIN data.retention_policies p ON p.source_id=c.source_id AND p.kind=o.kind
@@ -59,6 +60,8 @@ def list_contents(
                       v.snapshot->>'published_precision' AS published_precision,
                       CASE WHEN v.body_erased_at IS NULL AND data.body_visible(p.source_id,p.id,p.version)
                            THEN left(v.snapshot->>'body_text',280) END AS body_preview,
+                      CASE WHEN v.body_erased_at IS NULL AND data.body_visible(p.source_id,p.id,p.version)
+                           THEN length(v.snapshot->>'body_text') END AS visible_chars,
                       summary.processing_status AS summary_status,left(published.summary,300) AS summary_preview,
                       summary.stage AS summary_stage,summary.coverage AS summary_coverage,
                       summary.generation_status AS summary_generation_status
@@ -69,6 +72,7 @@ def list_contents(
             (platform, platform, after, after, platform, platform, limit + 1),
         )
         rows = db.fetchall()
+        enrich_page(db, rows[:limit])
     return {
         "items": rows[:limit],
         "next_cursor": rows[limit - 1]["id"] if len(rows) > limit else None,
@@ -168,8 +172,27 @@ def read_image(content_id: UUID, image_id: UUID) -> StreamingResponse:
     )
 
 
+def preview_actor(content_id: UUID) -> Actor:
+    """Use the content's own source member for an explicitly local request."""
+    with database() as cursor:
+        cursor.execute(
+            """SELECT s.org_id,m.user_id,m.role FROM data.contents c
+               JOIN data.sources s ON s.id=c.source_id
+               JOIN identity.memberships m ON m.org_id=s.org_id
+                   AND m.user_id=coalesce(s.owner_id,s.created_by)
+               WHERE c.id=%s AND c.status='active'""",
+            (str(content_id),),
+        )
+        row = cursor.fetchone()
+    if not row:
+        raise HTTPException(404, "Content not found")
+    return Actor(**row)
+
+
 app = FastAPI(
     title="Local mobile information feed", docs_url=None, redoc_url=None, openapi_url=None
 )
 install_error_contract(app)
 app.include_router(router)
+app.include_router(article_detail.router, dependencies=[Depends(require_development_key)])
+app.dependency_overrides[current_actor] = preview_actor

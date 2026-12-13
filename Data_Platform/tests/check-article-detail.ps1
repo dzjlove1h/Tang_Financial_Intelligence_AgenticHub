@@ -44,7 +44,18 @@ $null = Request POST "sources/$source/objects" $actor @{
 $detail = (Read-V2 $path $actor).Content | ConvertFrom-Json
 if ($detail.body_text -ne $text -or ($detail.content_blocks.type -join ',') -ne 'paragraph,paragraph,image,video,video' -or
     ($detail.content_blocks[0..1].id -join ',') -ne 'p1,p3') { throw 'Version 1 content blocks do not match the stored article' }
+$row = (Request GET 'contents' $actor).items[0]
+if ($detail.layout_source -ne 'grouped' -or $detail.cover.source -ne 'gallery' -or !$detail.cover.repeated_in_body -or
+    $row.cover.url -ne $detail.cover.url -or $row.image_count -ne 1 -or $row.video_count -ne 2 -or
+    $row.ready_media_count -ne 2 -or $row.body_chars -ne $text.Length -or $row.reading_minutes -ne 1 -or
+    $row.content_status -ne 'partial' -or $row.content_status -ne $detail.content_status) { throw 'Mismatch between summary and detail' }
+$thumb = Read-V2 $row.cover.thumbnail_url $actor
+if ($thumb.Headers['Content-Type'] -ne 'image/webp' -or
+    [Text.Encoding]::ASCII.GetString($thumb.Content,8,4) -ne 'WEBP') { throw 'Expected WebP thumbnail' }
+$null = Read-V2 $row.cover.thumbnail_url $other 404
+$null = Read-V2 ($row.cover.url + '?variant=other') $actor 422
 $videoBlock = $detail.content_blocks | Where-Object { $_.type -eq 'video' -and $_.availability -eq 'ready' }
+$null = Read-V2 ($videoBlock.url + '?variant=thumbnail') $actor 422
 $refBlock = $detail.content_blocks | Where-Object availability -eq 'reference_only'
 if (!$videoBlock.url -or !$refBlock -or $refBlock.url) { throw 'Incorrect video availability' }
 $png = Read-V2 ($detail.content_blocks | Where-Object type -eq 'image').url $actor
@@ -52,6 +63,7 @@ if ($png.Headers['Content-Type'] -ne 'image/png' -or
     [Convert]::ToBase64String($png.Content) -ne $image.data) { throw 'Image download mismatch' }
 $range = $actor.Clone()
 $range.Range = 'bytes=4-7'
+$null = Read-V2 $row.cover.thumbnail_url $range 416
 $partial = Read-V2 $videoBlock.url $range 206
 if ($partial.Headers['Content-Range'] -notmatch '^bytes 4-7/' -or
     [Text.Encoding]::ASCII.GetString($partial.Content) -ne 'ftyp') { throw 'Video byte range mismatch' }
@@ -76,4 +88,8 @@ $null = Request PUT "sources/$source/retention/video" $actor $policy
 $null = Read-V2 $videoBlock.url $actor 404
 $historical = (Read-V2 "$path/versions/1" $actor).Content | ConvertFrom-Json
 if ('video' -in $historical.content_blocks.type) { throw 'Revoked media remains listed' }
-Write-Output 'PASS article v2 text and media, media-only detail, version isolation, permissions and video byte ranges'
+$null = Request PUT "sources/$source/retention/image" $actor $policy
+$null = Read-V2 $row.cover.thumbnail_url $actor 404
+$revoked = (Request GET 'contents' $actor).items[0]
+if ($revoked.cover -or $revoked.image_count -or $revoked.content_status -ne 'missing') { throw 'Revoked thumbnail remains listed' }
+Write-Output 'PASS article v2, feed cover and thumbnail, media-only detail, version isolation, permissions and video byte ranges'

@@ -3,7 +3,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Response
+from fastapi import Depends, FastAPI, Query, Response
 
 from . import contents, enrichment, mobile_feed, speech
 from .auth import Actor, CurrentActor, current_actor
@@ -18,23 +18,6 @@ LISTEN_STATUS = """
     FROM unnest(%s::uuid[],%s::int[]) selected(id,version)
     JOIN data.content_versions v ON (v.content_id,v.version)=(selected.id,selected.version)
 """
-
-
-def preview_actor(content_id: UUID) -> Actor:
-    """Use the content's own source member for an explicitly local request."""
-    with database() as cursor:
-        cursor.execute(
-            """SELECT s.org_id,m.user_id,m.role FROM data.contents c
-               JOIN data.sources s ON s.id=c.source_id
-               JOIN identity.memberships m ON m.org_id=s.org_id
-                   AND m.user_id=coalesce(s.owner_id,s.created_by)
-               WHERE c.id=%s AND c.status='active'""",
-            (str(content_id),),
-        )
-        row = cursor.fetchone()
-    if not row:
-        raise HTTPException(404, "Content not found")
-    return Actor(**row)
 
 
 def preview_status(rows: list[dict]) -> dict:
@@ -85,7 +68,7 @@ app = FastAPI(
     dependencies=[Depends(mobile_feed.require_development_key)],
 )
 install_error_contract(app)
-app.dependency_overrides[current_actor] = preview_actor
+app.dependency_overrides[current_actor] = mobile_feed.preview_actor
 
 
 @app.get("/v1/contents")

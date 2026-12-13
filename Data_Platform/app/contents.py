@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Query
 from .auth import CurrentActor
 from .db import database
 from .qwen_tts import MODEL, VOICES
+from .reading import enrich_page
 
 router = APIRouter(prefix="/v1/contents", tags=["contents"])
 VISIBILITY = """EXISTS (SELECT 1 FROM data.source_contents l JOIN data.sources s ON s.id=l.source_id
@@ -43,6 +44,8 @@ def search(
                    c.collected_at,coalesce(c.published_at,c.collected_at) AS display_time,
                    CASE WHEN v.body_erased_at IS NULL AND data.body_visible(c.source_id,c.id,c.version)
                         THEN left(c.body_text,280) END AS body_preview,
+                   CASE WHEN v.body_erased_at IS NULL AND data.body_visible(c.source_id,c.id,c.version)
+                        THEN length(v.snapshot->>'body_text') END AS visible_chars,
                    summary.processing_status AS summary_status,left(published.summary,300) AS summary_preview,
                    summary.stage AS summary_stage, summary.coverage AS summary_coverage,
                    summary.generation_status AS summary_generation_status,
@@ -82,6 +85,7 @@ def search(
             ),
         )
         rows = db.fetchall()
+        enrich_page(db, rows[:limit])
     return {
         "items": rows[:limit],
         "next_cursor": rows[limit - 1]["id"] if len(rows) > limit else None,
@@ -108,6 +112,7 @@ def read(content_id: UUID, actor: CurrentActor, version: int | None = None) -> d
         if not row:
             raise HTTPException(404, "Content not found")
     doc = row.pop("snapshot")
+    doc.pop("reading_layout", None)
     paragraphs = [
         {"id": f"p{i}", "text": text}
         for i, text in enumerate(doc["body_text"].splitlines(), 1)

@@ -1,0 +1,213 @@
+"""Map the verified WeChat body to lines and ordered media occurrences, without executable HTML."""
+
+import hashlib
+import json
+import re
+from html.parser import HTMLParser
+from urllib.parse import urlsplit
+
+from scripts.wechat_media import ArticleMedia
+
+BLOCKS = {
+    "div",
+    "section",
+    "p",
+    "li",
+    "blockquote",
+    "figcaption",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "td",
+    "th",
+    "tr",
+    "pre",
+    "table",
+    "figure",
+}
+VOID = {
+    "br",
+    "hr",
+    "img",
+    "input",
+    "source",
+    "meta",
+    "link",
+    "wbr",
+    "area",
+    "base",
+    "col",
+    "embed",
+    "param",
+    "track",
+}
+HIDDEN = {"script", "style", "template", "noscript"}
+MAX_BLOCKS = 20000
+
+
+def asset_reference(asset: dict) -> str:
+    """Return a stable key for an attachment. A repeated image may occupy many slots."""
+    raw = json.dumps([asset["role"], asset["url"], asset["marker"]], ensure_ascii=False)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _marks(tag: str, attributes: dict) -> dict:
+    css = attributes.get("style", "").lower()
+    marks = {}
+    if tag in ("b", "strong") or re.search(r"font-weight:\s*(?:bold|[6-9]00)", css):
+        marks["bold"] = True
+    if tag in ("i", "em") or "font-style:italic" in css.replace(" ", ""):
+        marks["italic"] = True
+    if tag == "mark":
+        marks["highlight"] = True
+    if tag == "a":
+        url = attributes.get("href", "").strip()
+        try:
+            target = urlsplit(url)
+            if (
+                target.scheme in {"http", "https"}
+                and target.hostname
+                and not target.username
+                and not target.password
+                and len(url) <= 2083
+                and not re.search(r"[\x00-\x20\\]", url)
+                and not re.search(
+                    r"(?i)[?&](?:key|pass_ticket|sessionid|uin|token|auth|access_token)=", url
+                )
+            ):
+                marks["href"] = url
+        except ValueError:
+            pass
+    return marks
+
+
+class ReadingParser(HTMLParser):
+    """Parse only the body fragment. Only semantic fields, never CSS or DOM attributes, go to clients."""
+
+    def __init__(self):
+        super().__init__()
+        self.stack = []
+        self.lines = []
+        self.blocks = []
+        self.runs = []
+        self.media = ArticleMedia()
+        self.table = 0
+        self.row = 0
+        self.column = 0
+
+    def _emit(self, block):
+        if len(self.blocks) >= MAX_BLOCKS:
+            raise ValueError("article_too_many_blocks")
+        self.blocks.append(block)
+
+    def _flush(self):
+        if not self.runs:
+            return
+        full = "".join(text for text, _ in self.runs)
+        line = full.strip()
+        runs, self.runs = self.runs, []
+        if not line:
+            return
+        self.lines.append(line)
+        attrs = dict(self.stack[-1][1]) if self.stack else {}
+        marks = []
+        offset = -(len(full) - len(full.lstrip()))
+        for text, fmt in runs:
+            end = offset + len(text)
+            if fmt and end > 0 and offset < len(line):
+                marks.append({"start": max(0, offset), "end": min(len(line), end), **fmt})
+            offset = end
+        if marks:
+            attrs["marks"] = marks
+        self._emit({"line": len(self.lines), **attrs})
+
+    def handle_data(self, data):
+        if self.stack and self.stack[-1][3]:
+            return
+        fmt = self.stack[-1][2] if self.stack else {}
+        for i, part in enumerate(data.split("\n")):
+            if i:
+                self._flush()
+            if part:
+                self.runs.append((part, fmt))
+
+    def handle_starttag(self, tag, attrs):
+        a = {k: v or "" for k, v in attrs}
+        if len(self.stack) > 256:
+            raise ValueError("article_layout_too_deep")
+        _, style, fmt, hidden = self.stack[-1] if self.stack else ("", {}, {}, False)
+        if hidden or tag in HIDDEN:
+            if tag not in VOID:
+                self.stack.append((tag, style, fmt, True))
+            return
+        if tag in BLOCKS or tag in {"hr", "br"}:
+            self._flush()
+        if tag == "hr":
+            self._emit({"style": "divider"})
+        if tag == "table":
+            self.table += 1
+            self.row = 0
+        if tag == "tr":
+            self.row += 1
+            self.column = 0
+        if tag in {"td", "th"}:
+            self.column += 1
+            style = {
+                "style": "table_cell",
+                "table": self.table,
+                "row": self.row,
+                "column": self.column,
+                "header": tag == "th",
+            }
+        elif tag in {"blockquote", "figcaption", "li"}:
+            style = {
+                "style": {"blockquote": "quote", "figcaption": "caption", "li": "list_item"}[tag]
+            }
+            if tag == "li":
+                style["ordered"] = next(
+                    (t == "ol" for t, *_ in reversed(self.stack) if t in {"ol", "ul"}), False
+                )
+        elif re.fullmatch("h[1-6]", tag):
+            style = {"style": "heading", "level": int(tag[1])}
+        self.media.handle_starttag(tag, attrs)
+        for asset in self.media.assets.values():
+            if asset["role"] in {"image", "video", "player"}:
+                self._flush()
+                block = {"ref": asset_reference(asset)}
+                if tag == "img" and (alt := a.get("alt", "").strip()):
+                    block["alt"] = alt[:300]
+                self._emit(block)
+        self.media.assets.clear()
+        if tag not in VOID:
+            self.stack.append((tag, style, {**fmt, **_marks(tag, a)}, False))
+
+    def handle_endtag(self, tag):
+        if tag in VOID:
+            return
+        if tag in BLOCKS:
+            self._flush()
+        if tag == "video":
+            self.media.handle_endtag(tag)
+            for asset in self.media.assets.values():
+                self._emit({"ref": asset_reference(asset)})
+            self.media.assets.clear()
+        for index in range(len(self.stack) - 1, -1, -1):
+            if self.stack[index][0] == tag:
+                del self.stack[index:]
+                return
+
+    def result(self) -> tuple[str, dict]:
+        """Return the canonical text and layout. Text is referenced by one-based line number."""
+        self._flush()
+        return "\n".join(self.lines), {"schema": 1, "blocks": self.blocks}
+
+
+def reading_layout(fragment: str) -> tuple[str, dict]:
+    """Parse one scoped fragment, raising ValueError for excessive content."""
+    parser = ReadingParser()
+    parser.feed(fragment)
+    parser.close()
+    return parser.result()

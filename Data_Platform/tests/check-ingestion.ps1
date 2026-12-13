@@ -33,9 +33,10 @@ $sql | docker compose exec -T db psql -Xq -v ON_ERROR_STOP=1 -U postgres -d plat
 if ($LASTEXITCODE) { throw 'Could not set isolated publication time fixture' }
 $dated = (Request GET contents $owner).items | Where-Object id -eq $unchanged.id
 if ($dated.display_time -ne $dated.published_at -or -not $dated.collected_at) { throw 'Feed publication time mismatch' }
-$null = Request PUT "sources/$source/retention/summary" $owner @{storage_allowed=$true;basis='自有测试文章'}
+$null = Request PUT "sources/$source/retention/body" $owner @{storage_allowed=$true;basis='自有测试文章'}
+$null = Request PUT "sources/$source/retention/summary" $owner @{storage_allowed=$true;deepseek_summary_allowed=$true;basis='自有测试文章'}
 $runId = [guid]::NewGuid()
-$sql = "INSERT INTO data.content_processing_runs(id,content_id,input_content_version,model_name,prompt_version,processing_status) VALUES('$runId','$($changed.id)',2,'feed-test','v1','succeeded'); INSERT INTO data.content_summaries(run_id,summary,keywords,category,tags,entities,viewpoints) VALUES('$runId','摘要验收','{}','其他','{}','{}','{}');"
+$sql = "INSERT INTO data.content_processing_runs(id,content_id,input_content_version,model_name,prompt_version,processing_status) VALUES('$runId','$($changed.id)',2,'deepseek-flash','v1','succeeded'); INSERT INTO data.content_summaries(run_id,summary,keywords,category,tags,entities,viewpoints,input_fingerprints) SELECT '$runId','摘要验收','{}','其他','{}','{}','{}',fingerprints FROM data.summary_material('$($changed.id)',2,true) WHERE cardinality(fingerprints)>0;"
 $sql | docker compose exec -T db psql -Xq -v ON_ERROR_STOP=1 -U postgres -d platform
 if ($LASTEXITCODE) { throw 'Could not create isolated summary fixture' }
 $summarized = (Request GET contents $owner).items | Where-Object id -eq $changed.id

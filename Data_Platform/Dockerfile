@@ -1,7 +1,13 @@
 FROM python:3.12-slim-bookworm AS dependencies
 WORKDIR /build
 COPY requirements.txt .
-RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
+RUN --mount=type=secret,id=platform_ca \
+    if [ -s /run/secrets/platform_ca ]; then \
+        cat /etc/ssl/certs/ca-certificates.crt /run/secrets/platform_ca >/tmp/platform-ca.pem; \
+        export PIP_CERT=/tmp/platform-ca.pem; \
+    fi \
+    && pip install --no-cache-dir --prefix=/install -r requirements.txt \
+    && rm -f /tmp/platform-ca.pem
 
 FROM python:3.12-slim-bookworm AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1

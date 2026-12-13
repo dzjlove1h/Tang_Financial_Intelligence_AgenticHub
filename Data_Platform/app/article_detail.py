@@ -9,19 +9,18 @@ from uuid import UUID
 
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Header, HTTPException, Path
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import object_store
 from .auth import CurrentActor
 from .contents import VISIBILITY
 from .db import database
+from .reading import MEDIA_TYPES, Cover, MediaBlock, catalog, media_block, presentation
+from .reading_images import MAX_BYTES, thumbnail
 
 router = APIRouter(prefix="/v2/contents", tags=["article detail"])
 Version = Annotated[int, Path(ge=1)]
-IMAGE_TYPES = ("image/jpeg", "image/png", "image/gif", "image/webp", "image/avif")
-VIDEO_TYPES = ("video/mp4", "video/webm")
-MEDIA_TYPES = {"image": IMAGE_TYPES, "video": VIDEO_TYPES}
 MEDIA_CATALOG = """FROM data.content_objects o
     JOIN data.contents c ON c.id=o.content_id
     JOIN data.retention_policies p ON p.source_id=c.source_id AND p.kind=o.kind
@@ -30,18 +29,29 @@ MEDIA_CATALOG = """FROM data.content_objects o
 BYTE_RANGE = re.compile(r"bytes=(?:[0-9]+-[0-9]*|-[0-9]+)", re.IGNORECASE)
 
 
+class TextMark(BaseModel):
+    start: int
+    end: int
+    bold: bool = False
+    italic: bool = False
+    highlight: bool = False
+    href: str | None = None
+
+
 class ParagraphBlock(BaseModel):
     type: Literal["paragraph"] = "paragraph"
     id: str
     text: str
-
-
-class MediaBlock(BaseModel):
-    type: Literal["image", "video"]
-    media_id: UUID
-    availability: Literal["ready", "reference_only", "pending", "unavailable"]
-    media_type: str | None
-    url: str | None
+    style: Literal["body", "heading", "quote", "caption", "list_item", "table_cell", "divider"] = (
+        "body"
+    )
+    level: int | None = None
+    marks: list[TextMark] = Field(default_factory=list)
+    ordered: bool | None = None
+    table: int | None = None
+    row: int | None = None
+    column: int | None = None
+    header: bool | None = None
 
 
 class ArticleDetail(BaseModel):
@@ -53,13 +63,50 @@ class ArticleDetail(BaseModel):
     published_at: str | None
     published_precision: str | None
     collected_at: datetime
+    display_time: str
     source_url: str | None
     body_text: str
+    body_chars: int
+    reading_minutes: int
+    image_count: int
+    video_count: int
+    ready_media_count: int
+    content_status: Literal["ready", "partial", "unavailable", "missing"]
+    layout_source: Literal["original", "grouped", "text", "empty"]
+    cover: Cover | None
     content_blocks: list[Annotated[ParagraphBlock | MediaBlock, Field(discriminator="type")]]
 
 
+def _blocks(body, layout, assets):
+    media = [media_block(asset) for asset in assets]
+    if layout and layout.get("schema") == 1:
+        lines = body.split("\n") if body else []
+        slots = layout["blocks"]
+        indices = [slot["line"] for slot in slots if "line" in slot]
+        if indices == list(range(1, len(lines) + 1)):
+            refs = {
+                (asset.get("presentation") or {}).get("ref"): m
+                for asset, m in zip(assets, media, strict=True)
+            }
+            ordered = []
+            for pos, slot in enumerate(slots, 1):
+                if "line" in slot:
+                    line = slot["line"]
+                    ordered.append(ParagraphBlock(id=f"p{line}", text=lines[line - 1], **slot))
+                elif slot.get("style") == "divider":
+                    ordered.append(ParagraphBlock(id=f"d{pos}", text="", style="divider"))
+                elif slot.get("ref") and (medium := refs.get(slot["ref"])):
+                    ordered.append(medium.model_copy(update={"alt": slot.get("alt")}))
+            return "original", ordered
+    paragraphs = [
+        ParagraphBlock(id=f"p{i}", text=line) for i, line in enumerate(body.splitlines(), 1) if line
+    ]
+    gallery = [m for m in media if m.role not in {"cover", "poster", "live_notice"}]
+    return ("grouped" if gallery else "text" if paragraphs else "empty"), paragraphs + gallery
+
+
 def article_detail(content_id: UUID, actor: CurrentActor, version: int | None) -> ArticleDetail:
-    """Return a readable article version and its media catalog, or raise HTTP 404."""
+    """Read one visible article and its ordered, version-scoped media. Raise 404 when hidden."""
     with database() as cursor:
         cursor.execute(
             f"""SELECT c.id,c.platform,c.author_name,c.collected_at,v.version,
@@ -67,51 +114,27 @@ def article_detail(content_id: UUID, actor: CurrentActor, version: int | None) -
                       v.snapshot->>'published_at' AS published_at,
                       v.snapshot->>'published_precision' AS published_precision,
                       v.snapshot->>'source_url' AS source_url,
-                      CASE WHEN v.body_erased_at IS NULL AND data.body_visible(c.source_id,c.id,v.version)
-                           THEN coalesce(v.snapshot->>'body_text','') ELSE '' END AS body_text
+                      CASE WHEN allowed.visible THEN coalesce(v.snapshot->>'body_text','') ELSE '' END AS body_text,
+                      CASE WHEN allowed.visible THEN v.snapshot->'reading_layout' END AS layout
                FROM data.contents c JOIN data.content_versions v ON v.content_id=c.id
                     AND v.version=coalesce(%s,c.version)
+               CROSS JOIN LATERAL (SELECT v.body_erased_at IS NULL AND data.body_visible(c.source_id,c.id,v.version) AS visible) allowed
                WHERE c.id=%s AND c.status='active' AND {VISIBILITY}""",
             (version, str(content_id), actor.org_id, actor.user_id),
         )
         article = cursor.fetchone()
         if article is None:
             raise HTTPException(404, "Content not found")
-        cursor.execute(
-            f"""SELECT o.id,o.kind,o.status,o.media_type,o.object_key IS NOT NULL AS stored
-               {MEDIA_CATALOG} AND {VISIBILITY} AND o.status IN ('ready','pending','reference')
-               ORDER BY o.kind, substring(o.object_key from '/(?:image|poster|video)-([0-9]{{1,9}})$')::int,
-                        o.created_at,o.id""",
-            (str(content_id), article["version"], actor.org_id, actor.user_id),
-        )
-        assets = cursor.fetchall()
-
-    blocks: list[ParagraphBlock | MediaBlock] = [
-        ParagraphBlock(id=f"p{index}", text=line)
-        for index, line in enumerate(article["body_text"].splitlines(), 1)
-        if line
-    ]
-    for asset in assets:
-        status = asset["status"]
-        playable = (
-            status == "ready"
-            and asset["stored"]
-            and asset["media_type"] in MEDIA_TYPES[asset["kind"]]
-        )
-        availability = {"reference": "reference_only", "pending": "pending"}.get(
-            status, "unavailable"
-        )
-        media_url = f"/v2/contents/{content_id}/versions/{article['version']}/media/{asset['id']}"
-        blocks.append(
-            MediaBlock(
-                type=asset["kind"],
-                media_id=asset["id"],
-                availability="ready" if playable else availability,
-                media_type=asset["media_type"],
-                url=media_url if playable else None,
-            )
-        )
-    return ArticleDetail(**article, content_blocks=blocks)
+        assets = catalog(cursor, [article])[(article["id"], article["version"])]
+    body = article["body_text"]
+    layout, blocks = _blocks(body, article.pop("layout"), assets)
+    return ArticleDetail(
+        **article,
+        display_time=article["published_at"] or article["collected_at"].isoformat(),
+        layout_source=layout,
+        content_blocks=blocks,
+        **presentation(article["platform"], len(body), assets),
+    )
 
 
 @router.get("/{content_id}")
@@ -141,7 +164,8 @@ def read_media(
     media_id: UUID,
     actor: CurrentActor,
     byte_range: Annotated[str | None, Header(alias="Range")] = None,
-) -> StreamingResponse:
+    variant: Literal["original", "thumbnail"] = "original",
+) -> Response:
     """Stream a readable version's media and support single byte ranges for seeking."""
     with database() as cursor:
         cursor.execute(
@@ -153,6 +177,8 @@ def read_media(
     if not asset or asset["media_type"] not in MEDIA_TYPES[asset["kind"]]:
         raise HTTPException(404, "Media not found")
 
+    if variant == "thumbnail" and (asset["kind"] != "image" or byte_range):
+        raise HTTPException(416 if byte_range else 422, "Expected an image without a range")
     request = {"Bucket": object_store.BUCKET, "Key": asset["object_key"]}
     if byte_range:
         if not BYTE_RANGE.fullmatch(byte_range):
@@ -169,6 +195,22 @@ def read_media(
         raise HTTPException(503, "Media storage unavailable") from error
     except BotoCoreError as error:
         raise HTTPException(503, "Media storage unavailable") from error
+
+    if variant == "thumbnail":
+        try:
+            with closing(stored["Body"]) as stream:
+                if stored["ContentLength"] > MAX_BYTES:
+                    raise HTTPException(413, "Image too large")
+                payload = thumbnail(stream.read(MAX_BYTES + 1))
+        except (ValueError, OSError) as error:
+            raise HTTPException(422, "Thumbnail unavailable") from error
+        except BotoCoreError as error:
+            raise HTTPException(503, "Media storage unavailable") from error
+        return Response(
+            content=payload,
+            media_type="image/webp",
+            headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+        )
 
     def chunks() -> Iterator[bytes]:
         with closing(stored["Body"]) as stream:

@@ -18,7 +18,7 @@ def queue_transcripts(cursor) -> bool:
            SELECT o.id, model.name, o.version FROM data.contents c
            JOIN data.retention_policies summary ON summary.source_id=c.source_id
                 AND summary.kind='summary' AND summary.storage_allowed
-           JOIN data.content_versions v ON v.content_id=c.id AND v.version=c.version
+           JOIN data.content_versions v ON v.content_id=c.id AND v.version=c.version AND NOT v.reading_repair
            JOIN data.retention_policies transcript ON transcript.source_id=c.source_id
                 AND transcript.kind='transcript' AND transcript.storage_allowed
            CROSS JOIN LATERAL data.summary_objects(c.id,c.version) o
@@ -39,6 +39,7 @@ def queue_media_summary(cursor) -> bool:
     """Backfill eligible articles and refresh results when their media becomes available."""
     cursor.execute(
         """SELECT c.id,c.version,origin.digest FROM data.contents c
+           JOIN data.content_versions v ON v.content_id=c.id AND v.version=c.version AND NOT v.reading_repair
            JOIN data.retention_policies summary ON summary.source_id=c.source_id
                 AND summary.kind='summary' AND summary.storage_allowed
            CROSS JOIN LATERAL data.summary_candidate(c.id,c.version) origin
@@ -74,6 +75,7 @@ def queue_summary_speech(cursor) -> bool:
         return False
     cursor.execute(
         """SELECT c.id,c.version,s.org_id,m.user_id,m.role, requested.voice FROM data.contents c
+           JOIN data.content_versions v ON v.content_id=c.id AND v.version=c.version AND NOT v.reading_repair
            JOIN data.sources s ON s.id=c.source_id
            JOIN identity.memberships m ON m.org_id=s.org_id AND m.user_id=coalesce(s.owner_id,s.created_by)
            JOIN data.retention_policies p ON p.source_id=s.id AND p.kind='audio' AND p.storage_allowed

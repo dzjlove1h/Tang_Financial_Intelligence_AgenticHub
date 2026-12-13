@@ -4,6 +4,7 @@ import hashlib
 import json
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import datetime, time
 from http.client import HTTPException
 from pathlib import Path
@@ -14,15 +15,18 @@ from zoneinfo import ZoneInfo
 
 import psycopg2
 from botocore.exceptions import BotoCoreError, ClientError
+from psycopg2.extras import Json
 
 from app import object_store
 from app.db import database
 from app.ingestion import checksum, save_detail
 from app.media_archive import archive_asset, media_key, object_hash
 from app.providers import ManualInput, import_manual
+from app.reading_images import inspect_image
 from app.storage import audit
 from scripts.collector_timing import measure_stage
 from scripts.wechat_articles import checked_assets
+from scripts.wechat_layout import asset_reference
 from scripts.wechat_media import downloadable
 
 BASIS = "Operator-requested local storage of followed WeChat public articles"
@@ -102,7 +106,7 @@ def _stage_article(cur, source, key, observations):
     )
     cur.execute(
         """SELECT c.version,c.status,v.body_erased_at,i.payload,v.snapshot->'wechat_media' AS media,
-                  v.snapshot->>'reprint_url' AS reprint_url,
+                  v.snapshot->>'reprint_url' AS reprint_url, v.snapshot->'reading_layout' AS reading_layout,
                   v.snapshot->>'published_precision' AS published_precision
                    FROM data.contents c JOIN data.content_versions v
                    ON c.id=v.content_id AND c.version=v.version JOIN data.manual_inputs i ON i.id=v.input_id WHERE c.platform='wechat'
@@ -120,11 +124,38 @@ def _stage_article(cur, source, key, observations):
             (asset["role"], asset["url"], asset["marker"]): asset
             for asset in [*(prior["media"] or []), *normalized]
         }
-        normalized = [assets[key] for key in sorted(assets)]
         previous = prior["payload"]
-        if len(previous.get("body_text") or "") >= len(payload["body_text"]):
+        incoming = best.get("reading_layout")
+        # A complete, verified edition owns its exact media set. A partial replay may
+        # supplement legacy media but must not append obsolete covers to an ordered edition.
+        if not incoming:
+            normalized = (
+                prior["media"]
+                if prior.get("reading_layout")
+                else [assets[key] for key in sorted(assets)]
+            )
+            if prior.get("reading_layout"):
+                # A truncated or differently spaced desktop export must not
+                # detach an already verified layout from its text.
+                payload = previous
+        same_text = "".join((previous.get("body_text") or "").split()) == "".join(
+            payload["body_text"].split()
+        )
+        if len(previous.get("body_text") or "") >= len(payload["body_text"]) and not (
+            incoming and same_text
+        ):
             payload = previous
+            if incoming and prior.get("reading_layout"):
+                normalized = prior["media"]
     metadata = {"wechat_media": normalized}
+    if best.get("reading_layout") and best["public_text"] == payload["body_text"]:
+        metadata["reading_layout"] = best["reading_layout"]
+    elif (
+        prior
+        and prior.get("reading_layout")
+        and prior["payload"].get("body_text") == payload["body_text"]
+    ):
+        metadata["reading_layout"] = prior["reading_layout"]
     if best.get("text_provenance") == "attributed_reprint":
         metadata.update(text_provenance=best["text_provenance"], reprint_url=best["reprint_url"])
     if (
@@ -151,6 +182,7 @@ def _stage_article(cur, source, key, observations):
         prior is not None
         and prior["payload"] == payload
         and prior["media"] == normalized
+        and prior.get("reading_layout") == metadata.get("reading_layout")
         and prior.get("reprint_url") == metadata.get("reprint_url")
         and prior.get("published_precision") == metadata.get("published_precision")
     )
@@ -180,6 +212,10 @@ def _stage_article(cur, source, key, observations):
     raw = json.dumps(document, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
     raw_key = prefix + "/raw-" + hashlib.sha256(raw).hexdigest() + ".json"
     jobs = []
+    positions = {}
+    for index, block in enumerate(metadata.get("reading_layout", {}).get("blocks", [])):
+        if block.get("ref"):
+            positions.setdefault(block["ref"], index)
     for asset in [{"role": "raw", "url": best["article_url"], "kind": "raw"}, *normalized]:
         role, url = asset["role"], asset["url"]
         kind = asset["kind"] if role != "live_notice" else "video"
@@ -191,8 +227,8 @@ def _stage_article(cur, source, key, observations):
         )
         oid = str(uuid5(NAMESPACE_URL, object_key or f"{prefix}/{role}/{url}/{asset['marker']}"))
         cur.execute(
-            """INSERT INTO data.content_objects(id,content_id,version,kind,source_url,object_key,status,expires_at)
-                       SELECT %s,%s,%s,%s,%s,%s,'reference',now()+make_interval(days=>p.retention_days)
+            """INSERT INTO data.content_objects(id,content_id,version,kind,source_url,object_key,status,expires_at,presentation)
+                       SELECT %s,%s,%s,%s,%s,%s,'reference',now()+make_interval(days=>p.retention_days),%s
                        FROM (SELECT 1) one LEFT JOIN data.retention_policies p ON p.source_id=%s AND p.kind=%s
                        ON CONFLICT(id) DO UPDATE SET object_key=excluded.object_key
                        WHERE content_objects.status='reference' AND content_objects.object_key IS NULL
@@ -204,6 +240,15 @@ def _stage_article(cur, source, key, observations):
                 kind,
                 url or None,
                 object_key,
+                Json(
+                    {
+                        "role": role,
+                        "ref": asset_reference(asset),
+                        "position": positions.get(asset_reference(asset)),
+                    }
+                )
+                if role != "raw"
+                else None,
                 source["id"],
                 kind,
             ),
@@ -268,9 +313,17 @@ def _transfer(job, folder):
                 raise ValueError(result.get("reason", result["status"]))
             digest = result["sha256"]
             mime = store.head_object(Bucket=object_store.BUCKET, Key=key)["ContentType"]
+        geometry = {}
+        if mime.startswith("image/"):
+            with closing(
+                store.get_object(Bucket=object_store.BUCKET, Key=key, Range="bytes=0-65535")["Body"]
+            ) as content:
+                geometry = inspect_image(content.read())
         cur.execute(
-            "UPDATE data.content_objects SET object_key=%s,status='ready',sha256=%s,media_type=%s WHERE id=%s",
-            (key, digest, mime, oid),
+            """UPDATE data.content_objects SET object_key=%s,status='ready',sha256=%s,media_type=%s,
+                   presentation=CASE WHEN kind='image' THEN coalesce(presentation,'{}'::jsonb) || %s::jsonb
+                                     ELSE presentation END WHERE id=%s""",
+            (key, digest, mime, Json(geometry), oid),
         )
         if raw is not None:
             cur.execute(
@@ -301,6 +354,7 @@ def persist(
     *,
     retry_missing: bool = False,
     source_id: str | None = None,
+    reading_repair: bool = False,
 ) -> dict:
     """Save one account's article versions and return object-level failures for incremental retry."""
     entries = {
@@ -313,6 +367,8 @@ def persist(
     ready = Counter()
     with measure_stage("ingestion"), database() as cur:
         source = _source(cur, state["account"], source_id)
+        if reading_repair:
+            cur.execute("SET LOCAL dp.reading_repair='on'")
         cur.execute(
             "SELECT storage_allowed FROM data.retention_policies WHERE source_id=%s AND kind='body' FOR SHARE",
             (source["id"],),

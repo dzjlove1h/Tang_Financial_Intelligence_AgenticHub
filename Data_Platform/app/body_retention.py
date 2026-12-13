@@ -22,7 +22,7 @@ def erase_due_text() -> bool:
         )
         cursor.execute(
             """UPDATE data.content_versions SET body_erased_at=now(),
-                       snapshot=jsonb_set(snapshot,'{body_text}','""'::jsonb) WHERE input_id=%s
+                       snapshot=jsonb_set(snapshot-'reading_layout','{body_text}','""'::jsonb) WHERE input_id=%s
                        RETURNING content_id,version""",
             (item["id"],),
         )

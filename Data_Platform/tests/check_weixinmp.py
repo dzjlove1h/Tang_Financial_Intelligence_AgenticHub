@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from app import object_store
 from app.db import database
+from app.listen_preparation import queue_media_summary, queue_summary_speech, queue_transcripts
 from app.media_archive import object_hash
 from scripts.persist_wechat_history import persist
 from scripts.persist_weixinmp import ingest
@@ -156,6 +157,52 @@ class PipelineTest(unittest.TestCase):
             self.assertEqual(linked["export_body_chars"], 0)
             self.assertEqual(linked["body_chars"], len("原文正文"))
             self.assertEqual(linked["image_references"], 1)
+            with database() as cur:
+                cur.execute(
+                    """INSERT INTO data.retention_policies(source_id,kind,storage_allowed,basis,changed_by,deepseek_summary_allowed)
+                       VALUES(%s,'summary',true,'fixture',%s,true)""",
+                    (source_id, user),
+                )
+            page = f"""<h1 id="activity-name">测试文章</h1>
+                var msg_link = "https://mp.weixin.qq.com/s/RepairFixture";
+                var user_name = "{payload["accountId"]}";
+                var ct = "1796801700";
+                <a id="js_name">{ACCOUNT}</a>
+                <div id="js_content"><p>补录正文</p></div>"""
+            repair = {
+                **payload,
+                "publishedAt": "2026-12-09",
+                "url": "https://mp.weixin.qq.com/s/RepairFixture",
+                "readingPage": page,
+            }
+            with self.assertRaisesRegex(ValueError, "verified_reading_page_required"):
+                ingest(source_id, payload, repair=True)
+            with self.assertRaisesRegex(ValueError, "article_title_mismatch"):
+                ingest(source_id, {**repair, "title": "不匹配"}, repair=True)
+            unchanged = ingest(source_id, {**payload, "readingPage": "<html>未核验</html>"})
+            self.assertEqual(unchanged["detail_error"], "article_title_mismatch")
+            self.assertEqual(unchanged["new_versions"], 0)
+            self.assertEqual(ingest(source_id, repair, repair=True)["new_versions"], 1)
+            self.assertEqual(ingest(source_id, repair, repair=True)["new_versions"], 0)
+            with database() as cur:
+                # Include an eligible, explicitly authorized article. Both automatic
+                # submission paths must still respect the repair marker.
+                queue_transcripts(cur)
+                queue_media_summary(cur)
+                queue_summary_speech(cur)
+                cur.execute(
+                    """SELECT v.reading_repair, candidate.digest, r.id
+                       FROM data.contents c
+                       JOIN data.content_versions v ON v.content_id=c.id AND v.version=c.version
+                       CROSS JOIN LATERAL data.summary_candidate(c.id,c.version) candidate
+                       LEFT JOIN data.content_processing_runs r ON r.content_id=c.id AND r.input_content_version=c.version
+                       WHERE c.source_id=%s AND c.external_content_id='RepairFixture'""",
+                    (source_id,),
+                )
+                repaired = cur.fetchone()
+                self.assertTrue(repaired["reading_repair"])
+                self.assertTrue(repaired["digest"])
+                self.assertIsNone(repaired["id"])
         with database() as cur:
             cur.execute(
                 """SELECT c.body_text,c.version,o.object_key,o.sha256

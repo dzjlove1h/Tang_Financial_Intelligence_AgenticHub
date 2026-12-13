@@ -8,7 +8,7 @@ from uuid import UUID
 from app.db import database
 from scripts.collector_timing import measure_stage
 from scripts.persist_wechat_history import persist
-from scripts.wechat_article_detail import fetch_detail
+from scripts.wechat_article_detail import fetch_detail, verified_detail
 from scripts.weixinmp_adapter import MAX_BYTES, observation
 
 
@@ -50,7 +50,12 @@ def describe(source_id: str) -> dict:
 
 
 def ingest(
-    source_id: str, payload: object, account_id: str | None = None, *, resolve_detail: bool = True
+    source_id: str,
+    payload: object,
+    account_id: str | None = None,
+    *,
+    resolve_detail: bool = True,
+    repair: bool = False,
 ) -> dict:
     """Accept one export and return its collection run and archive result."""
     with measure_stage("detail"):
@@ -60,14 +65,41 @@ def ingest(
             raise ValueError("configured_account_id_mismatch")
         article = observation(payload, source["account"], stored_id or account_id)
         export_body_chars = len(article["public_text"])
-        if resolve_detail:
+        if resolve_detail and "readingPage" in payload:
+            try:
+                article = verified_detail(article, payload["readingPage"])
+            except ValueError as error:
+                # An unverified page cannot replace a previously validated desktop export.
+                if repair or not article["public_text"]:
+                    raise
+                reason = str(error)
+                article.update(
+                    media_status="detail_unavailable",
+                    detail_error=reason
+                    if reason.isascii() and reason.isidentifier()
+                    else "invalid_page",
+                )
+        elif repair:
+            raise ValueError("verified_reading_page_required")
+        elif resolve_detail and "readingError" in payload:
+            failure = payload["readingError"]
+            if failure not in (
+                "request_failed",
+                "redirect",
+                "http_error",
+                "article_body_missing",
+                "response_too_large",
+            ):
+                raise ValueError("invalid_export")
+            article.update(media_status="detail_unavailable", detail_error=failure)
+        elif resolve_detail:
             article = fetch_detail(article)
     key = article["article_id"]
     state = {
         "account": source["account"],
         "articles": {key: {"observations": {"weixinmp": article}}},
     }
-    result = persist(state, False, retry_missing=True, source_id=source_id)
+    result = persist(state, False, retry_missing=True, source_id=source_id, reading_repair=repair)
     return {
         "source_id": source_id,
         "article_id": key,
@@ -91,6 +123,11 @@ def main() -> int:
     parser.add_argument("source_id", type=UUID, nargs="?")
     parser.add_argument("--account-id")
     parser.add_argument("--no-detail", action="store_true")
+    parser.add_argument(
+        "--reading-repair",
+        action="store_true",
+        help="Require verified original and avoid queuing paid summaries",
+    )
     args = parser.parse_args()
     if args.command != "followed" and args.source_id is None:
         parser.error("Specify a source ID")
@@ -105,7 +142,11 @@ def main() -> int:
             if len(data) > MAX_BYTES:
                 raise ValueError("collector_output_too_large")
             result = ingest(
-                source_id, json.loads(data), args.account_id, resolve_detail=not args.no_detail
+                source_id,
+                json.loads(data),
+                args.account_id,
+                resolve_detail=not args.no_detail,
+                repair=args.reading_repair,
             )
     except (ValueError, UnicodeError) as error:
         # Validation errors may contain the supplied article; emit only a safe reason.

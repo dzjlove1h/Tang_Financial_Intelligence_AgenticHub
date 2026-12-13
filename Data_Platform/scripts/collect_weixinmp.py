@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -63,7 +64,12 @@ BACKGROUND_FAILURES = (
 
 
 def _pipeline(
-    command: str, source_id: UUID | None, account_id: str | None, data: bytes = b""
+    command: str,
+    source_id: UUID | None,
+    account_id: str | None,
+    data: bytes = b"",
+    *,
+    reading_repair: bool = False,
 ) -> dict:
     args = [
         "docker",
@@ -84,6 +90,30 @@ def _pipeline(
         "scripts.persist_weixinmp",
         command,
     ]
+    if command == "ingest" and sys.platform == "win32":
+        from scripts.wechat_reading_export import reading_export
+
+        document = json.loads(data)
+        if isinstance(document, dict):
+            # Only a fresh response from the pinned host may supply a reading page.
+            document.pop("readingPage", None)
+            document.pop("readingError", None)
+            with measure_stage("detail"):
+                data = json.dumps(reading_export(document), ensure_ascii=False).encode()
+        ca_path = os.environ.get("DP_WECHAT_CA_FILE")
+        local_ca = ROOT / ".local" / "wechat-ca.pem"
+        if ca_path or local_ca.is_file():
+            cert = (Path(ca_path) if ca_path else local_ca).resolve(strict=True)
+            if not cert.is_file():
+                raise ValueError("invalid_ca_file")
+            args[args.index("api") : args.index("api")] = [
+                "-v",
+                f"{cert}:/tmp/reader-ca.pem:ro",
+                "-e",
+                "SSL_CERT_FILE=/tmp/reader-ca.pem",
+            ]
+    if reading_repair:
+        args.append("--reading-repair")
     if source_id is not None:
         args.append(str(source_id))
     if account_id is not None:
@@ -193,11 +223,18 @@ def main() -> int:
     mode.add_argument("--json-file", type=Path, help="Reuse an existing UTF-8 latest export")
     parser.add_argument("--subject", default="", help="Certification subject for one account")
     parser.add_argument("--account-id", help="Expected WeChat account ID for one account")
+    parser.add_argument(
+        "--reading-repair",
+        action="store_true",
+        help="Require original page when replaying a local export, without auto-generating summaries",
+    )
     parser.add_argument("--collector-type", choices=tuple(PACKAGES), default="weixinmp_v1")
     parser.add_argument(
         "--no-mouse", action="store_true", help="Do not use global mouse or keyboard input"
     )
     args = parser.parse_args()
+    if args.reading_repair and not args.json_file:
+        parser.error("Reading repair requires --json-file")
     if len(args.source_id) > 1 and (args.json_file or args.subject or args.account_id):
         parser.error("JSON replay, subject and account ID each require exactly one source")
     if args.run_weixinmp and sys.platform != "win32":
@@ -226,11 +263,13 @@ def main() -> int:
                     collector_type=args.collector_type,
                     desktop=desktop,
                 )
-            result = _pipeline("ingest", source_id, args.account_id, data)
+            result = _pipeline(
+                "ingest", source_id, args.account_id, data, reading_repair=args.reading_repair
+            )
             if result.get("failures"):
                 failed = True
                 result["failures"] = len(result["failures"])
-        except (OSError, subprocess.TimeoutExpired, RuntimeError) as error:
+        except (OSError, subprocess.TimeoutExpired, RuntimeError, ValueError) as error:
             failed = True
             result = {
                 "source_id": str(source_id),
