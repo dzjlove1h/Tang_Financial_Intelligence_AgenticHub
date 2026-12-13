@@ -1,7 +1,9 @@
 // 文章详情：整页长文阅读，严格按 /v2 的 content_blocks 顺序排版段落、图片、视频。
 // layout_source=original 时不重排、不分组、不按 media_id 去重；grouped 时正文在前，配图与视频放在文末。
+// 小红书笔记单独排版：图集贴顶、页内左右翻，标题与描述在图下（见 renderNote）。
 // 顶部只有返回 / 账号 / 字号，原文入口在右下角「原」。
 import { readArticle } from "./data.mjs";
+import { createGallery, recall, remember } from "./gallery.mjs";
 import { headImage, markSegments, mediaFacts, planBlocks, readable } from "./reader-model.mjs";
 import { button, byline, displayTitle, el, errorText, fullTime, icon, platformBadge, platforms, stateBlock, toast } from "./ui.mjs";
 
@@ -44,6 +46,7 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
   let request;
   let current;
   let lastY = 0;
+  let activeGallery = null;
 
   const who = el("div", "who");
   const progress = el("i", "progress");
@@ -205,42 +208,8 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
     return wrap;
   }
 
-  function render(item, article) {
-    who.replaceChildren(byline(item).firstChild, el("span", null, item.author || platforms.get(item.platform) || ""));
-    const ctx = { gallery: [], eager: 2 };
-    const box = el("article", "article");
-    const heading = displayTitle(item);
-    const title = el("h1", heading.length > 48 ? "long" : null, heading);
-    title.tabIndex = -1;
-    let blocks = article.blocks;
-
-    // 小红书图集整组轮播放在最前；抖音视频放在最前。其余平台按 content_blocks 顺序。
-    let hero = null;
-    const readyImages = blocks.filter((block) => block.type === "image" && block.availability === "ready");
-    if (item.platform === "xiaohongshu" && article.layout !== "original" && readyImages.length) {
-      for (const block of readyImages) ctx.gallery.push({ url: block.url, width: block.width, height: block.height, alt: block.alt });
-      hero = carousel(ctx.gallery, (list, at) => viewer(list, at));
-      blocks = blocks.filter((block) => !readyImages.includes(block));
-    } else if (item.platform === "douyin" && article.layout !== "original" && blocks.some((block) => block.type === "video")) {
-      const first = blocks.find((block) => block.type === "video");
-      hero = videoFigure(item, first, true);
-      blocks = blocks.filter((block) => block !== first);
-    } else {
-      const cover = headImage(article);
-      if (cover) {
-        const figure = imageFigure(item, { ...cover, alt: cover.alt || "原封面" }, ctx);
-        figure.classList.add("head");
-        hero = figure;
-      }
-    }
-    if (hero) box.append(hero);
-
-    box.append(title, byline(item, { time: fullTime(item) }));
-    const facts = mediaFacts(article);
-    if (article.contentStatus === "partial") facts.push("部分媒体暂不可读");
-    if (facts.length) box.append(el("div", "read-facts", ...facts.map((fact) => el("span", null, fact))));
-    box.append(summaryEntry(item));
-
+  // 段落、表格、列表等按阅读计划排进 prose；非原文版式时去掉与标题重复的首段。
+  function proseOf(item, article, blocks, heading, ctx) {
     const prose = el("div", "prose");
     let sawText = false;
     for (const entry of planBlocks(blocks, article.layout)) {
@@ -272,9 +241,94 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
       prose.append(stateBlock({ title: "暂无可展示的正文", text: item.sourceUrl ? "中台还没有留存这篇内容的正文或媒体，可以到原文阅读。" : "中台还没有留存这篇内容的正文或媒体。",
         action: item.sourceUrl ? `去${where(item)}阅读原文` : null, onAction: openOriginal, inline: true }));
     }
-    box.append(prose);
-    box.append(el("div", "end", "完"), el("p", "source-line", `来源：${platforms.get(item.platform) || "未知平台"}${item.author ? ` · ${item.author}` : ""}${article.version > 1 ? ` · 第 ${article.version} 版` : ""}`));
+    return prose;
+  }
+
+  const ending = (item, article) => [el("div", "end", "完"),
+    el("p", "source-line", `来源：${platforms.get(item.platform) || "未知平台"}${item.author ? ` · ${item.author}` : ""}${article.version > 1 ? ` · 第 ${article.version} 版` : ""}`)];
+
+  const isNote = (item, article) => item.platform === "xiaohongshu" && article.blocks.some((block) => block.type === "image");
+
+  function render(item, article) {
+    if (isNote(item, article)) return renderNote(item, article);
+    who.replaceChildren(byline(item).firstChild, el("span", null, item.author || platforms.get(item.platform) || ""));
+    const ctx = { gallery: [], eager: 2 };
+    const box = el("article", "article");
+    const heading = displayTitle(item);
+    const title = el("h1", heading.length > 48 ? "long" : null, heading);
+    title.tabIndex = -1;
+    let blocks = article.blocks;
+
+    // 抖音（以及没有图片的小红书视频笔记）视频放在最前；其余平台按 content_blocks 顺序。
+    let hero = null;
+    if (["douyin", "xiaohongshu"].includes(item.platform) && article.layout !== "original" && blocks.some((block) => block.type === "video")) {
+      const first = blocks.find((block) => block.type === "video");
+      hero = videoFigure(item, first, true);
+      blocks = blocks.filter((block) => block !== first);
+    } else {
+      const cover = headImage(article);
+      if (cover) {
+        const figure = imageFigure(item, { ...cover, alt: cover.alt || "原封面" }, ctx);
+        figure.classList.add("head");
+        hero = figure;
+      }
+    }
+    if (hero) box.append(hero);
+
+    box.append(title, byline(item, { time: fullTime(item) }));
+    const facts = mediaFacts(article);
+    if (article.contentStatus === "partial") facts.push("部分媒体暂不可读");
+    if (facts.length) box.append(el("div", "read-facts", ...facts.map((fact) => el("span", null, fact))));
+    box.append(summaryEntry(item));
+    box.append(proseOf(item, article, blocks, heading, ctx), ...ending(item, article));
     body.replaceChildren(box);
+    title.focus({ preventScroll: true });
+  }
+
+  // 小红书笔记：图集贴顶，在详情页内直接左右翻；作者常驻顶栏；标题、描述、时间、AI 摘要在图下。
+  // 图片严格按 content_blocks 顺序，封面不另外展示（gallery 封面就是正文第一张）。
+  // 未归档或处理中的图片在原位置显示为卡片，页码与接口图片数一致。
+  function renderNote(item, article) {
+    page.classList.add("xhs-note");
+    const name = item.author || platforms.get(item.platform) || "作者";
+    who.replaceChildren(el("span", "who-avatar", Array.from(name)[0]), el("span", null, name), platformBadge(item.platform));
+    const ctx = { gallery: [], eager: 2 };
+    const heading = displayTitle(item);
+    const title = el("h1", heading.length > 48 ? "long" : null, heading);
+    title.tabIndex = -1;
+
+    const entries = article.blocks.filter((block) => block.type === "image").map((block) => ({
+      url: block.url, width: block.width, height: block.height, alt: block.alt, ready: block.availability === "ready" && Boolean(block.url), block }));
+    const ready = entries.filter((entry) => entry.ready);
+    const key = `${item.id}@${article.version}`;
+    const memory = recall(key);
+    activeGallery?.destroy();
+    const gallery = createGallery(entries, {
+      start: memory?.i ?? 0, ratio: memory?.r, label: heading,
+      note: (entry) => mediaNote(item, entry.block),
+      // 全屏查看只含可读的图；退出时回到查看器里停留的那一张。
+      onOpen: (at) => viewer(ready, Math.max(0, ready.indexOf(entries[at])), {
+        onClose: (shown) => { const back = entries.indexOf(ready[shown]); if (back >= 0) gallery.go(back, { instant: true }); },
+      }),
+      onChange: (at) => remember(key, { i: at }),
+      onRatio: (ratio) => remember(key, { r: ratio }),
+    });
+    activeGallery = gallery;
+
+    const info = el("div", "note-info", title);
+    const prose = proseOf(item, article, article.blocks.filter((block) => block.type !== "image"), heading, ctx);
+    if (prose.childElementCount) info.append(prose);
+    const meta = el("p", "note-meta");
+    const time = fullTime(item);
+    if (time) {
+      const stamp = el("time", null, time);
+      if (item.displayTime) stamp.dateTime = item.displayTime;
+      meta.append(stamp);
+    }
+    if (article.contentStatus === "partial") meta.append(el("span", "warn", "部分图片暂不可读"));
+    if (meta.childElementCount) info.append(meta);
+    info.append(summaryEntry(item));
+    body.replaceChildren(el("article", "article note-article", gallery.node, info, ...ending(item, article)));
     title.focus({ preventScroll: true });
   }
 
@@ -296,6 +350,9 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
     const { signal } = request;
     lastLoad = { item, version };
     current = { ...item };
+    activeGallery?.destroy();
+    activeGallery = null;
+    page.classList.remove("xhs-note");
     listen.classList.toggle("on", listeningId() === item.id);
     page.classList.remove("scrolled");
     fabs.classList.remove("tucked");
@@ -326,7 +383,9 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
   function openDemo(story) {
     request?.abort();
     current = null;
-    page.classList.remove("scrolled");
+    activeGallery?.destroy();
+    activeGallery = null;
+    page.classList.remove("scrolled", "xhs-note");
     who.replaceChildren(el("span", null, story.author));
     const box = el("article", "article", el("h1", null, story.title),
       el("div", "byline", platformBadge("demo"), el("b", null, story.author), el("span", "dot", "·"), el("span", null, `${story.source} · 演示数据`)));
@@ -370,33 +429,4 @@ function readingPanel() {
   document.addEventListener("theme-applied", paint);
   panel.append(el("h4", null, "字号"), sizes, el("h4", null, "主题"), themes);
   return panel;
-}
-
-// 小红书图集轮播：images 为 [{ url, width, height, alt }]。
-export function carousel(images, viewer, start = 0) {
-  const wrap = el("div", "carousel");
-  const track = el("div", "carousel-track");
-  const count = el("span", "carousel-count", `${start + 1}/${images.length}`);
-  const dots = el("div", "carousel-dots");
-  images.forEach((entry, index) => {
-    const slide = button(null, null, viewer ? () => viewer(images, index) : null, { "aria-label": `查看配图 ${index + 1}` });
-    const image = el("img");
-    image.alt = entry.alt && entry.alt !== "图片" ? entry.alt : `配图 ${index + 1}`;
-    image.loading = index < 2 ? "eager" : "lazy";
-    image.decoding = "async";
-    image.src = entry.url;
-    slide.append(image);
-    track.append(slide);
-    if (images.length <= 12) dots.append(el("i", index === start ? "on" : null));
-  });
-  track.addEventListener("scroll", () => {
-    const index = Math.round(track.scrollLeft / Math.max(1, track.clientWidth));
-    count.textContent = `${index + 1}/${images.length}`;
-    [...dots.children].forEach((dot, at) => dot.classList.toggle("on", at === index));
-  }, { passive: true });
-  wrap.append(track);
-  if (images.length > 1) wrap.append(count);
-  if (images.length > 1 && dots.childElementCount) wrap.append(dots);
-  if (start) requestAnimationFrame(() => { track.scrollLeft = start * track.clientWidth; });
-  return wrap;
 }

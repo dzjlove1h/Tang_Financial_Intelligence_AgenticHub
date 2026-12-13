@@ -42,7 +42,7 @@ applyTheme(document.documentElement.dataset.theme || "light");
 
 // ── 图片查看 ──
 const imageViewer = createViewer($("#viewer"));
-const viewer = (images, index) => imageViewer.open(images, index);
+const viewer = (images, index, options) => imageViewer.open(images, index, options);
 
 // ── 模块 ──
 const feed = createFeed({ channels: $("#channels"), root: $("#feed"), onOpen: (item) => go(`#/a/${item.id}`, item) });

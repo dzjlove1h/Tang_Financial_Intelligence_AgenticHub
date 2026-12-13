@@ -224,3 +224,43 @@ test("only an original cover that is not repeated in the body becomes a head ima
   assert.deepEqual(mediaFacts({ readingMinutes: 5, imageCount: 0, videoCount: 1 }), ["5 分钟", "视频"]);
   assert.deepEqual(mediaFacts({ readingMinutes: 0, imageCount: 20, videoCount: 0 }), ["20 图"]);
 });
+
+test("gallery dots show at most seven, keep the current page inside the window and shrink the edges that hide more pages", async () => {
+  const { dotWindow, clampRatio } = await import("../../web/mobile/gallery.mjs");
+  assert.deepEqual(dotWindow(5, 2), { start: 0, sizes: [1, 1, 1, 1, 1] });
+  const first = dotWindow(20, 0);
+  assert.equal(first.start, 0);
+  assert.deepEqual(first.sizes.slice(0, 8), [1, 1, 1, 1, 1, 0.7, 0.45, 0]);
+  const middle = dotWindow(20, 10);
+  assert.equal(middle.start, 7);
+  assert.deepEqual(middle.sizes.slice(7, 14), [0.45, 0.7, 1, 1, 1, 0.7, 0.45]);
+  const last = dotWindow(20, 19);
+  assert.equal(last.start, 13);
+  assert.deepEqual(last.sizes.slice(12), [0, 0.45, 0.7, 1, 1, 1, 1, 1]);
+  for (let index = 0; index < 20; index++) {
+    const { sizes } = dotWindow(20, index);
+    assert.equal(sizes.filter(Boolean).length, 7);
+    assert.equal(sizes[index], 1, "the current page is never shrunk");
+  }
+  assert.equal(clampRatio(1800 / 1080), 1800 / 1080);
+  assert.equal(clampRatio(0.2), 0.56);
+  assert.equal(clampRatio(9), 2.4);
+  assert.equal(clampRatio(Number.NaN), null);
+});
+
+test("gallery position memory is keyed by article and version and keeps only recent articles", async () => {
+  const { recall, remember } = await import("../../web/mobile/gallery.mjs");
+  const data = new Map();
+  const storage = { getItem: (key) => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) };
+  remember("a@1", { i: 4 }, storage);
+  remember("a@1", { r: 1.667 }, storage);
+  assert.deepEqual(recall("a@1", storage), { i: 4, r: 1.667 });
+  assert.equal(recall("a@2", storage), null, "another version starts fresh");
+  for (let n = 0; n < 70; n++) remember(`b${n}@1`, { i: 1 }, storage);
+  assert.equal(Object.keys(JSON.parse(data.get("lingkuan.mobile.gallery.v1"))).length, 60);
+  data.set("lingkuan.mobile.gallery.v1", "{broken");
+  assert.equal(recall("a@1", storage), null, "a corrupt store is ignored");
+  data.clear();
+  remember("c@1", { i: -1 }, storage);
+  assert.equal(recall("c@1", storage), null, "a negative index is not restored");
+});

@@ -1,5 +1,6 @@
 // 图片查看：点开原图，长图按宽铺满后上下滚动；双击 / 双指 / 按钮缩放，左右滑或方向键切换。
 // 打开时压一条历史记录，系统返回键只关闭查看器，回到原来的阅读位置。
+// 首尾不循环；关闭时把停留的序号交给 onClose，图集据此回到同一张。
 import { button, el, icon } from "./ui.mjs";
 
 const MAX_SCALE = 4;
@@ -10,6 +11,8 @@ export function createViewer(dialog) {
   let scale = 1;
   let returnFocus = null;
   let pushed = false;
+  let handlers = {};
+  let openedAt = 0;
 
   const stage = el("div", "v-stage");
   const image = el("img", "v-img");
@@ -58,7 +61,8 @@ export function createViewer(dialog) {
   }
 
   function show(at) {
-    index = (at + items.length) % items.length;
+    const changed = at !== index;
+    index = Math.max(0, Math.min(items.length - 1, at));
     const item = items[index];
     scale = 1;
     failed.hidden = true;
@@ -69,12 +73,16 @@ export function createViewer(dialog) {
     image.src = item.url;
     counter.textContent = items.length > 1 ? `${index + 1} / ${items.length}` : "";
     prev.hidden = next.hidden = items.length < 2;
+    prev.disabled = index === 0;
+    next.disabled = index === items.length - 1;
+    if (changed) handlers.onChange?.(index);
     stage.scrollTo(0, 0);
     layout();
   }
 
   function step(delta) {
-    if (items.length > 1) show(index + delta);
+    const to = index + delta;
+    if (items.length > 1 && to >= 0 && to < items.length) show(to);
   }
 
   image.addEventListener("load", () => layout());
@@ -140,11 +148,15 @@ export function createViewer(dialog) {
     if (event.key === "ArrowRight") step(1);
     else if (event.key === "ArrowLeft") step(-1);
   });
-  dialog.addEventListener("click", (event) => { if (event.target === stage && scale === 1) dialog.close(); });
+  // 刚打开时，触发打开的那次点按可能补发一个 click 落在背景上，不能把查看器又关掉。
+  dialog.addEventListener("click", (event) => { if (event.target === stage && scale === 1 && performance.now() - openedAt > 400) dialog.close(); });
   dialog.addEventListener("close", () => {
     image.removeAttribute("src");
     if (pushed && history.state?.viewer) history.back();
     pushed = false;
+    const done = handlers;
+    handlers = {};
+    done.onClose?.(index);
     returnFocus?.focus({ preventScroll: true });
   });
   window.addEventListener("popstate", () => {
@@ -154,10 +166,13 @@ export function createViewer(dialog) {
   });
 
   return {
-    // list：[{ url, width, height, alt }]
-    open(list, at = 0) {
+    // list：[{ url, width, height, alt }]；options：{ onChange(index), onClose(index) }
+    open(list, at = 0, options = {}) {
       items = list.filter((item) => item?.url);
       if (!items.length) return;
+      handlers = options || {};
+      openedAt = performance.now();
+      index = -1;
       returnFocus = document.activeElement;
       if (!dialog.open) {
         dialog.showModal();

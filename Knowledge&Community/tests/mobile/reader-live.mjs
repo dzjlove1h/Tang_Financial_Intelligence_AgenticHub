@@ -54,6 +54,7 @@ async function getJson(path) {
 // 页面里按文档顺序：每个媒体节点之前的正文非空白字符数（不计媒体说明文字）。
 function domOffsets() {
   const prose = document.querySelector("#page-article .prose");
+  if (!prose) return [];  // 纯图片的小红书笔记没有正文区
   const media = [];
   let seen = 0;
   const walker = document.createTreeWalker(prose, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
@@ -84,9 +85,9 @@ async function scrollThrough(page) {
       .forEach((image) => { image.loading = "eager"; }));
     await page.waitForFunction(() => [...document.querySelectorAll("#page-article .prose img")].every((image) => image.complete), null, { timeout: 20000 }).catch(() => {});
   }
-  // 轮播里未滑到的图按设计懒加载，只要求首张已加载。
+  // 图集只预载当前与相邻页，只要求首张已加载。
   return page.evaluate(() => [...document.querySelectorAll("#page-article img")]
-    .filter((image) => !image.closest(".carousel") || image === document.querySelector("#page-article .carousel img"))
+    .filter((image) => !image.closest(".gallery") || image === document.querySelector("#page-article .g-slide img"))
     .map((image) => ({ ok: image.complete && image.naturalWidth > 0, src: image.getAttribute("src") })));
 }
 
@@ -180,7 +181,7 @@ async function main() {
     const images = await scrollThrough(page);
     const dom = await page.evaluate(domOffsets);
     const state = await page.evaluate(() => ({
-      carousel: document.querySelectorAll("#page-article .carousel img").length,
+      gallery: document.querySelectorAll("#page-article .g-slide").length,
       groupHead: document.querySelector("#page-article .figures-head")?.textContent || null,
       empty: document.querySelector("#page-article .prose .state")?.innerText.replace(/\s+/g, " ") || null,
       notes: [...document.querySelectorAll("#page-article .media-note b")].map((node) => node.textContent),
@@ -188,7 +189,7 @@ async function main() {
       mediaTotal: [...document.querySelectorAll("#page-article .prose .fig, #page-article .prose .vid, #page-article .prose .media-note")].reduce((sum, node) => sum + Number(node.dataset.count || 1), 0),
     }));
     let ok = images.every((image) => image.ok);
-    if (detail.layout_source === "grouped" && raw.platform === "xiaohongshu") ok &&= state.carousel === detail.content_blocks.filter((block) => block.type === "image").length;
+    if (detail.layout_source === "grouped" && raw.platform === "xiaohongshu") ok &&= state.gallery === detail.content_blocks.filter((block) => block.type === "image").length;
     else if (detail.layout_source === "grouped") ok &&= Boolean(state.groupHead) && state.mediaTotal === detail.content_blocks.filter((block) => block.type !== "paragraph").length
       && dom.every((media) => media.before === dom[0].before);
     if (detail.content_status === "missing") ok &&= Boolean(state.empty);

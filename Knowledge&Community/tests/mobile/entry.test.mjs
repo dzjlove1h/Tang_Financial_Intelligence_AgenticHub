@@ -25,7 +25,7 @@ test("01 serves the mobile entry and forwards only authorized content reads", as
   assert.match(html, /<span class="wordmark">.*领宽科技<\/span>/);
   assert.doesNotMatch(html, /<h1[^>]*>信息广场<\/h1>/);
   assert.match(html, /<script type="module" src="\/mobile\/app\.mjs"><\/script>/);
-  for (const module of ["app.mjs", "feed.mjs", "article.mjs", "reader-model.mjs", "viewer.mjs", "player.mjs", "summary.mjs", "audio-engine.mjs"]) {
+  for (const module of ["app.mjs", "feed.mjs", "article.mjs", "reader-model.mjs", "viewer.mjs", "gallery.mjs", "player.mjs", "summary.mjs", "audio-engine.mjs"]) {
     assert.equal((await fetch(`${base}/mobile/${module}`)).status, 200, module);
   }
   assert.doesNotMatch(html, /成员令牌|切换成员/);
