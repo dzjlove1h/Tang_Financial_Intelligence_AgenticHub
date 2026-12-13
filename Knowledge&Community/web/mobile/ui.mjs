@@ -1,4 +1,5 @@
 // 跨模块共用：图标、平台标识、署名行、内容条目、加载/空/错误反馈、底部抽屉、轻提示。
+import { coverLabel, mediaFacts } from "./reader-model.mjs";
 export const platforms = new Map([
   ["wechat", "公众号"], ["x", "X"], ["xiaohongshu", "小红书"], ["douyin", "抖音"],
 ]);
@@ -82,6 +83,10 @@ const hm = new Intl.DateTimeFormat("zh-CN", { timeZone: tz, hour: "2-digit", min
 const md = new Intl.DateTimeFormat("zh-CN", { timeZone: tz, month: "long", day: "numeric" });
 const ymd = new Intl.DateTimeFormat("zh-CN", { timeZone: tz, year: "numeric", month: "long", day: "numeric" });
 const wk = new Intl.DateTimeFormat("zh-CN", { timeZone: tz, weekday: "short" });
+const ym = new Intl.DateTimeFormat("zh-CN", { timeZone: tz, year: "numeric", month: "long" });
+const yy = new Intl.DateTimeFormat("zh-CN", { timeZone: tz, year: "numeric" });
+// 发布时间只精确到月或年时，按该精度展示。
+const coarse = (item, date) => (item.precision === "year" ? yy.format(date) : item.precision === "month" ? ym.format(date) : null);
 
 export const dayKey = (date) => dayKeyFmt.format(date);
 export function dayLabel(date) {
@@ -96,6 +101,7 @@ export function dayLabel(date) {
 export function shortTime(item) {
   const date = new Date(item.displayTime);
   if (Number.isNaN(date.getTime())) return "";
+  if (coarse(item, date)) return coarse(item, date);
   if (item.dateOnly) return md.format(date);
   const minutes = Math.floor((Date.now() - date) / 6e4);
   if (minutes < 1) return "刚刚";
@@ -106,6 +112,7 @@ export function shortTime(item) {
 export function fullTime(item) {
   const date = new Date(item.displayTime);
   if (Number.isNaN(date.getTime())) return "";
+  if (coarse(item, date)) return coarse(item, date);
   return item.dateOnly ? ymd.format(date) : `${ymd.format(date)} ${hm.format(date)}`;
 }
 
@@ -125,17 +132,58 @@ export function displayTitle(item) {
   return item.title?.trim() || (item.preview || "").slice(0, 60) || `${platforms.get(item.platform) || ""}内容`;
 }
 
-// 内容条目：署名 → 标题 → 一段正文预览（AI 摘要不预存，列表里不出现）。
+// 内容条目：署名 → 标题 → 一段正文预览 → 阅读时长与媒体（AI 摘要不预存，列表里不出现）。
+// 有封面时右侧放缩略图：先读 thumbnail_url，失败再试一次原图，仍失败就回到无图排版。
 export function contentItem(item, onOpen, { compact = false } = {}) {
   const row = button("item", null, () => onOpen(item, row));
   row.dataset.id = item.id;
   const title = el("h3", null, displayTitle(item));
-  row.append(byline(item), title);
-  if (!compact) {
-    const body = item.preview?.trim();
-    if (body && item.title?.trim()) row.append(el("p", null, body));
+  row.append(byline(item));
+  if (compact) { row.append(title); return row; }
+  const main = el("div", "item-main");
+  const words = el("div", "item-text", title);
+  const body = item.preview?.trim();
+  if (body && item.title?.trim()) words.append(el("p", null, body));
+  main.append(words);
+  const facts = mediaFacts(item);
+  const status = item.contentStatus === "missing" ? "暂无正文" : item.contentStatus === "unavailable" ? "媒体处理中" : null;
+  if (facts.length || status) {
+    const meta = el("div", "item-meta");
+    for (const fact of facts) meta.append(el("span", null, fact));
+    if (status) meta.append(el("span", "flag", status));
+    words.append(meta);
   }
+  if (item.cover) {
+    const thumb = coverThumb(item, () => { thumb.remove(); row.classList.remove("has-cover"); });
+    main.append(thumb);
+    row.classList.add("has-cover");
+  }
+  row.append(main);
   return row;
+}
+
+function coverThumb(item, onGiveUp) {
+  const { cover } = item;
+  const box = el("span", "thumb");
+  box.dataset.source = cover.source;
+  const image = el("img");
+  image.alt = coverLabel[cover.source] || "配图";
+  image.loading = "lazy";
+  image.decoding = "async";
+  image.width = 120;
+  image.height = 80;
+  const sources = [cover.thumb, cover.url].filter(Boolean);
+  let attempt = 0;
+  image.addEventListener("error", () => {
+    attempt += 1;
+    if (attempt < sources.length) image.src = sources[attempt];
+    else onGiveUp();
+  });
+  image.src = sources[0];
+  box.append(image);
+  if (cover.source === "video_poster") box.append(el("i", "badge play", icon("play")));
+  else if (cover.source === "gallery" && item.imageCount > 1) box.append(el("i", "badge", `${item.imageCount} 图`));
+  return box;
 }
 
 export function skeleton(rows = 4) {

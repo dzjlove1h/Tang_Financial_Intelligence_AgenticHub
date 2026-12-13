@@ -1,6 +1,7 @@
 // 数据层：复用 contents-api.mjs 与 listen-api.mjs。
 import { ApiError, createContentsClient } from "./contents-api.mjs";
 import { createListenApi } from "./listen-api.mjs";
+import { CONTENT_STATUS, LAYOUTS, blockOf, count, coverOf, paragraphsFromBody, readable, safeHref } from "./reader-model.mjs";
 
 export const client = createContentsClient({ onUnauthorized: () => {} });
 export const listenApi = createListenApi(client);
@@ -8,11 +9,28 @@ export const listenApi = createListenApi(client);
 const text = (value) => (typeof value === "string" ? value : "");
 const shanghai = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" });
 
+// 展示时间沿用发布时间的精度：只精确到日、月或年的，不显示时分。
 function timeOf(raw) {
   const time = [raw.display_time, raw.published_at, raw.collected_at].map(text).find((value) => Number.isFinite(Date.parse(value))) || "";
+  const fromPublished = time && Date.parse(time) === Date.parse(text(raw.published_at));
+  const precision = fromPublished && ["year", "month", "day"].includes(raw.published_precision) ? raw.published_precision : null;
   const legacyDay = raw.platform === "wechat" && raw.published_precision == null && time.endsWith("T16:00:00Z");
-  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(time) || raw.published_precision === "day" || legacyDay;
-  return { displayTime: dateOnly && time.includes("T") ? shanghai.format(new Date(time)) : time, dateOnly };
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(time) || Boolean(precision) || legacyDay;
+  return { displayTime: dateOnly && time.includes("T") ? shanghai.format(new Date(time)) : time, dateOnly, precision: precision || (dateOnly ? "day" : null) };
+}
+
+// 信息流和详情共用的封面与媒体统计。旧部署没有这些字段时为 null，界面不展示。
+function factsOf(raw) {
+  const owner = { id: raw.id, version: raw.version };
+  return {
+    cover: coverOf(raw.cover, owner),
+    bodyChars: count(raw.body_chars),
+    readingMinutes: count(raw.reading_minutes),
+    imageCount: count(raw.image_count),
+    videoCount: count(raw.video_count),
+    readyMediaCount: count(raw.ready_media_count),
+    contentStatus: CONTENT_STATUS.has(raw.content_status) ? raw.content_status : null,
+  };
 }
 
 function mapItem(raw) {
@@ -24,7 +42,10 @@ function mapItem(raw) {
     author: text(raw.author_name),
     ...timeOf(raw),
     preview: text(raw.body_preview),
-    sourceUrl: text(raw.source_url),
+    sourceUrl: safeHref(raw.source_url) || "",
+    ...factsOf(raw),
+    canReference: raw.can_reference === true,
+    referenceSourceId: text(raw.reference_source_id) || null,
     ...(raw.listen?.mode && { listen: raw.listen }),
   };
 }
@@ -38,48 +59,48 @@ export async function listContents({ platform, cursor, signal }) {
   return { items: page.items.filter((item) => item?.id).map(mapItem), nextCursor: text(page.next_cursor) || null };
 }
 
-// ── 文章详情：优先 /v2（content_blocks：段落 / 图片 / 视频，含媒体可用状态）──
-const mediaPath = /^\/v2\/contents\/[0-9a-f-]{36}\/versions\/[1-9]\d*\/media\/[0-9a-f-]{36}$/i;
-
-function blockOf(raw) {
-  if (raw?.type === "paragraph") return text(raw.text).trim() ? { type: "paragraph", text: text(raw.text) } : null;
-  if (raw?.type === "image" || raw?.type === "video") {
-    const ready = raw.availability === "ready" && mediaPath.test(text(raw.url));
-    return { type: raw.type, availability: ready ? "ready" : text(raw.availability) || "unavailable",
-      url: ready ? raw.url : null, mediaType: text(raw.media_type) };
-  }
-  return null;
-}
-
+// ── 文章详情：/v2 的 content_blocks 按原顺序给出段落、图片、视频 ──
 function fromV2(raw) {
-  const blocks = (Array.isArray(raw.content_blocks) ? raw.content_blocks : []).map(blockOf).filter(Boolean);
-  if (!blocks.length && text(raw.body_text).trim()) {
-    for (const line of raw.body_text.split(/\n+/)) if (line.trim()) blocks.push({ type: "paragraph", text: line });
-  }
+  const owner = { id: raw.id, version: raw.version };
+  const layout = LAYOUTS.has(raw.layout_source) ? raw.layout_source : "original";
+  let blocks = (Array.isArray(raw.content_blocks) ? raw.content_blocks : []).map((block) => blockOf(block, owner)).filter(Boolean);
+  // 只有确实没有可用块时才退到 body_text。
+  const fallback = !readable(blocks) && Boolean(text(raw.body_text).trim());
+  if (fallback) blocks = paragraphsFromBody(raw.body_text);
   return {
     via: "v2", id: raw.id, version: raw.version, platform: text(raw.platform), title: text(raw.title),
-    author: text(raw.author_name), sourceUrl: text(raw.source_url), bodyText: text(raw.body_text), ...timeOf(raw), blocks,
+    author: text(raw.author_name), sourceUrl: safeHref(raw.source_url) || "", bodyText: text(raw.body_text),
+    layout: fallback ? "text" : layout, ...timeOf(raw), ...factsOf(raw), blocks,
   };
 }
 
-// v2 暂不可用时（例如运行中的 API 尚未部署新接口），把 v1 详情转成同一结构兜底。
+// 旧部署没有 /v2 时，把 v1 详情转成同一结构：配图位置未知，按 grouped 放在文末。
 function fromV1(article) {
-  const blocks = article.paragraphs.map((paragraph) => ({ type: "paragraph", text: paragraph }));
-  for (const url of article.images) blocks.push({ type: "image", availability: "ready", url });
-  if (article.hasUnavailableImages) blocks.push({ type: "image", availability: "pending", url: null });
-  if (/douyin\.com\/video\//.test(article.sourceUrl || "")) blocks.unshift({ type: "video", availability: "reference_only", url: null });
+  const blocks = article.paragraphs.map((paragraph, index) => ({ type: "paragraph", id: `p${index + 1}`, style: "body", text: paragraph, marks: [] }));
+  for (const url of article.images) blocks.push({ type: "image", availability: "ready", url, mediaId: "", role: "image" });
+  if (article.hasUnavailableImages) blocks.push({ type: "image", availability: "pending", url: null, mediaId: "", role: "image" });
+  if (/douyin\.com\/video\//.test(article.sourceUrl || "")) blocks.unshift({ type: "video", availability: "reference_only", url: null, mediaId: "", role: "player" });
   return { via: "v1", ...article, sourceUrl: article.sourceUrl || "", bodyText: article.paragraphs.join("\n"),
+    layout: "grouped", cover: null, contentStatus: null,
     dateOnly: /^\d{4}-\d{2}-\d{2}$/.test(article.displayTime || ""), blocks };
 }
 
-export async function readArticle(id, signal) {
+// 只有确认部署里没有 /v2 路由（框架的 Not Found、405、501）才读 v1；内容不存在、无权查看、版本不存在都直接报错。
+export function v2Missing(error) {
+  if ([405, 501].includes(error?.status)) return true;
+  return error?.status === 404 && (error.detail === "Not Found" || (!error.detail && error.code === "not_found"));
+}
+
+export async function readArticle(id, { version, signal } = {}) {
+  const path = `/v2/contents/${encodeURIComponent(id)}${version ? `/versions/${version}` : ""}`;
   try {
-    const raw = await client.request(`/v2/contents/${encodeURIComponent(id)}`, { endpoint: "/v2/contents/{content_id}", signal, retry: false });
-    if (raw?.id === id) return fromV2(raw);
+    const raw = await client.request(path, { endpoint: version ? "/v2/contents/{content_id}/versions/{version}" : "/v2/contents/{content_id}", signal });
+    if (raw?.id !== id) throw new ApiError(200, { kind: "invalid_response" });
+    return fromV2(raw);
   } catch (error) {
-    if (signal?.aborted || ![404, 405, 501].includes(error.status)) throw error;
+    if (signal?.aborted || !v2Missing(error)) throw error;
   }
-  return fromV1(await client.article(id, { signal }));
+  return fromV1(await client.article(id, { signal, version }));
 }
 
 // AI 摘要不存储、不读取：点击时现场生成（summary-live.mjs），不再调用 /processing。

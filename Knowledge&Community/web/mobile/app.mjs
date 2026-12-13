@@ -1,12 +1,13 @@
 // 应用外壳：三个底部入口（信息广场 / 企业广场 / 我的）+ 整页文章详情 + 摘要抽屉 + 播放器。
 // 用 hash 路由，系统返回键能从文章回到列表原位置。
-import { createReader, carousel } from "./article.mjs";
+import { createReader } from "./article.mjs";
 import { createFeed } from "./feed.mjs";
 import { createPlayer } from "./player.mjs";
 import { createMe } from "./me.mjs";
 import { createPlaza } from "./plaza.mjs";
 import { createSummary } from "./summary.mjs";
-import { button, el, icon } from "./ui.mjs";
+import { icon } from "./ui.mjs";
+import { createViewer } from "./viewer.mjs";
 
 const $ = (selector) => document.querySelector(selector);
 const app = $("#app");
@@ -40,12 +41,8 @@ document.addEventListener("theme-change", (event) => applyTheme(event.detail));
 applyTheme(document.documentElement.dataset.theme || "light");
 
 // ── 图片查看 ──
-const viewerDialog = $("#viewer");
-function viewer(images, index) {
-  const close = button("icon-btn close", icon("close"), () => viewerDialog.close(), { "aria-label": "关闭图片" });
-  viewerDialog.replaceChildren(carousel(images, null, index), close);
-  viewerDialog.showModal();
-}
+const imageViewer = createViewer($("#viewer"));
+const viewer = (images, index) => imageViewer.open(images, index);
 
 // ── 模块 ──
 const feed = createFeed({ channels: $("#channels"), root: $("#feed"), onOpen: (item) => go(`#/a/${item.id}`, item) });
@@ -106,11 +103,13 @@ function showPage(name) {
 
 function route(restoreScroll = 0) {
   const hash = location.hash || "#/";
-  const article = /^#\/a\/([0-9a-f-]{36})$/i.exec(hash);
+  // #/a/<id> 读当前版本；#/a/<id>/v/<n> 固定读历史版本（引用、划线定位用）。
+  const article = /^#\/a\/([0-9a-f-]{36})(?:\/v\/([1-9]\d{0,8}))?$/i.exec(hash);
   const demo = /^#\/demo\/([a-z]+)$/.exec(hash);
   if (article) {
     showPage("article");
-    reader.open(pending.get(hash) || feed.items().find((entry) => entry.id === article[1]) || { id: article[1] }, restoreScroll);
+    reader.open(pending.get(hash) || feed.items().find((entry) => entry.id === article[1]) || { id: article[1] }, restoreScroll,
+      article[2] ? Number(article[2]) : undefined);
   } else if (demo && pending.has(hash)) {
     showPage("article");
     reader.openDemo(pending.get(hash));

@@ -174,7 +174,8 @@ test("04 the reader lays out v2 text, inline images and videos, and returns to t
         { type: "image", availability: "ready", url: "https://evil.example/x.png" },
       ],
     } }),
-    media: (route) => route.fulfill({ status: 404, body: "" }),
+    // 图片返回 404，验证失败提示；视频请求挂起，保持播放器在原位。
+    media: (route) => (route.request().url().includes(uuid(102)) ? undefined : route.fulfill({ status: 404, body: "" })),
   });
   await page.goto(base);
   await card(page, target.title).scrollIntoViewIfNeeded();
@@ -186,12 +187,13 @@ test("04 the reader lays out v2 text, inline images and videos, and returns to t
   assert.equal(await page.evaluate(() => location.hash), `#/a/${target.id}`);
   assert.equal(await article.locator("h1").innerText(), target.title);
   assert.deepEqual(await article.locator(".prose > *").evaluateAll((nodes) => nodes.map((node) => node.tagName + (node.className ? `.${node.className.split(" ")[0]}` : ""))),
-    ["P", "BUTTON.figure", "P", "DIV.figure", "VIDEO.video", "DIV.video-card", "DIV.figure"]);
-  await article.locator(".prose .figure.broken").first().waitFor();
-  assert.match(await article.locator(".prose > .figure").nth(1).innerText(), /图片/);
-  assert.equal(await article.locator("video").getAttribute("src"), media(2));
+    ["P", "FIGURE.fig", "P", "DIV.media-note", "FIGURE.vid", "DIV.media-note", "DIV.media-note"]);
+  await article.locator(".prose > .fig .media-note", { hasText: "图片加载失败" }).waitFor();
+  assert.match(await article.locator(".prose > .media-note").nth(0).innerText(), /这张图处理中/);
+  assert.equal(await article.locator(".prose > .vid video").getAttribute("src"), media(2));
   assert.equal(await article.locator('img[src^="https://evil"]').count(), 0, "only same-origin v2 media URLs are loaded");
-  assert.match(await article.locator(".video-card").innerText(), /视频在公众号/);
+  assert.match(await article.locator(".prose > .media-note").nth(1).innerText(), /视频在公众号原文中/);
+  assert.match(await article.locator(".prose > .media-note").nth(2).innerText(), /这张图暂不可用/);
   assert.deepEqual(await page.locator(".fab-bar .fab").allInnerTexts(), ["听", "原", "评"]);
   // 「评」是占位入口（aria-disabled），点按只提示暂未开放。
   await page.getByRole("button", { name: "评论（暂未开放）" }).click({ force: true });
@@ -216,9 +218,10 @@ test("05 the v1 fallback keeps archived pictures after the text and removes a ti
   const article = page.locator("#page-article .article");
   await article.getByText("第二行说明。").waitFor();
   assert.equal(await article.locator(".prose p").first().innerText(), "…还有半句。");
-  assert.match(await article.locator(".figures-head").innerText(), /原文配图 · 1/);
-  assert.equal(await article.locator(".video-card.hero").count(), 1, "the douyin video leads the page");
-  assert.match(await article.locator(".video-card.hero").innerText(), /视频在抖音/);
+  assert.match(await article.locator(".figures-head").innerText(), /文章配图 · 2/);
+  assert.equal(await article.locator(".prose > .fig").count(), 1, "the archived picture follows the text");
+  assert.equal(await article.locator(".media-note.hero").count(), 1, "the douyin video leads the page");
+  assert.match(await article.locator(".media-note.hero").innerText(), /视频在抖音原文中/);
   assert.equal(await article.getByText("旧版详情接口").count(), 0);
 });
 

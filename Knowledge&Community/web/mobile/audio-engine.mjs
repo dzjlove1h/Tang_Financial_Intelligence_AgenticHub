@@ -70,6 +70,52 @@ class Stretcher {
   }
 }
 
+// iPhone 打开静音键时，WebAudio 默认按“环境音”处理：外放被静音，耳机不受影响。
+// 把页面音频会话设为媒体播放。Safari 17 起用 Audio Session API；
+// 更早的 iOS 循环播放一段静音 <audio>，让 WebAudio 跟随媒体播放类别输出到扬声器。
+function isAppleTouch() {
+  const nav = globalThis.navigator;
+  if (!nav) return false;
+  return /iP(hone|ad|od)/.test(nav.userAgent || "") || (nav.platform === "MacIntel" && nav.maxTouchPoints > 1);
+}
+
+function silentWavUrl() {
+  const samples = 2000; // 0.25 秒，8 kHz、8 位单声道
+  const bytes = new Uint8Array(44 + samples);
+  const view = new DataView(bytes.buffer);
+  const text = (at, value) => { for (let index = 0; index < value.length; index++) bytes[at + index] = value.charCodeAt(index); };
+  text(0, "RIFF"); view.setUint32(4, 36 + samples, true); text(8, "WAVE");
+  text(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, 8000, true); view.setUint32(28, 8000, true); view.setUint16(32, 1, true); view.setUint16(34, 8, true);
+  text(36, "data"); view.setUint32(40, samples, true);
+  bytes.fill(128, 44);
+  return URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+}
+
+export function createPlaybackSession() {
+  let keeper = null;
+  return {
+    start() {
+      const session = globalThis.navigator?.audioSession;
+      if (session) {
+        try { if (session.type !== "playback") session.type = "playback"; } catch { /* 不支持时忽略 */ }
+        return;
+      }
+      if (!isAppleTouch() || !globalThis.document) return;
+      if (!keeper) {
+        keeper = document.createElement("audio");
+        keeper.loop = true;
+        keeper.preload = "auto";
+        keeper.setAttribute("playsinline", "");
+        keeper.setAttribute("x-webkit-airplay", "deny");
+        keeper.src = silentWavUrl();
+      }
+      if (keeper.paused) void keeper.play()?.catch?.(() => {});
+    },
+    stop() { if (keeper && !keeper.paused) keeper.pause(); },
+  };
+}
+
 export function createAudioEngine({ onEnded, onUnderrun } = {}) {
   const AudioContextClass = globalThis.AudioContext || globalThis.webkitAudioContext;
   let context = null;
@@ -87,6 +133,7 @@ export function createAudioEngine({ onEnded, onUnderrun } = {}) {
   let nodes = [];           // {node, when, duration, srcStart, srcEnd}
   let timer = null;
   let ended = false;
+  const output = createPlaybackSession();
 
   function ensureContext() {
     if (!context && AudioContextClass) context = new AudioContextClass();
@@ -158,6 +205,7 @@ export function createAudioEngine({ onEnded, onUnderrun } = {}) {
     playing = false;
     position = total / sampleRate;
     clearInterval(timer);
+    output.stop();
     onEnded?.();
   }
 
@@ -185,7 +233,8 @@ export function createAudioEngine({ onEnded, onUnderrun } = {}) {
   }
 
   return {
-    unlock() { ensureContext(); },
+    // 需在点按等用户手势中调用，iOS 才允许出声
+    unlock() { output.start(); ensureContext(); },
     reset() {
       playing = false;
       clearInterval(timer);
@@ -214,6 +263,7 @@ export function createAudioEngine({ onEnded, onUnderrun } = {}) {
     },
     complete() { complete = true; if (playing) pump(); },
     play() {
+      output.start();
       if (!ensureContext()) return false;
       if (playing) return true;
       ended = false;
@@ -229,6 +279,7 @@ export function createAudioEngine({ onEnded, onUnderrun } = {}) {
       playing = false;
       clearInterval(timer);
       stopNodes();
+      output.stop();
     },
     seek(seconds) {
       position = Math.max(0, Math.min(seconds, total / sampleRate));
