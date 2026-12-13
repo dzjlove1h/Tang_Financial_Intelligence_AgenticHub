@@ -211,7 +211,7 @@ test("12 listening to the AI summary shows it first, then speaks it, and collaps
 test("13 content without readable text switches listening to summary mode and reports a missing model key", async (t) => {
   const { page, bridge } = await open(t);
   await openArticle(page, items[2]);
-  await page.locator(".video-card.hero").waitFor();
+  await page.locator(".media-note.video", { hasText: "视频在抖音原文中" }).waitFor();
   await page.getByRole("button", { name: "听这篇文章" }).click();
   await page.locator("#toast", { hasText: "这篇没有可朗读的正文" }).waitFor();
   await player(page).locator(".p-summary").getByText("AI 摘要服务未配置").waitFor();

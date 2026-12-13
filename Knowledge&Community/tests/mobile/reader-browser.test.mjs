@@ -1,0 +1,330 @@
+// 图文阅读的浏览器用例：覆盖真实数据里不易稳定出现的边界（缩略图失败、权限、过期资源、处理中等）。
+// 真实文章的逐篇核对见 reader-live.mjs。
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createRequire } from "node:module";
+import { after, before, test } from "node:test";
+import { createMobileServer } from "../../scripts/serve-mobile.mjs";
+
+const require = createRequire(import.meta.url);
+const { chromium, devices } = require(process.env.MOBILE_PLAYWRIGHT || "playwright");
+let browser;
+let server;
+let base;
+
+before(async () => {
+  server = createMobileServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  base = `http://127.0.0.1:${server.address().port}`;
+  browser = await chromium.launch({ args: ["--no-proxy-server"] });
+});
+
+after(async () => {
+  await browser?.close();
+  server?.close();
+});
+
+const uuid = (number) => `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+const ARTICLE = uuid(1);
+const media = (n, version = 1, id = ARTICLE) => `/v2/contents/${id}/versions/${version}/media/${uuid(100 + n)}`;
+const image = (n, extra = {}) => ({ type: "image", role: "image", media_id: uuid(100 + n), availability: "ready", media_type: "image/png",
+  url: media(n), thumbnail_url: `${media(n)}?variant=thumbnail`, width: 1080, height: 720, alt: null, ...extra });
+const para = (id, text, extra = {}) => ({ type: "paragraph", id, text, style: "body", marks: [], ...extra });
+const cover = (n, extra = {}) => ({ ...image(n), role: "cover", source: "original", repeated_in_body: false, width: 900, height: 382, ...extra });
+
+function detail(fields = {}) {
+  return { id: ARTICLE, version: 1, platform: "wechat", title: "图文验收文章", author_name: "验收编辑部",
+    published_at: "2026-12-12T09:37:37Z", published_precision: "minute", display_time: "2026-12-12T09:37:37Z",
+    source_url: "https://mp.weixin.qq.com/s/a", body_text: "", layout_source: "original", cover: null,
+    body_chars: 0, reading_minutes: 0, image_count: 0, video_count: 0, ready_media_count: 0, content_status: "ready", content_blocks: [], ...fields };
+}
+
+/**
+ * 打开页面并接管接口：list(query) 返回列表；v2(path) 返回详情响应 { status, json }；
+ * v1(path) 旧接口；file(path, url) 返回媒体 { status, body, type }。requests 记录全部接口请求。
+ */
+async function open(t, { list, v2, v1, file } = {}, device = devices["Pixel 7"], theme) {
+  const context = await browser.newContext(device);
+  t.after(() => context.close());
+  if (theme) await context.addInitScript((value) => localStorage.setItem("lingkuan.mobile.appearance.v1", JSON.stringify({ theme: value })), theme);
+  const requests = [];
+  await context.route(/\/v[12]\/contents/, async (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname + url.search;
+    requests.push(path);
+    if (url.pathname === "/v1/contents") return route.fulfill({ json: list ? list(url.searchParams) : { items: [], next_cursor: null } });
+    if (url.pathname.includes("/media/")) {
+      const answer = file ? await file(path, url) : { status: 200, body: PNG, type: "image/png" };
+      return route.fulfill({ status: answer.status, body: answer.body ?? "", contentType: answer.type || "image/png" });
+    }
+    if (url.pathname.startsWith("/v2/")) {
+      const answer = v2 ? await v2(path) : { status: 404, json: { code: "not_found", detail: "Not Found" } };
+      return route.fulfill({ status: answer.status ?? 200, json: answer.json });
+    }
+    const answer = v1 ? await v1(path) : { status: 404, json: { code: "not_found", detail: "Content not found" } };
+    return route.fulfill({ status: answer.status ?? 200, json: answer.json });
+  });
+  await context.route("**/bridge/**", (route) => route.fulfill({ status: 503, json: { code: "deepseek_not_configured" } }));
+  const page = await context.newPage();
+  page.setDefaultTimeout(6500);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  t.after(() => assert.deepEqual(errors, [], "no uncaught page errors"));
+  return { page, requests };
+}
+
+const prose = (page) => page.locator("#page-article .prose");
+const shape = (page) => prose(page).locator(":scope > *").evaluateAll((nodes) => nodes.map((node) => node.tagName + (node.className ? `.${node.className.split(" ")[0]}` : "")));
+
+test("R1 the feed reads one list page, retries a failed thumbnail once with the original and keeps cover-less rows text-only", async (t) => {
+  const row = (n, fields) => ({ id: uuid(n), version: 1, platform: "wechat", title: `封面文章 ${n}`, author_name: "验收", display_time: "2026-12-12T09:00:00Z",
+    body_preview: "正文预览", reading_minutes: 0, image_count: 0, video_count: 0, ready_media_count: 0, content_status: "ready", cover: null, ...fields });
+  const withCover = (n, extra = {}) => ({ ...cover(n), url: media(n, 1, uuid(n)), thumbnail_url: `${media(n, 1, uuid(n))}?variant=thumbnail`, ...extra });
+  const items = [
+    row(1, { cover: withCover(1), reading_minutes: 5, image_count: 5 }),
+    row(2, { cover: withCover(2) }),
+    row(3, { reading_minutes: 24 }),
+    row(4, { platform: "xiaohongshu", cover: withCover(4, { source: "gallery", repeated_in_body: true }), image_count: 20 }),
+    row(5, { cover: withCover(5, { source: "video_poster" }), video_count: 1 }),
+    row(6, { content_status: "missing", body_preview: null }),
+  ];
+  const { page, requests } = await open(t, {
+    list: () => ({ items, next_cursor: null }),
+    file: (path) => {
+      if (path.includes(uuid(101)) && path.endsWith("?variant=thumbnail")) return { status: 422 };
+      if (path.includes(uuid(102))) return { status: 404 };
+      return { status: 200, body: PNG };
+    },
+  });
+  await page.goto(base);
+  const card = (n) => page.locator(`#feed .item[data-id="${uuid(n)}"]`);
+  await card(6).waitFor();
+  await page.waitForFunction(([id, src]) => document.querySelector(`#feed .item[data-id="${id}"] .thumb img`)?.getAttribute("src") === src, [uuid(1), media(1, 1, uuid(1))]);
+  assert.equal(await card(1).locator(".thumb img").getAttribute("src"), media(1, 1, uuid(1)), "after a thumbnail failure the original is tried once");
+  await page.waitForFunction((id) => !document.querySelector(`#feed .item[data-id="${id}"] .thumb`), uuid(2));
+  assert.equal(await card(2).evaluate((node) => node.classList.contains("has-cover")), false, "both failed: the row falls back to the text layout");
+  assert.equal(await card(3).locator(".thumb").count(), 0, "no cover, no placeholder");
+  assert.deepEqual(await card(1).locator(".item-meta span").allInnerTexts(), ["5 分钟", "5 图"]);
+  assert.deepEqual(await card(3).locator(".item-meta span").allInnerTexts(), ["24 分钟"]);
+  assert.equal(await card(4).locator(".thumb .badge").innerText(), "20 图");
+  assert.equal(await card(4).locator(".thumb img").getAttribute("alt"), "图集");
+  assert.equal(await card(5).locator(".thumb .badge.play").count(), 1);
+  assert.equal(await card(5).locator(".thumb img").getAttribute("alt"), "视频海报");
+  assert.equal(await card(6).locator(".item-meta .flag").innerText(), "暂无正文");
+  const thumb = card(1).locator(".thumb img");
+  assert.equal(await thumb.getAttribute("loading"), "lazy");
+  assert.deepEqual(await card(1).locator(".thumb").evaluate((node) => [Math.round(node.getBoundingClientRect().width), Math.round(node.getBoundingClientRect().height)]), [112, 75], "the thumbnail space is reserved");
+  assert.deepEqual(requests.filter((path) => /^\/v[12]\/contents\/[^/?]+(?:\/versions\/\d+)?$/.test(path)), [], "no per-row detail requests");
+  assert.equal(requests.filter((path) => path.startsWith("/v1/contents?")).length, 1);
+});
+
+test("R2 the original layout keeps block order, formatting, tables, repeated pictures and paragraph IDs", async (t) => {
+  const blocks = [
+    para("p1", "导语加粗斜体高亮链接坏链", { marks: [
+      { start: 2, end: 4, bold: true }, { start: 4, end: 6, italic: true }, { start: 6, end: 8, highlight: true },
+      { start: 8, end: 10, href: "https://example.com/a" }, { start: 10, end: 12, href: "javascript:alert(1)" }] }),
+    image(1, { width: 1080, height: 1990 }),
+    para("p2", "一级小标题", { style: "heading", level: 1 }),
+    para("p3", "同一张图在下面再次出现"),
+    image(1, { width: 1080, height: 1990 }),
+    ...["公司", "产品", "金额", "期限", "状态", "备注"].map((text, index) => para(`p${4 + index}`, text, { style: "table_cell", table: 1, row: 1, column: index + 1, header: true })),
+    ...["微光股份", "圆融1号", "4.08亿元", "24个月", "已逾期", "100%计提损失"].map((text, index) => para(`p${10 + index}`, text, { style: "table_cell", table: 1, row: 2, column: index + 1, header: false })),
+    para("p16", "第一点", { style: "list_item", ordered: true }), para("p17", "第二点", { style: "list_item", ordered: true }),
+    para("p18", "被引用的一段话", { style: "quote" }),
+    image(2, { width: 120, height: 40 }),
+    para("p19", "小图图注", { style: "caption" }),
+    { type: "paragraph", id: "d1", text: "", style: "divider", marks: [] },
+    para("p20", "未知样式也能读", { style: "marquee" }),
+  ];
+  const { page } = await open(t, { v2: () => ({ json: detail({ cover: cover(9), content_blocks: blocks, image_count: 3, reading_minutes: 2, body_chars: 600 }) }) },
+    { viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+  await page.goto(`${base}/#/a/${ARTICLE}`);
+  await prose(page).getByText("未知样式也能读").waitFor();
+  assert.deepEqual(await shape(page), ["P", "FIGURE.fig", "H2", "P", "FIGURE.fig", "DIV.table-wrap", "OL", "BLOCKQUOTE", "FIGURE.fig", "P.caption", "HR", "P"]);
+  const first = prose(page).locator("p").first();
+  assert.equal(await first.getAttribute("data-pid"), "p1");
+  assert.equal(await first.locator("strong").innerText(), "加粗");
+  assert.equal(await first.locator("em").innerText(), "斜体");
+  assert.equal(await first.locator("mark").innerText(), "高亮");
+  assert.equal(await first.locator("a").count(), 1, "only the http(s) link becomes a link");
+  assert.deepEqual([await first.locator("a").getAttribute("href"), await first.locator("a").getAttribute("rel")], ["https://example.com/a", "noopener noreferrer"]);
+  assert.deepEqual(await prose(page).locator(".fig").evaluateAll((nodes) => nodes.map((node) => node.dataset.mediaId)), [uuid(101), uuid(101), uuid(102)], "the repeated picture keeps both positions");
+  const long = prose(page).locator(".fig img").first();
+  assert.deepEqual([await long.getAttribute("width"), await long.getAttribute("height")], ["1080", "1990"]);
+  const box = await long.boundingBox();
+  assert.ok(Math.abs(box.height / box.width - 1990 / 1080) < 0.02, "a long picture keeps its full ratio, not cropped");
+  assert.ok((await prose(page).locator(".fig img").nth(2).boundingBox()).width <= 121, "a small picture is not enlarged");
+  assert.equal(await page.locator("#page-article .fig.head").count(), 1, "an independent original cover leads the page");
+  assert.equal(await prose(page).locator(`.fig[data-media-id="${uuid(109)}"]`).count(), 0, "the cover is not repeated in the body");
+  assert.equal(await prose(page).locator("table thead th").count(), 6);
+  assert.equal(await prose(page).locator("table tbody td").count(), 6);
+  const table = await prose(page).locator(".table-wrap").evaluate((node) => ({ scroll: node.scrollWidth > node.clientWidth, doc: document.documentElement.scrollWidth <= innerWidth }));
+  assert.deepEqual(table, { scroll: true, doc: true }, "a wide table scrolls inside its own area, the page does not");
+  assert.deepEqual(await page.locator("#page-article .read-facts span").allInnerTexts(), ["2 分钟", "3 图"]);
+  assert.equal(await page.locator("#page-article .byline time").innerText(), "2026年12月12日 17:37");
+});
+
+test("R3 pictures open in a zoomable viewer and the back key only closes it, keeping the reading position", async (t) => {
+  const blocks = [para("p1", "开头"), ...Array.from({ length: 30 }, (_, index) => para(`p${index + 2}`, `填充段落 ${index}`)), image(1, { width: 1080, height: 3600 }), image(2)];
+  const { page } = await open(t, { v2: () => ({ json: detail({ content_blocks: blocks }) }) });
+  await page.goto(`${base}/#/a/${ARTICLE}`);
+  const tall = prose(page).locator(".fig-btn").first();
+  await tall.scrollIntoViewIfNeeded();
+  const y = await page.evaluate(() => window.scrollY);
+  await tall.click();
+  const viewer = page.locator("#viewer");
+  await viewer.locator(".v-img").waitFor();
+  assert.equal(await viewer.locator(".v-count").innerText(), "1 / 2");
+  const fit = await viewer.locator(".v-img").evaluate((node) => node.getBoundingClientRect().width);
+  assert.ok(Math.abs(fit - (await page.evaluate(() => innerWidth))) < 2, "a long picture fills the width and scrolls");
+  await viewer.getByRole("button", { name: "放大" }).click();
+  assert.ok((await viewer.locator(".v-img").evaluate((node) => node.getBoundingClientRect().width)) > fit * 2, "zoom enlarges the picture");
+  await viewer.getByRole("button", { name: "还原" }).click();
+  // 触屏设备隐藏左右按钮、靠滑动切换；这里用方向键切换。
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await viewer.locator(".v-count").innerText(), "2 / 2");
+  await page.goBack();
+  await page.waitForFunction(() => !document.querySelector("#viewer").open);
+  assert.equal(await page.evaluate(() => location.hash), `#/a/${ARTICLE}`, "still on the article");
+  assert.ok(Math.abs((await page.evaluate(() => window.scrollY)) - y) < 4, "reading position is unchanged");
+});
+
+test("R4 grouped, pure-media, body-text and empty articles each read without guessing", async (t) => {
+  await t.test("grouped history puts pictures and videos after the text and merges unarchived runs", async (t) => {
+    const blocks = [para("p1", "第一段"), image(1), image(2, { availability: "reference_only", url: null, thumbnail_url: null }),
+      image(3, { availability: "reference_only", url: null, thumbnail_url: null }), para("p2", "第二段"),
+      { type: "video", role: "player", media_id: uuid(110), availability: "reference_only", media_type: null, url: null }];
+    const { page } = await open(t, { v2: () => ({ json: detail({ layout_source: "grouped", content_blocks: blocks, content_status: "partial" }) }) });
+    await page.goto(`${base}/#/a/${ARTICLE}`);
+    await prose(page).getByText("第二段").waitFor();
+    assert.deepEqual(await shape(page), ["P", "P", "DIV.figures-head", "FIGURE.fig", "DIV.media-note", "DIV.figures-head", "DIV.media-note"]);
+    assert.deepEqual(await prose(page).locator(".figures-head").allInnerTexts(), ["文章配图 · 3", "视频 · 1"]);
+    assert.match(await prose(page).locator(".media-note").first().innerText(), /2 张配图未归档到中台/);
+    assert.match(await page.locator("#page-article .read-facts").innerText(), /部分媒体暂不可读/);
+  });
+  await t.test("a pure picture post and a pure video post are readable", async (t) => {
+    const video = { type: "video", role: "video", media_id: uuid(120), availability: "ready", media_type: "video/mp4", url: media(20, 1, uuid(2)), width: 1280, height: 720 };
+    // 视频文件请求先挂起，断言播放器属性后再结束，避免假数据触发加载失败把播放器换成提示卡片。
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    t.after(() => release());
+    const { page } = await open(t, {
+      v2: (path) => ({ json: detail(path.endsWith(uuid(2)) ? { id: uuid(2), content_blocks: [video] } : { content_blocks: [image(1), image(2)] }) }),
+      file: async (path) => { if (path.includes(uuid(120))) { await held; return { status: 404 }; } return { status: 200, body: PNG }; },
+    });
+    await page.goto(`${base}/#/a/${ARTICLE}`);
+    await prose(page).locator(".fig img").nth(1).waitFor();
+    assert.equal(await prose(page).locator(".state").count(), 0, "pictures alone are content");
+    await page.goto(`${base}/#/a/${uuid(2)}`);
+    const player = prose(page).locator("video");
+    await player.waitFor({ state: "attached" });
+    assert.deepEqual(await player.evaluate((node) => [node.controls, node.playsInline, node.autoplay, node.getAttribute("src")]), [true, true, false, media(20, 1, uuid(2))]);
+  });
+  await t.test("body_text is used only when there are no usable blocks; nothing at all shows the empty state", async (t) => {
+    const { page } = await open(t, { v2: (path) => ({ json: path.endsWith(uuid(2))
+      ? detail({ id: uuid(2), content_blocks: [], body_text: "", layout_source: "empty", content_status: "missing" })
+      : detail({ content_blocks: [], body_text: "正文第一行\n正文第二行", layout_source: "text" }) }) });
+    await page.goto(`${base}/#/a/${ARTICLE}`);
+    await prose(page).getByText("正文第二行").waitFor();
+    assert.deepEqual(await prose(page).locator("p").evaluateAll((nodes) => nodes.map((node) => node.dataset.pid)), ["p1", "p2"]);
+    await page.goto(`${base}/#/a/${uuid(2)}`);
+    await prose(page).getByText("暂无可展示的正文").waitFor();
+    assert.equal(await prose(page).getByRole("button", { name: "去公众号阅读原文" }).count(), 1);
+  });
+});
+
+test("R5 media states: video reference, processing, unavailable and an expired picture that comes back on retry", async (t) => {
+  let fails = true;
+  let reads = 0;
+  const blocks = [
+    para("p1", "开头"),
+    { type: "video", role: "player", media_id: uuid(110), availability: "reference_only", media_type: null, url: null },
+    image(2, { availability: "pending", url: null, thumbnail_url: null }),
+    image(3, { availability: "unavailable", url: null, thumbnail_url: null }),
+    image(4),
+  ];
+  const { page } = await open(t, {
+    v2: () => { reads += 1; return { json: detail({ content_blocks: blocks }) }; },
+    file: (path) => (path.includes(uuid(104)) && fails ? { status: 404 } : { status: 200, body: PNG }),
+  });
+  await page.goto(`${base}/#/a/${ARTICLE}`);
+  const notes = prose(page).locator(".media-note");
+  await notes.filter({ hasText: "图片加载失败" }).waitFor();
+  assert.match(await notes.nth(0).innerText(), /视频在公众号原文中/);
+  assert.equal(await notes.nth(0).getByRole("button", { name: "去公众号观看" }).count(), 1);
+  assert.match(await notes.nth(1).innerText(), /这张图处理中/);
+  assert.match(await notes.nth(2).innerText(), /这张图暂不可用/);
+  fails = false;
+  await notes.filter({ hasText: "图片加载失败" }).getByRole("button", { name: "重试" }).click();
+  await prose(page).locator(`.fig[data-media-id="${uuid(104)}"] img`).waitFor();
+  assert.equal(reads, 1, "retrying one picture does not reload the article");
+  await notes.filter({ hasText: "这张图暂不可用" }).getByRole("button", { name: "重试" }).click();
+  await page.waitForFunction(() => document.querySelector("#page-article .prose"));
+  await prose(page).getByText("开头").waitFor();
+  assert.equal(reads, 2, "an unavailable item reloads the article to pick up new availability");
+
+  await t.test("without a safe original link there is no jump button", async (t) => {
+    const { page } = await open(t, { v2: () => ({ json: detail({ source_url: "javascript:alert(1)", content_blocks: [para("p1", "开头"), blocks[1]] }) }) });
+    await page.goto(`${base}/#/a/${ARTICLE}`);
+    await prose(page).locator(".media-note").waitFor();
+    assert.equal(await prose(page).locator(".media-note button").count(), 0);
+    assert.match(await prose(page).locator(".media-note").innerText(), /原文链接暂缺/);
+  });
+});
+
+test("R6 permission, missing content and missing versions are explained; only a deployment without v2 falls back to v1", async (t) => {
+  await t.test("content not found or not visible", async (t) => {
+    const { page, requests } = await open(t, { v2: () => ({ status: 404, json: { code: "not_found", detail: "Content not found" } }) });
+    await page.goto(`${base}/#/a/${ARTICLE}`);
+    await page.getByText("这篇内容不存在或无权查看").waitFor();
+    assert.equal(requests.filter((path) => path.startsWith("/v1/contents/")).length, 0, "no v1 fallback for a real 404");
+  });
+  await t.test("expired credentials", async (t) => {
+    const { page } = await open(t, { v2: () => ({ status: 401, json: { code: "unauthorized" } }) });
+    await page.goto(`${base}/#/a/${ARTICLE}`);
+    await page.getByText("访问凭据已失效，请刷新页面后重试").waitFor();
+  });
+  await t.test("a fixed version that no longer exists offers the current one", async (t) => {
+    const { page, requests } = await open(t, { v2: (path) => (path.endsWith("/versions/2")
+      ? { status: 404, json: { code: "not_found", detail: "Content not found" } }
+      : { json: detail({ version: 3, content_blocks: [para("p1", "当前版本正文")] }) }) });
+    await page.goto(`${base}/#/a/${ARTICLE}/v/2`);
+    await page.getByText("这个版本不存在").waitFor();
+    await page.getByRole("button", { name: "查看当前版本" }).click();
+    await prose(page).getByText("当前版本正文").waitFor();
+    assert.deepEqual(requests.filter((path) => path.startsWith("/v2/")), [`/v2/contents/${ARTICLE}/versions/2`, `/v2/contents/${ARTICLE}`]);
+  });
+  await t.test("an old deployment without the v2 route reads v1", async (t) => {
+    const { page } = await open(t, {
+      v2: () => ({ status: 404, json: { code: "not_found", detail: "Not Found" } }),
+      v1: () => ({ json: { id: ARTICLE, version: 1, platform: "wechat", title: "旧接口文章", paragraphs: [{ text: "旧接口正文" }], images: [] } }),
+    });
+    await page.goto(`${base}/#/a/${ARTICLE}`);
+    await prose(page).getByText("旧接口正文").waitFor();
+  });
+});
+
+test("R7 phone and desktop widths in light and dark themes keep the page inside the viewport", async (t) => {
+  const blocks = [para("p1", "正文段落"), image(1), ...["甲", "乙", "丙"].map((text, index) => para(`p${index + 2}`, text, { style: "table_cell", table: 1, row: 1, column: index + 1, header: true }))];
+  for (const [label, device] of [["phone", devices["iPhone 13"]], ["desktop", { viewport: { width: 1280, height: 900 } }]]) {
+    for (const theme of ["light", "dark"]) {
+      await t.test(`${label} ${theme}`, async (t) => {
+        const { page } = await open(t, { v2: () => ({ json: detail({ content_blocks: blocks, cover: cover(9) }) }) }, device, theme);
+        await page.goto(`${base}/#/a/${ARTICLE}`);
+        await prose(page).locator("table").waitFor();
+        const layout = await page.evaluate(() => ({
+          theme: document.documentElement.dataset.theme,
+          fits: document.documentElement.scrollWidth <= innerWidth,
+          frame: Math.round(document.querySelector("#app").getBoundingClientRect().width),
+          text: getComputedStyle(document.querySelector(".prose p")).color,
+          paper: getComputedStyle(document.querySelector(".reader")).backgroundColor,
+        }));
+        assert.equal(layout.theme, theme);
+        assert.ok(layout.fits, "no horizontal overflow");
+        assert.equal(layout.frame, label === "desktop" ? 720 : 390, "desktop widens the reading column");
+        assert.notEqual(layout.text, layout.paper);
+      });
+    }
+  }
+});

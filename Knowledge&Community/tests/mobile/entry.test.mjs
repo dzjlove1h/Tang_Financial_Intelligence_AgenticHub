@@ -25,7 +25,7 @@ test("01 serves the mobile entry and forwards only authorized content reads", as
   assert.match(html, /<span class="wordmark">.*领宽科技<\/span>/);
   assert.doesNotMatch(html, /<h1[^>]*>信息广场<\/h1>/);
   assert.match(html, /<script type="module" src="\/mobile\/app\.mjs"><\/script>/);
-  for (const module of ["app.mjs", "feed.mjs", "article.mjs", "player.mjs", "summary.mjs", "audio-engine.mjs"]) {
+  for (const module of ["app.mjs", "feed.mjs", "article.mjs", "reader-model.mjs", "viewer.mjs", "gallery.mjs", "player.mjs", "summary.mjs", "audio-engine.mjs"]) {
     assert.equal((await fetch(`${base}/mobile/${module}`)).status, 200, module);
   }
   assert.doesNotMatch(html, /成员令牌|切换成员/);
@@ -190,4 +190,51 @@ test("04 forwards v2 article blocks and media with Range through the same upstre
     ["GET", `/v2/contents/${id}`, "Bearer member", undefined],
     ["GET", `/v2/contents/${id}/versions/2/media/${id}`, "Bearer member", "bytes=0-3"],
   ]);
+});
+
+test("05 the v2 proxy matches only article, version and media paths and keeps the thumbnail variant without Range", async (t) => {
+  const visits = [];
+  const upstream = createServer((request, response) => {
+    visits.push([request.url, request.headers.authorization, request.headers.range]);
+    const thumbnail = request.url.endsWith("?variant=thumbnail");
+    response.writeHead(200, { "Content-Type": thumbnail ? "image/webp" : request.url.includes("/media/") ? "image/png" : "application/json",
+      "Content-Length": thumbnail ? "4" : request.url.includes("/media/") ? "3" : "2", "X-Upstream-Secret": "no" });
+    response.end(thumbnail ? "webp" : request.url.includes("/media/") ? "png" : "{}");
+  }).listen(0, "127.0.0.1");
+  t.after(() => upstream.close());
+  await once(upstream, "listening");
+  const server = createMobileServer({ upstream: `http://127.0.0.1:${upstream.address().port}`, previewToken: "member" }).listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await once(server, "listening");
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const id = "13b0c0b0-0900-4100-8100-111111111111";
+  const media = "23b0c0b0-0900-4100-8100-222222222222";
+
+  const versioned = await fetch(`${base}/v2/contents/${id}/versions/3`);
+  assert.equal(versioned.status, 200, "a fixed historical version is readable");
+  const thumbnail = await fetch(`${base}/v2/contents/${id}/versions/3/media/${media}?variant=thumbnail`, { headers: { Range: "bytes=0-1" } });
+  assert.equal(thumbnail.status, 200);
+  assert.equal(thumbnail.headers.get("content-type"), "image/webp");
+  assert.equal(thumbnail.headers.get("content-length"), "4");
+  assert.equal(thumbnail.headers.get("x-upstream-secret"), null, "only the listed response headers are forwarded");
+  assert.equal(await thumbnail.text(), "webp");
+
+  for (const path of [
+    `/v2/contents/${id}/versions/3/media/${media}?variant=thumbnail&variant=thumbnail`,
+    `/v2/contents/${id}/versions/3/media/${media}?variant=original`,
+    `/v2/contents/${id}/versions/3/media/${media}?url=https://evil.example/a.png`,
+    `/v2/contents/${id}?variant=thumbnail`,
+  ]) assert.equal((await fetch(base + path)).status, 400, path);
+  for (const path of [
+    `/v2/contents/${id}/versions/0/media/${media}`,
+    `/v2/contents/${id}/versions/3/media/${media}/extra`,
+    `/v2/contents/${id.replace(/-/g, "")}`,
+    `/v2/contents/${id}/media/${media}`,
+    "/v2/contents/----------------------------------------",
+  ]) assert.equal((await fetch(base + path)).status, 404, path);
+
+  assert.deepEqual(visits, [
+    [`/v2/contents/${id}/versions/3`, "Bearer member", undefined],
+    [`/v2/contents/${id}/versions/3/media/${media}?variant=thumbnail`, "Bearer member", undefined],
+  ], "the thumbnail keeps its variant but never sends Range");
 });

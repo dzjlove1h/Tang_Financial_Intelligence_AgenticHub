@@ -327,6 +327,7 @@ export function createPlayer({ dialog, mini, queue, onChange, onOpenArticle, onB
   function switchMode(nextMode) {
     if (nextMode === mode || !item) return;
     mode = nextMode;
+    engine.unlock();
     restartSpeech({ interrupt: true });   // 切换朗读内容时打断旧合成，新任务不用排队
   }
 

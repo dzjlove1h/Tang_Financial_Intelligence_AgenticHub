@@ -6,9 +6,11 @@ export const platforms = new Map([
 ]);
 
 export class ApiError extends Error {
-  constructor(status, { requestId, retryAfter, kind } = {}) {
+  constructor(status, { requestId, retryAfter, kind, code, detail } = {}) {
     super(`Content request failed (${status || kind})`);
     this.status = status;
+    this.code = code;
+    this.detail = detail;
     this.requestId = requestId;
     this.retryAfter = retryAfter;
     this.kind = kind;
@@ -112,7 +114,11 @@ export function createContentsClient({ onUnauthorized, timeoutMs = 8000, retryDe
       requestId = response.headers.get("X-Request-ID");
       if (!response.ok) {
         if (status === 401) onUnauthorized?.({ path });
-        throw new ApiError(status, { requestId, retryAfter: response.headers.get("Retry-After") });
+        // 读取错误码：区分“接口不存在”和“内容不存在或不可见”。
+        const problem = /json/i.test(response.headers.get("Content-Type") || "") ? await response.json().catch(() => null) : null;
+        throw new ApiError(status, { requestId, retryAfter: response.headers.get("Retry-After"),
+          code: typeof problem?.code === "string" ? problem.code : undefined,
+          detail: typeof problem?.detail === "string" ? problem.detail : undefined });
       }
       if (stream) {
         if (response.body && /^application\/x-ndjson\b/i.test(response.headers.get("Content-Type") || "")) {
@@ -163,9 +169,10 @@ export function createContentsClient({ onUnauthorized, timeoutMs = 8000, retryDe
         nextCursor: text(page.next_cursor) || null,
       };
     },
-    async article(id, { signal } = {}) {
-      const endpoint = "/v1/contents/{content_id}";
-      const article = await get(`/v1/contents/${encodeURIComponent(id)}`, { endpoint, signal });
+    async article(id, { signal, version } = {}) {
+      const endpoint = version ? "/v1/contents/{content_id}/versions/{version}" : "/v1/contents/{content_id}";
+      const path = `/v1/contents/${encodeURIComponent(id)}${version ? `/versions/${version}` : ""}`;
+      const article = await get(path, { endpoint, signal });
       if (!article || article.id !== id) throw new ApiError(200, { kind: "invalid_response" });
       return {
         ...metadata(article),

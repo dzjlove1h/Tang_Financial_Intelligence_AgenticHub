@@ -1,6 +1,10 @@
-// 文章详情：整页长文阅读，按 /v2 的 content_blocks 顺序排版段落、图片、视频。
-// 没有正文但有图片或视频的文章照常展示媒体。顶部只有返回 / 账号 / 字号，原文入口只在右下角「原」。
+// 文章详情：整页长文阅读，严格按 /v2 的 content_blocks 顺序排版段落、图片、视频。
+// layout_source=original 时不重排、不分组、不按 media_id 去重；grouped 时正文在前，配图与视频放在文末。
+// 小红书笔记单独排版：图集贴顶、页内左右翻，标题与描述在图下（见 renderNote）。
+// 顶部只有返回 / 账号 / 字号，原文入口在右下角「原」。
 import { readArticle } from "./data.mjs";
+import { createGallery, recall, remember } from "./gallery.mjs";
+import { headImage, markSegments, mediaFacts, planBlocks, readable } from "./reader-model.mjs";
 import { button, byline, displayTitle, el, errorText, fullTime, icon, platformBadge, platforms, stateBlock, toast } from "./ui.mjs";
 
 // 标题在句中被截断时，余下的正文以省略号衔接。
@@ -10,16 +14,39 @@ function continuation(rest) {
   return `…${trimmed}`;
 }
 
-const mediaNote = {
-  pending: "正在归档，稍后可在这里查看",
-  reference_only: "未归档到中台，可点「原」到原文查看",
-  unavailable: "暂不可用",
-};
+// 用文本节点拼出加粗、斜体、高亮和链接，不注入原站 HTML。
+function rich(node, block, override) {
+  const value = override ?? block.text;
+  const marks = override == null ? block.marks : [];
+  for (const segment of markSegments(value, marks)) {
+    let child = document.createTextNode(segment.text);
+    if (segment.highlight) child = el("mark", null, child);
+    if (segment.italic) child = el("em", null, child);
+    if (segment.bold) child = el("strong", null, child);
+    if (segment.href) {
+      const link = el("a", null, child);
+      link.href = segment.href;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      child = link;
+    }
+    node.append(child);
+  }
+  if (block.id) node.dataset.pid = block.id;
+  return node;
+}
+
+function articleError(error, version) {
+  if (error?.status === 404) return { title: version ? "这个版本不存在" : "这篇内容不存在或无权查看", text: version ? `第 ${version} 版已不可读，可返回查看当前版本` : "可能已被撤下，或你暂无查看权限", retry: false };
+  if (error?.status === 403) return { title: "暂无查看权限", text: "这篇内容的来源未向你开放", retry: false };
+  return { title: "正文没有加载出来", text: errorText(error), retry: error?.status !== 401 };
+}
 
 export function createReader(page, { onBack, onSummary, onListen, viewer, listeningId = () => null }) {
   let request;
   let current;
   let lastY = 0;
+  let activeGallery = null;
 
   const who = el("div", "who");
   const progress = el("i", "progress");
@@ -53,92 +80,255 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
     pop.hidden = true;
   }, { passive: true });
 
-  // 媒体块
-  function imageBlock(block, index, gallery) {
-    if (block.availability !== "ready" || !block.url) {
-      return el("div", "figure broken", icon("doc"), `图片${mediaNote[block.availability] || mediaNote.unavailable}`);
-    }
-    const box = button("figure", null, () => viewer(gallery, gallery.indexOf(block.url)), { "aria-label": `查看配图 ${index + 1}` });
-    const image = el("img");
-    image.alt = `配图 ${index + 1}`;
-    image.loading = "lazy";
-    image.decoding = "async";
-    image.addEventListener("load", () => { box.style.minHeight = "0"; }, { once: true });
-    image.addEventListener("error", () => { box.classList.add("broken"); box.replaceChildren("这张配图暂不可用"); }, { once: true });
-    image.src = block.url;
-    box.append(image);
-    return box;
-  }
+  // ── 媒体 ──
+  const where = (item) => platforms.get(item.platform) || "原站";
 
-  function videoBlock(block, item, hero) {
-    if (block.availability === "ready" && block.url) {
-      const video = el("video", hero ? "video hero" : "video");
-      Object.assign(video, { controls: true, playsInline: true, preload: "metadata", src: block.url });
-      video.setAttribute("aria-label", "原文视频");
-      return video;
-    }
-    const where = platforms.get(item.platform) || "原站";
-    const card = el("div", hero ? "video-card hero" : "video-card",
-      el("span", "play-ring", icon("play")),
-      el("b", null, block.availability === "pending" ? "视频归档中" : block.availability === "reference_only" ? `视频在${where}` : "视频暂不可用"),
-      el("small", null, block.availability === "pending" ? "归档完成后可在这里直接播放" : "可点「原」打开原视频观看"));
-    if (block.availability !== "pending" && item.sourceUrl) card.append(button("btn small", [icon("external"), `去${where}观看`], openOriginal));
+  function notice(item, { kind, title, text, retry, compact }) {
+    const card = el("div", `media-note ${kind}${compact ? " compact" : ""}`, el("span", "mn-icon", icon(kind === "video" ? "play" : "doc")),
+      el("span", "mn-text", el("b", null, title), text ? el("small", null, text) : null));
+    const actions = el("span", "mn-actions");
+    if (retry) actions.append(button("btn small ghost", [icon("refresh"), "重试"], retry));
+    if (item.sourceUrl) actions.append(button("btn small ghost", [icon("external"), `去${where(item)}${kind === "video" ? "观看" : "查看"}`], openOriginal));
+    if (actions.childElementCount) card.append(actions);
     return card;
   }
 
+  function pendingNote(item, block) {
+    const card = mediaNote(item, block);
+    card.dataset.mediaId = block.mediaId || "";
+    return card;
+  }
+
+  // count > 1：grouped 版式里连续的同状态配图合成一张卡片（位置本来未知，合并不改变先后）。
+  function mediaNote(item, block, count = 1) {
+    const video = block.type === "video";
+    const what = video ? (count > 1 ? `${count} 个视频` : "视频") : count > 1 ? `${count} 张配图` : "这张图";
+    if (block.availability === "reference_only") {
+      return notice(item, { kind: block.type, title: video ? `${what}在${where(item)}原文中` : `${what}未归档到中台`,
+        text: item.sourceUrl ? (video ? "需要到原文播放" : "可到原文查看") : "原文链接暂缺", compact: !video });
+    }
+    if (block.availability === "pending") {
+      return notice(item, { kind: block.type, title: `${what}处理中`, text: "处理完成后可在这里直接" + (video ? "播放" : "查看"), compact: !video });
+    }
+    return notice(item, { kind: block.type, title: `${what}暂不可用`, text: "可重新加载，或到原文查看", retry: () => reload(), compact: !video });
+  }
+
+  function groupMedia(item, items, ctx) {
+    const nodes = [];
+    for (let index = 0; index < items.length; index++) {
+      const block = items[index];
+      if (block.availability === "ready") { nodes.push(media(item, block, ctx)); continue; }
+      let end = index;
+      while (end + 1 < items.length && items[end + 1].availability === block.availability && items[end + 1].type === block.type) end++;
+      const run = items.slice(index, end + 1);
+      const card = mediaNote(item, block, run.length);
+      card.dataset.mediaId = run.map((entry) => entry.mediaId).join(" ");
+      card.dataset.count = String(run.length);
+      nodes.push(card);
+      index = end;
+    }
+    return nodes;
+  }
+
+  function imageFigure(item, block, ctx) {
+    if (block.availability !== "ready" || !block.url) return pendingNote(item, block);
+    const at = ctx.gallery.push({ url: block.url, width: block.width, height: block.height, alt: block.alt }) - 1;
+    const figure = el("figure", "fig");
+    const draw = () => {
+      const open = button("fig-btn", null, () => viewer(ctx.gallery, at), { "aria-label": `查看大图 ${at + 1}` });
+      const image = el("img");
+      image.alt = block.alt && block.alt !== "图片" ? block.alt : `配图 ${at + 1}`;
+      image.loading = ctx.eager-- > 0 ? "eager" : "lazy";
+      image.decoding = "async";
+      if (block.width && block.height) {
+        image.width = block.width;
+        image.height = block.height;
+        image.style.aspectRatio = `${block.width} / ${block.height}`;
+        // 原图比版心窄时按原尺寸显示，不放大小图标和分隔线。
+        open.style.maxWidth = `${block.width}px`;
+        if (block.height / block.width > 2.2) figure.classList.add("tall");
+      }
+      if (block.mediaType === "image/gif") figure.classList.add("gif");
+      image.addEventListener("load", () => figure.classList.add("loaded"), { once: true });
+      image.addEventListener("error", () => figure.replaceChildren(notice(item, { kind: "image", title: "图片加载失败", text: "可能是网络波动或资源已过期", retry: draw, compact: true })), { once: true });
+      image.src = block.url;
+      open.append(image);
+      figure.replaceChildren(open);
+    };
+    draw();
+    figure.dataset.mediaId = block.mediaId || "";
+    return figure;
+  }
+
+  function videoFigure(item, block, hero = false) {
+    if (block.availability !== "ready" || !block.url) {
+      const card = pendingNote(item, block);
+      if (hero) card.classList.add("hero");
+      return card;
+    }
+    const figure = el("figure", hero ? "vid hero" : "vid");
+    const draw = () => {
+      const video = el("video");
+      Object.assign(video, { controls: true, playsInline: true, preload: "metadata", src: block.url });
+      video.setAttribute("playsinline", "");
+      if (block.width && block.height) { video.width = block.width; video.height = block.height; video.style.aspectRatio = `${block.width} / ${block.height}`; }
+      video.setAttribute("aria-label", "原文视频");
+      video.addEventListener("error", () => figure.replaceChildren(notice(item, { kind: "video", title: "视频加载失败", text: "可能是网络波动或资源已过期", retry: draw })), { once: true });
+      figure.replaceChildren(video);
+    };
+    draw();
+    figure.dataset.mediaId = block.mediaId || "";
+    return figure;
+  }
+
+  function media(item, block, ctx) {
+    return block.type === "video" ? videoFigure(item, block) : imageFigure(item, block, ctx);
+  }
+
+  // ── 段落与结构 ──
+  function tableNode(entry) {
+    const wrap = el("div", "table-wrap");
+    wrap.tabIndex = 0;
+    wrap.setAttribute("role", "region");
+    wrap.setAttribute("aria-label", "表格，可左右滑动");
+    const table = el("table");
+    const row = (cells, head) => {
+      const tr = el("tr");
+      for (const cell of cells) {
+        const node = el(cell?.header || head ? "th" : "td");
+        if (head) node.scope = "col";
+        if (cell) rich(node, cell);
+        tr.append(node);
+      }
+      return tr;
+    };
+    if (entry.head.length) table.append(el("thead", null, ...entry.head.map((cells) => row(cells, true))));
+    table.append(el("tbody", null, ...entry.body.map((cells) => row(cells, false))));
+    wrap.append(table);
+    return wrap;
+  }
+
+  // 段落、表格、列表等按阅读计划排进 prose；非原文版式时去掉与标题重复的首段。
+  function proseOf(item, article, blocks, heading, ctx) {
+    const prose = el("div", "prose");
+    let sawText = false;
+    for (const entry of planBlocks(blocks, article.layout)) {
+      if (entry.kind === "media") prose.append(media(item, entry.block, ctx));
+      else if (entry.kind === "group") {
+        prose.append(el("div", "figures-head", `${entry.label} · ${entry.items.length}`));
+        prose.append(...groupMedia(item, entry.items, ctx));
+      } else if (entry.kind === "table") prose.append(tableNode(entry));
+      else if (entry.kind === "list") prose.append(el(entry.ordered ? "ol" : "ul", null, ...entry.items.map((block) => rich(el("li"), block))));
+      else if (entry.kind === "quote") prose.append(el("blockquote", null, ...entry.items.map((block) => rich(el("p"), block))));
+      else if (entry.kind === "divider") {
+        const rule = el("hr");
+        if (entry.block.id) rule.dataset.pid = entry.block.id;
+        prose.append(rule);
+      }
+      else if (entry.kind === "heading") prose.append(rich(el(`h${Math.min(entry.block.level + 1, 4)}`), entry.block));
+      else if (entry.kind === "caption") prose.append(rich(el("p", "caption"), entry.block));
+      else {
+        // 抖音、X 等的标题常就是正文首段，非原文版式时避免重复展示。
+        const raw = entry.block.text.trim();
+        const repeated = article.layout !== "original" && !sawText && heading.length >= 12 && raw.startsWith(heading.trim());
+        const value = repeated ? continuation(raw.slice(heading.trim().length)) : null;
+        if (repeated && !value) continue;
+        prose.append(rich(el("p"), entry.block, value));
+        sawText = true;
+      }
+    }
+    if (!readable(article.blocks)) {
+      prose.append(stateBlock({ title: "暂无可展示的正文", text: item.sourceUrl ? "中台还没有留存这篇内容的正文或媒体，可以到原文阅读。" : "中台还没有留存这篇内容的正文或媒体。",
+        action: item.sourceUrl ? `去${where(item)}阅读原文` : null, onAction: openOriginal, inline: true }));
+    }
+    return prose;
+  }
+
+  const ending = (item, article) => [el("div", "end", "完"),
+    el("p", "source-line", `来源：${platforms.get(item.platform) || "未知平台"}${item.author ? ` · ${item.author}` : ""}${article.version > 1 ? ` · 第 ${article.version} 版` : ""}`)];
+
+  const isNote = (item, article) => item.platform === "xiaohongshu" && article.blocks.some((block) => block.type === "image");
+
   function render(item, article) {
+    if (isNote(item, article)) return renderNote(item, article);
     who.replaceChildren(byline(item).firstChild, el("span", null, item.author || platforms.get(item.platform) || ""));
-    const blocks = article.blocks;
-    const gallery = blocks.filter((block) => block.type === "image" && block.availability === "ready" && block.url).map((block) => block.url);
+    const ctx = { gallery: [], eager: 2 };
     const box = el("article", "article");
     const heading = displayTitle(item);
     const title = el("h1", heading.length > 48 ? "long" : null, heading);
     title.tabIndex = -1;
+    let blocks = article.blocks;
 
-    // 小红书：图片在前做轮播；抖音：视频在前。其余平台按原文顺序图文穿插。
-    let rest = blocks;
+    // 抖音（以及没有图片的小红书视频笔记）视频放在最前；其余平台按 content_blocks 顺序。
     let hero = null;
-    if (item.platform === "xiaohongshu" && gallery.length) {
-      hero = carousel(gallery, viewer);
-      rest = blocks.filter((block) => !(block.type === "image" && block.availability === "ready"));
-    } else if (item.platform === "douyin" && blocks.some((block) => block.type === "video")) {
+    if (["douyin", "xiaohongshu"].includes(item.platform) && article.layout !== "original" && blocks.some((block) => block.type === "video")) {
       const first = blocks.find((block) => block.type === "video");
-      hero = videoBlock(first, item, true);
-      rest = blocks.filter((block) => block !== first);
-    }
-    if (hero) {
-      box.append(hero);
-      title.style.marginTop = "16px";
-    }
-    box.append(title, byline(item, { time: fullTime(item) }), summaryEntry(item));
-
-    const prose = el("div", "prose");
-    let imageIndex = 0;
-    let sawText = false;
-    let dividerShown = false;
-    for (const block of rest) {
-      if (block.type === "paragraph") {
-        // 抖音、X 的标题常就是正文首段，避免重复展示。
-        const text = !sawText && heading.length >= 12 && block.text.trim().startsWith(heading.trim())
-          ? continuation(block.text.trim().slice(heading.trim().length)) : block.text;
-        if (!text.trim()) continue;
-        prose.append(el("p", null, text));
-        sawText = true;
-      } else if (block.type === "image") {
-        // v1 兜底时配图都在文末，加一条分隔；v2 按原文位置穿插，不加。
-        if (article.via === "v1" && sawText && !dividerShown) {
-          prose.append(el("div", "figures-head", `原文配图 · ${gallery.length}`));
-          dividerShown = true;
-        }
-        prose.append(imageBlock(block, imageIndex++, gallery));
-      } else if (block.type === "video") {
-        prose.append(videoBlock(block, item, false));
+      hero = videoFigure(item, first, true);
+      blocks = blocks.filter((block) => block !== first);
+    } else {
+      const cover = headImage(article);
+      if (cover) {
+        const figure = imageFigure(item, { ...cover, alt: cover.alt || "原封面" }, ctx);
+        figure.classList.add("head");
+        hero = figure;
       }
     }
-    if (!blocks.length) prose.append(el("p", "empty-body", "这篇内容暂无可展示的正文或媒体，可点右下角「原」查看原文。"));
-    box.append(prose);
-    box.append(el("div", "end", "完"), el("p", "source-line", `来源：${platforms.get(item.platform) || "未知平台"}${item.author ? ` · ${item.author}` : ""}`));
+    if (hero) box.append(hero);
+
+    box.append(title, byline(item, { time: fullTime(item) }));
+    const facts = mediaFacts(article);
+    if (article.contentStatus === "partial") facts.push("部分媒体暂不可读");
+    if (facts.length) box.append(el("div", "read-facts", ...facts.map((fact) => el("span", null, fact))));
+    box.append(summaryEntry(item));
+    box.append(proseOf(item, article, blocks, heading, ctx), ...ending(item, article));
     body.replaceChildren(box);
+    title.focus({ preventScroll: true });
+  }
+
+  // 小红书笔记：图集贴顶，在详情页内直接左右翻；作者常驻顶栏；标题、描述、时间、AI 摘要在图下。
+  // 图片严格按 content_blocks 顺序，封面不另外展示（gallery 封面就是正文第一张）。
+  // 未归档或处理中的图片在原位置显示为卡片，页码与接口图片数一致。
+  function renderNote(item, article) {
+    page.classList.add("xhs-note");
+    const name = item.author || platforms.get(item.platform) || "作者";
+    who.replaceChildren(el("span", "who-avatar", Array.from(name)[0]), el("span", null, name), platformBadge(item.platform));
+    const ctx = { gallery: [], eager: 2 };
+    const heading = displayTitle(item);
+    const title = el("h1", heading.length > 48 ? "long" : null, heading);
+    title.tabIndex = -1;
+
+    const entries = article.blocks.filter((block) => block.type === "image").map((block) => ({
+      url: block.url, width: block.width, height: block.height, alt: block.alt, ready: block.availability === "ready" && Boolean(block.url), block }));
+    const ready = entries.filter((entry) => entry.ready);
+    const key = `${item.id}@${article.version}`;
+    const memory = recall(key);
+    activeGallery?.destroy();
+    const gallery = createGallery(entries, {
+      start: memory?.i ?? 0, ratio: memory?.r, label: heading,
+      note: (entry) => mediaNote(item, entry.block),
+      // 全屏查看只含可读的图；退出时回到查看器里停留的那一张。
+      onOpen: (at) => viewer(ready, Math.max(0, ready.indexOf(entries[at])), {
+        onClose: (shown) => { const back = entries.indexOf(ready[shown]); if (back >= 0) gallery.go(back, { instant: true }); },
+      }),
+      onChange: (at) => remember(key, { i: at }),
+      onRatio: (ratio) => remember(key, { r: ratio }),
+    });
+    activeGallery = gallery;
+
+    const info = el("div", "note-info", title);
+    const prose = proseOf(item, article, article.blocks.filter((block) => block.type !== "image"), heading, ctx);
+    if (prose.childElementCount) info.append(prose);
+    const meta = el("p", "note-meta");
+    const time = fullTime(item);
+    if (time) {
+      const stamp = el("time", null, time);
+      if (item.displayTime) stamp.dateTime = item.displayTime;
+      meta.append(stamp);
+    }
+    if (article.contentStatus === "partial") meta.append(el("span", "warn", "部分图片暂不可读"));
+    if (meta.childElementCount) info.append(meta);
+    info.append(summaryEntry(item));
+    body.replaceChildren(el("article", "article note-article", gallery.node, info, ...ending(item, article)));
     title.focus({ preventScroll: true });
   }
 
@@ -149,11 +339,20 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
     return entry;
   }
 
-  async function load(item, scrollTop = 0) {
+  let lastLoad = null;
+  function reload() {
+    if (lastLoad) void load(lastLoad.item, window.scrollY, lastLoad.version);
+  }
+
+  async function load(item, scrollTop = 0, version) {
     request?.abort();
     request = new AbortController();
     const { signal } = request;
+    lastLoad = { item, version };
     current = { ...item };
+    activeGallery?.destroy();
+    activeGallery = null;
+    page.classList.remove("xhs-note");
     listen.classList.toggle("on", listeningId() === item.id);
     page.classList.remove("scrolled");
     fabs.classList.remove("tucked");
@@ -161,18 +360,22 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
     who.replaceChildren();
     body.replaceChildren(el("article", "article", el("h1", null, displayTitle(item)), byline(item, { time: fullTime(item) }),
       stateBlock({ text: "正在加载正文…", busy: true, inline: true })));
-    window.scrollTo(0, 0);
+    if (!scrollTop) window.scrollTo(0, 0);
     try {
-      const article = await readArticle(item.id, signal);
+      const article = await readArticle(item.id, { version, signal });
       if (signal.aborted) return;
       current = { ...item, ...article, author: article.author || item.author, title: article.title || item.title,
         displayTime: item.displayTime || article.displayTime, dateOnly: item.dateOnly ?? article.dateOnly,
+        precision: item.precision ?? article.precision, sourceUrl: article.sourceUrl || item.sourceUrl || "",
         preview: item.preview || article.bodyText.slice(0, 120) };
       render(current, article);
       if (scrollTop) window.scrollTo(0, scrollTop);
     } catch (error) {
       if (signal.aborted) return;
-      body.replaceChildren(stateBlock({ title: "正文没有加载出来", text: errorText(error), action: "重试", onAction: () => load(item) }));
+      const problem = articleError(error, version);
+      body.replaceChildren(stateBlock({ title: problem.title, text: problem.text,
+        action: problem.retry ? "重试" : version ? "查看当前版本" : null,
+        onAction: problem.retry ? () => load(item, 0, version) : () => load(item) }));
     }
   }
 
@@ -180,7 +383,9 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
   function openDemo(story) {
     request?.abort();
     current = null;
-    page.classList.remove("scrolled");
+    activeGallery?.destroy();
+    activeGallery = null;
+    page.classList.remove("scrolled", "xhs-note");
     who.replaceChildren(el("span", null, story.author));
     const box = el("article", "article", el("h1", null, story.title),
       el("div", "byline", platformBadge("demo"), el("b", null, story.author), el("span", "dot", "·"), el("span", null, `${story.source} · 演示数据`)));
@@ -224,31 +429,4 @@ function readingPanel() {
   document.addEventListener("theme-applied", paint);
   panel.append(el("h4", null, "字号"), sizes, el("h4", null, "主题"), themes);
   return panel;
-}
-
-export function carousel(images, viewer, start = 0) {
-  const wrap = el("div", "carousel");
-  const track = el("div", "carousel-track");
-  const count = el("span", "carousel-count", `${start + 1}/${images.length}`);
-  const dots = el("div", "carousel-dots");
-  images.forEach((url, index) => {
-    const slide = button(null, null, viewer ? () => viewer(images, index) : null, { "aria-label": `查看配图 ${index + 1}` });
-    const image = el("img");
-    image.alt = `配图 ${index + 1}`;
-    image.loading = index < 2 ? "eager" : "lazy";
-    image.src = url;
-    slide.append(image);
-    track.append(slide);
-    if (images.length <= 12) dots.append(el("i", index === start ? "on" : null));
-  });
-  track.addEventListener("scroll", () => {
-    const index = Math.round(track.scrollLeft / Math.max(1, track.clientWidth));
-    count.textContent = `${index + 1}/${images.length}`;
-    [...dots.children].forEach((dot, at) => dot.classList.toggle("on", at === index));
-  }, { passive: true });
-  wrap.append(track);
-  if (images.length > 1) wrap.append(count);
-  if (images.length > 1 && dots.childElementCount) wrap.append(dots);
-  if (start) requestAnimationFrame(() => { track.scrollLeft = start * track.clientWidth; });
-  return wrap;
 }
