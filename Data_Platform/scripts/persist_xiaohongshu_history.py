@@ -19,8 +19,8 @@ from app.content_archive import content_asset_id
 from app.db import database
 from app.ingestion import checksum, save_detail
 from app.providers import ManualInput, import_manual
-from app.storage import audit
 from app.xiaohongshu_archive import archive_asset
+from scripts.collector_persistence import enable_storage, record_run
 from scripts.collector_timing import measure_stage
 from scripts.probe_xiaohongshu_http import (
     AUTHOR,
@@ -95,18 +95,6 @@ def source_for(cursor, source_id: UUID, author: str) -> dict:
     return source
 
 
-def enable_storage(cursor, source: dict, kinds: set[str], basis: str) -> None:
-    """Initialize missing policies for this source using its existing member identity."""
-    for kind in sorted(kinds):
-        cursor.execute(
-            """INSERT INTO data.retention_policies(source_id,kind,storage_allowed,export_allowed,basis,changed_by)
-               VALUES(%s,%s,true,false,%s,%s) ON CONFLICT DO NOTHING""",
-            (source["id"], kind, basis, source["actor_id"]),
-        )
-        if cursor.rowcount:
-            audit(cursor, source["id"], None, source["actor_id"], "policy_" + kind, basis)
-
-
 def media_ids(urls: list[str]) -> list[str]:
     """Keep stable CDN asset names in gallery order, excluding expiring signatures."""
     return [urlsplit(url).path.rsplit("/", 1)[-1].split("!", 1)[0] for url in urls]
@@ -173,34 +161,6 @@ def stage_note(cursor, source: dict, key: str, note: Note, basis: str) -> tuple[
         "source_url": note.source_url,
         "external_content_id": key,
     }, input_id
-
-
-def record_run(cursor, source: dict, inputs: list[str]) -> str:
-    """Record completed note intake and mark it consumed by the shared workflow."""
-    operation = str(uuid5(NAMESPACE_URL, "xiaohongshu-sync/" + "/".join(inputs)))
-    cursor.execute(
-        """INSERT INTO data.collection_runs(config_id,operation_id,mode,status,finished_at,
-                                                discovered_count,detail_count,cursor_id)
-           VALUES(%s,%s,'incremental','succeeded',clock_timestamp(),%s,%s,%s) RETURNING id""",
-        (source["config_id"], operation, len(inputs), len(inputs), inputs[-1]),
-    )
-    run_id = cursor.fetchone()["id"]
-    cursor.executemany(
-        """INSERT INTO data.discovered_contents(config_id,input_id,first_run_id,state)
-           VALUES(%s,%s,%s,'succeeded')""",
-        [(source["config_id"], input_id, run_id) for input_id in inputs],
-    )
-    cursor.execute(
-        """INSERT INTO data.source_sync_states(config_id,last_checked_at,last_success_at,last_new_content_at,last_cursor)
-           VALUES(%s,now(),now(),now(),%s)
-           ON CONFLICT(config_id) DO UPDATE SET last_checked_at=excluded.last_checked_at,
-               last_success_at=excluded.last_success_at,last_new_content_at=excluded.last_new_content_at,
-               last_cursor=excluded.last_cursor,consecutive_empty_runs=0
-           WHERE source_sync_states.last_success_at IS NULL
-              OR source_sync_states.last_success_at<=excluded.last_success_at""",
-        (source["config_id"], inputs[-1]),
-    )
-    return run_id
 
 
 def persist(report: dict, source_id: UUID, storage_basis: str | None = None) -> dict:

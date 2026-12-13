@@ -158,8 +158,17 @@ def command_for(job: dict, output: Path, container_name: str) -> list[str]:
             "--source-id",
             source,
         ]
+    ca = Path(os.environ.get("DP_X_CA_FILE") or ROOT / ".local/x-ca.pem")
+    if ca.is_file():
+        compose.extend(
+            ["-v", f"{ca.resolve()}:/tmp/x-ca.pem:ro", "-e", "DP_X_CA_FILE=/tmp/x-ca.pem"]
+        )
+    elif os.environ.get("DP_X_CA_FILE"):
+        raise ValueError("x_ca_file_missing")
     return [
         *compose,
+        "-e",
+        "DEEPSEEK_API_KEY=",
         "-v",
         f"{output}:/history",
         "api",
@@ -212,6 +221,8 @@ def get_errors(platform: str, result: subprocess.CompletedProcess, output: Path)
         return douyin_errors(output, result)
     report = read_report(result.stdout)
     if platform == "x":
+        if not isinstance(report.get("errors"), list):
+            return [failure("worker", "collector_result_unavailable")]
         return [
             failure(item["stage"], item["reason"], item.get("external_id"))
             | {"retryable": item.get("retryable", True)}
