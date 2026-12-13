@@ -17,6 +17,13 @@ RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.l
     && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir vosk==0.3.45 imageio-ffmpeg==0.6.0 \
     && python -c "import os,imageio_ffmpeg; os.symlink(imageio_ffmpeg.get_ffmpeg_exe(), '/usr/local/bin/ffmpeg')"
+RUN --mount=type=secret,id=platform_ca \
+    if [ -s /run/secrets/platform_ca ]; then \
+        cat /etc/ssl/certs/ca-certificates.crt /run/secrets/platform_ca >/tmp/platform-ca.pem; \
+        export PIP_CERT=/tmp/platform-ca.pem; \
+    fi \
+    && pip install --no-cache-dir funasr-onnx==0.4.12 \
+    && rm -f /tmp/platform-ca.pem
 COPY app/ app/
 USER 65534:65534
 CMD ["python","-m","app.media"]

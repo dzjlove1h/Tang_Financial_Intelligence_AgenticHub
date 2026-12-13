@@ -2,8 +2,8 @@
 
 from .auth import Actor
 from .db import database
-from .enrichment import MODEL as SUMMARY_MODEL
-from .enrichment import PROMPT, queue_summary
+from .deepseek import DEFAULT_MODEL
+from .enrichment import CLOUD_PROMPT, queue_summary
 from .media import MODELS
 from .qwen_tts import MODEL, VOICES
 from .speech import SpeechRequest, enqueue
@@ -18,12 +18,13 @@ def queue_transcripts(cursor) -> bool:
            SELECT o.id, model.name, o.version FROM data.contents c
            JOIN data.retention_policies summary ON summary.source_id=c.source_id
                 AND summary.kind='summary' AND summary.storage_allowed
-           JOIN data.retention_policies audio ON audio.source_id=c.source_id
-                AND audio.kind='audio' AND audio.storage_allowed
            JOIN data.content_versions v ON v.content_id=c.id AND v.version=c.version
-           CROSS JOIN LATERAL data.listen_media_objects(c.id,c.version) o
+           JOIN data.retention_policies transcript ON transcript.source_id=c.source_id
+                AND transcript.kind='transcript' AND transcript.storage_allowed
+           CROSS JOIN LATERAL data.summary_objects(c.id,c.version) o
            CROSS JOIN LATERAL (SELECT CASE o.kind WHEN 'video' THEN %s ELSE %s END AS name) model
-           WHERE c.status='active' AND v.body_erased_at IS NULL AND data.body_visible(c.source_id,c.id,c.version)
+           WHERE c.status='active' AND (transcript.retention_days IS NULL OR
+                o.created_at+make_interval(days=>transcript.retention_days)>now())
              AND (summary.retention_days IS NULL OR v.created_at+make_interval(days=>summary.retention_days)>now())
              AND NOT EXISTS (SELECT 1 FROM data.content_transcripts t WHERE t.object_id=o.id AND t.model_name=model.name)
            ORDER BY c.collected_at DESC,o.id
@@ -35,29 +36,31 @@ def queue_transcripts(cursor) -> bool:
 
 
 def queue_media_summary(cursor) -> bool:
-    """Queue a new or changed transcript-based input once its media jobs settle."""
+    """Backfill eligible articles and refresh results when their media becomes available."""
     cursor.execute(
-        """SELECT c.id,c.version, origin.digest FROM data.contents c
-           JOIN data.retention_policies audio ON audio.source_id=c.source_id
-                AND audio.kind='audio' AND audio.storage_allowed
+        """SELECT c.id,c.version,origin.digest FROM data.contents c
+           JOIN data.retention_policies summary ON summary.source_id=c.source_id
+                AND summary.kind='summary' AND summary.storage_allowed
+           CROSS JOIN LATERAL data.summary_candidate(c.id,c.version) origin
            LEFT JOIN data.content_processing_runs r ON (r.content_id,r.input_content_version,r.model_name,r.prompt_version)
                 =(c.id,c.version,%s,%s)
-           CROSS JOIN LATERAL (SELECT data.summary_input_hash(c.id,c.version) AS digest) origin
-           WHERE c.status='active' AND data.listen_media_kind(c.id,c.version) IS NOT NULL
-             AND origin.digest IS NOT NULL AND (r.id IS NULL OR (
+           WHERE c.status='active' AND (r.id IS NULL OR (
                 r.processing_status NOT IN ('queued','running') AND r.input_sha256 IS DISTINCT FROM origin.digest))
-             AND NOT EXISTS (
-                SELECT 1 FROM data.listen_media_objects(c.id,c.version) o
-                JOIN data.content_transcripts t ON t.object_id=o.id
-                WHERE t.input_content_version=c.version AND t.processing_status IN ('queued','running')
-             )
+             AND (origin.stage IS NULL OR (origin.stage='waiting_media' AND c.collected_at<now()-interval '10 minutes'))
+             AND (SELECT count(*) FROM data.content_processing_runs WHERE processing_status IN ('queued','running'))<16
            ORDER BY c.collected_at DESC,c.id LIMIT 1""",
-        (SUMMARY_MODEL, PROMPT),
+        (DEFAULT_MODEL, CLOUD_PROMPT),
     )
     row = cursor.fetchone()
     if not row:
         return False
-    queue_summary(cursor, row["id"], row["version"], row["digest"], retry=False)
+    queue_summary(
+        cursor,
+        row["id"],
+        row["version"],
+        row["digest"],
+        retry=False,
+    )
     return True
 
 

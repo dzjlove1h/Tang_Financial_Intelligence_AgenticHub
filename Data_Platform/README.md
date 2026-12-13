@@ -21,7 +21,7 @@
 | 人工来源同步、断点续跑与补采时间窗 | [调用与本地验收](docs/014-本地内容入库.md) |
 | 对象存储、保留、导出和删除 | [操作与实测](docs/018-分层存储验收.md) |
 | 创建备份与隔离恢复 | [脚本和双盘演练](docs/019-备份恢复演练.md) |
-| 本地模型与摘要 | [配置、队列和实际推理记录](docs/020-本地内容加工.md) |
+| 版本摘要、图片和视频转写 | [DeepSeek 摘要配置与处理链路](docs/020-本地内容加工.md#deepseek-版本摘要) |
 | 云端 DeepSeek 对话与模型选择 | [接口和凭据配置](docs/020-本地内容加工.md#云端-deepseek-文本对话) |
 | 阅读、选区定位与事件游标 | [中台接口与跨项目验收项](docs/021-阅读定位与事件.md) |
 | 原文完整播报、AI 摘要朗读和媒体摘要预生成 | [听模式接口、启动与本地验收](docs/022-按需朗读.md) |
@@ -39,6 +39,7 @@
    ```
 
 2. 把令牌粘贴到“本机成员令牌”，点“进入工作台”。在“批量导入”选择 [初始关注文档.json](docs/初始关注文档.json)，选“个人”或“企业公共”，先“预览文件”，核对后“确认导入有效行”。同一个管理员身份可维护这两种来源。归属按本次导入选择。
+
    已有公众号订阅时，先按名称和平台账号标识对照现有来源，再修改名称、添加或取消关注。更新版清单重新整批导入可能为仅有名称的公众号重复创建来源。[导入核验说明](docs/005-导入核验.md)
 
 3. 要读到第一篇文章，打开 [FastAPI 交互文档](http://127.0.0.1:18761/docs)，点 Authorize 并粘贴令牌本身。先在 GET /v1/sources 点 Try it out → Execute，找到目标来源的 id 和 platform。再执行 POST /v1/sources/{source_id}/inputs，路径填该 id。下面是请求体示例，operation_id 可在 PowerShell 用 `[guid]::NewGuid()` 生成，platform 与所选来源保持一致。
@@ -57,7 +58,7 @@
    ```
 
 4. 回工作台点该来源的“本地同步”，然后在交互文档执行 GET /v1/contents。取返回条目的 id，执行 GET /v1/contents/{content_id} 阅读正文。工作台的“任务历史”可查看这次同步的结果。当前使用本地输入；真实平台自动采集待 Provider 准入。
-5. 需要摘要或朗读时，先给来源配置对应的 summary 或 audio 保存授权，再按内容 id 和版本调用处理接口。[本地摘要](docs/020-本地内容加工.md) · [按需朗读](docs/022-按需朗读.md)
+5. 摘要使用 DeepSeek，需启用来源的摘要留存和 DeepSeek 加工。朗读使用本地 Qwen TTS，需启用来源的音频留存。按内容 ID 和版本调用各自的接口。 [DeepSeek 摘要](docs/020-本地内容加工.md) · [按需朗读](docs/022-按需朗读.md)
 
 ## 本地启动
 
@@ -145,9 +146,9 @@ uv run --no-project --python 3.12 python -m scripts.collect_weixinmp --source-id
 
 新文章统一由本地 Windows 微信发现。采集程序从当前登录会话读取每个来源的最新一篇，保存原文链接和可读取的正文。入库时可从该链接的微信原文页补全正文或媒体。原文页不可读时保留本地导出及详情状态。正文入 PostgreSQL，快照和可下载媒体入 RustFS。批量采集使用下方命令，恢复时沿用同一个检查点目录，每次新采集使用新目录。[015 采集说明](docs/015-本地增量与对账.md#windows-微信公众号采集)
 
-```powershell
 采集器优先读取文章标题下的完整发布时间。后续取得更精确的时间时，入库会独立更新发布时间并保留已有正文。
 
+```powershell
 uv run --no-project --python 3.12 python -m scripts.weixinmp_batch --checkpoint .local/weixinmp/latest
 ```
 
@@ -210,4 +211,4 @@ python -m pip install ruff==0.11.13
 
 手机端信息广场可通过单独启动的本机只读服务读取中台已入库的有效文章和归档配图。启动命令、接口范围和增量检查见 [021 本机信息广场联调](docs/021-阅读定位与事件.md#本机信息广场联调)。
 
-听模式本机预览从 Knowledge&Community 运行 `./scripts/start-mobile-preview.ps1`，打开 4173 页面即可试听。[022 听模式联调](docs/022-按需朗读.md#听模式播报及媒体摘要准备)
+听模式本机预览从 Knowledge&Community 运行 `./scripts/start-mobile-preview.ps1`，在浏览器打开 `http://127.0.0.1:443/` 即可试听。[022 听模式联调](docs/022-按需朗读.md#听模式播报及媒体摘要准备)

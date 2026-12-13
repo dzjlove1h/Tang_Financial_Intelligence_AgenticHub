@@ -50,6 +50,7 @@ services:
       PGUSER: dp_app
       PGPASSWORD: ${APP_DB_PASSWORD}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DP_VIDEO_ASR_MODEL: ${DP_VIDEO_ASR_MODEL:-vosk}
       DP_TTS_BASE_URL: ${DP_TTS_BASE_URL:-http://host.docker.internal:8008}
     ports:
       - "127.0.0.1:${DP_PORT:-18761}:8000"
@@ -73,8 +74,10 @@ services:
       PGDATABASE: platform
       PGUSER: dp_app
       PGPASSWORD: ${APP_DB_PASSWORD}
+      DP_VIDEO_ASR_MODEL: ${DP_VIDEO_ASR_MODEL:-vosk}
     volumes:
       - ./.local/models/vosk-model-small-cn-0.22:/models/asr:ro
+      - ./.local/models/paraformer-zh-onnx:/models/paraformer:ro
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -92,29 +95,18 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-  model:
-    profiles: ["ai"]
-    image: ghcr.io/ggml-org/llama.cpp:server@sha256:fd349ea1bebb5b2eb1e31987260d955261d6c9f2d72bf7768d7922e76f0dcb1a
-    command: ["-m", "/models/qwen2.5-0.5b-instruct-q4_k_m.gguf", "--alias", "Qwen2.5-0.5B-Instruct-Q4_K_M", "--host", "0.0.0.0", "--port", "8080", "-c", "4096", "-t", "4"]
-    volumes:
-      - ./.local/models:/models:ro
-    healthcheck:
-      test: ["CMD","curl","-fsS","http://127.0.0.1:8080/health"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
   enricher:
     profiles: ["ai"]
     <<: *app
     command: ["python", "-m", "app.enrichment"]
     environment:
+      <<: *objects
       PGHOST: db
       PGDATABASE: platform
       PGUSER: dp_app
       PGPASSWORD: ${APP_DB_PASSWORD}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
     depends_on:
-      model:
-        condition: service_healthy
       migrate:
         condition: service_completed_successfully
   scheduler:
@@ -126,6 +118,7 @@ services:
       PGDATABASE: platform
       PGUSER: dp_app
       PGPASSWORD: ${APP_DB_PASSWORD}
+      DP_VIDEO_ASR_MODEL: ${DP_VIDEO_ASR_MODEL:-vosk}
     depends_on:
       migrate:
         condition: service_completed_successfully

@@ -18,19 +18,25 @@ Kind = Literal["raw", "image", "video", "audio", "body", "summary", "transcript"
 class Retention(BaseModel):
     storage_allowed: bool
     export_allowed: bool = False
+    deepseek_summary_allowed: bool | None = None
     retention_days: int | None = Field(default=None, ge=1, le=36500)
     basis: str = Field(min_length=1, max_length=500)
 
 
 @router.put("/{source_id}/retention/{kind}")
 def set_policy(source_id: UUID, kind: Kind, policy: Retention, actor: CurrentActor) -> dict:
+    if kind != "summary" and policy.deepseek_summary_allowed is not None:
+        raise HTTPException(422, "DeepSeek processing has to be configured on the summary policy")
     with database() as cursor:
         visible_source(cursor, actor, source_id, write=True)
         cursor.execute(
-            """INSERT INTO data.retention_policies(source_id,kind,storage_allowed,export_allowed,retention_days,basis,changed_by)
-               VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(source_id,kind) DO UPDATE SET
+            """INSERT INTO data.retention_policies(source_id,kind,storage_allowed,export_allowed,retention_days,basis,
+                   changed_by,deepseek_summary_allowed)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,coalesce(%s,false)) ON CONFLICT(source_id,kind) DO UPDATE SET
                storage_allowed=excluded.storage_allowed,export_allowed=excluded.export_allowed,
-               retention_days=excluded.retention_days,basis=excluded.basis,changed_by=excluded.changed_by,changed_at=now()""",
+               retention_days=excluded.retention_days,basis=excluded.basis,changed_by=excluded.changed_by,changed_at=now(),
+               deepseek_summary_allowed=excluded.storage_allowed AND
+                   coalesce(%s,data.retention_policies.deepseek_summary_allowed)""",
             (
                 str(source_id),
                 kind,
@@ -39,6 +45,8 @@ def set_policy(source_id: UUID, kind: Kind, policy: Retention, actor: CurrentAct
                 policy.retention_days,
                 policy.basis,
                 actor.user_id,
+                policy.storage_allowed and policy.deepseek_summary_allowed,
+                policy.deepseek_summary_allowed,
             ),
         )
         cursor.execute(

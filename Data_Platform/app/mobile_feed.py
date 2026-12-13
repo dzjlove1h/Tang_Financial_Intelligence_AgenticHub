@@ -58,8 +58,13 @@ def list_contents(
                       p.published_at, p.collected_at, p.display_time,
                       v.snapshot->>'published_precision' AS published_precision,
                       CASE WHEN v.body_erased_at IS NULL AND data.body_visible(p.source_id,p.id,p.version)
-                           THEN left(v.snapshot->>'body_text',280) END AS body_preview
+                           THEN left(v.snapshot->>'body_text',280) END AS body_preview,
+                      summary.processing_status AS summary_status,left(published.summary,300) AS summary_preview,
+                      summary.stage AS summary_stage,summary.coverage AS summary_coverage,
+                      summary.generation_status AS summary_generation_status
                FROM page p JOIN data.content_versions v ON v.content_id=p.id AND v.version=p.version
+               CROSS JOIN LATERAL data.summary_view(p.id,p.version) summary
+               LEFT JOIN data.content_summaries published ON published.run_id=summary.published_id
                ORDER BY p.display_time DESC, p.id DESC""",
             (platform, platform, after, after, platform, platform, limit + 1),
         )

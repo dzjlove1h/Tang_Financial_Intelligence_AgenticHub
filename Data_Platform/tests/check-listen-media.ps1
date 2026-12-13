@@ -5,7 +5,9 @@ $org = 'acceptance-listen-media-' + [guid]::NewGuid()
 $actor = New-Member 'Media author' 'member'
 $sid = (Request POST sources $actor @{platform='wechat';scope='personal';display_name='验收编辑'}).id
 foreach ($kind in 'body','summary','audio','image','video','transcript') {
-    $null = Request PUT "sources/$sid/retention/$kind" $actor @{storage_allowed=$true;basis='自有测试材料'}
+    $policy = @{storage_allowed=$true;basis='自有测试材料'}
+    if ($kind -eq 'summary') { $policy.deepseek_summary_allowed = $true }
+    $null = Request PUT "sources/$sid/retention/$kind" $actor $policy
 }
 foreach ($key in 'image-only','video','with-image','poster-only') {
     $fixtureText = if ($key -in 'video','with-image') { '这是可读正文。' } else { '' }
@@ -19,7 +21,7 @@ import sys
 from unittest.mock import patch
 
 from app.db import database
-from app.enrichment import Analysis, process_one
+from app.enrichment import Analysis, CloudAnalysis, process_one
 from app.listen_preparation import queue_media_summary, queue_summary_speech, queue_transcripts
 
 source_id = sys.argv[1]
@@ -48,7 +50,7 @@ with database() as cursor:
 with database() as cursor:
     cursor.execute("SELECT pg_advisory_xact_lock(731022)")
     summary = Analysis(summary="收入提升。", keywords=[], category="其他", tags=[], entities=[], viewpoints=[])
-    with patch("app.enrichment.analyze", return_value=summary) as analyze:
+    with patch("app.enrichment.analyze_deepseek", return_value=CloudAnalysis(summary, "synthetic", 20)) as analyze:
         assert process_one(str(run))
         analyze.assert_called_once()
         assert analyze.call_args.args[0].endswith("营业收入增长。")

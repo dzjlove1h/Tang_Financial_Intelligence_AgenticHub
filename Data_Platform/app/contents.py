@@ -43,17 +43,15 @@ def search(
                    c.collected_at,coalesce(c.published_at,c.collected_at) AS display_time,
                    CASE WHEN v.body_erased_at IS NULL AND data.body_visible(c.source_id,c.id,c.version)
                         THEN left(c.body_text,280) END AS body_preview,
-                   coalesce(summary.processing_status,'unprocessed') AS summary_status,
-                   CASE WHEN summary.processing_status='succeeded' THEN left(summary.summary,300) END AS summary_preview,
+                   summary.processing_status AS summary_status,left(published.summary,300) AS summary_preview,
+                   summary.stage AS summary_stage, summary.coverage AS summary_coverage,
+                   summary.generation_status AS summary_generation_status,
                    ref.source_id AS reference_source_id,
                    (ref.source_id IS NOT NULL) AS can_reference,
                    CASE WHEN %s THEN data.listen_status(c.id,c.version,%s,%s) END AS listen
             FROM page c JOIN data.content_versions v ON v.content_id=c.id AND v.version=c.version
-            LEFT JOIN LATERAL (
-                SELECT r.processing_status,cs.summary
-                FROM data.current_summary_run(c.id,c.version) r
-                LEFT JOIN data.content_summaries cs ON cs.run_id=r.id AND r.processing_status='succeeded'
-            ) summary ON true
+            CROSS JOIN LATERAL data.summary_view(c.id,c.version) summary
+            LEFT JOIN data.content_summaries published ON published.run_id=summary.published_id
             LEFT JOIN LATERAL (
                 SELECT s.id AS source_id
                 FROM data.source_contents sc JOIN data.sources s ON s.id=sc.source_id
@@ -97,11 +95,12 @@ def read(content_id: UUID, actor: CurrentActor, version: int | None = None) -> d
         db.execute(
             f"""SELECT c.id,c.platform,c.author_name,v.version,CASE WHEN data.body_visible(c.source_id,c.id,v.version)
                        THEN v.snapshot ELSE jsonb_set(v.snapshot,'{{body_text}}',to_jsonb(''::text)) END AS snapshot,
-                       coalesce((SELECT r.processing_status FROM data.current_summary_run(c.id,v.version) r),
-                           'unprocessed') AS summary_status,
+                       summary.processing_status AS summary_status,summary.stage AS summary_stage,
+                       summary.coverage AS summary_coverage,summary.generation_status AS summary_generation_status,
                        data.listen_status(c.id,v.version,%s,%s) AS listen
                 FROM data.contents c
                 JOIN data.content_versions v ON v.content_id=c.id AND v.version=coalesce(%s,c.version)
+                CROSS JOIN LATERAL data.summary_view(c.id,v.version) summary
                 WHERE c.id=%s AND c.status='active' AND {VISIBILITY}""",
             (MODEL, list(VOICES), version, str(content_id), actor.org_id, actor.user_id),
         )

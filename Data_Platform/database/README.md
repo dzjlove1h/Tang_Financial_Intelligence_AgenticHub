@@ -33,4 +33,7 @@
 | 024 | [语音播报格式与讲稿有效性校验](migrations/024_speech_narration.sql) | `listen-narration` |
 | 025 | [版本媒体分类、摘要输入哈希及朗读状态](migrations/025_listen_media_summary.sql) | `listen-media` |
 | 026 | [后台预生成与点播优先级](migrations/026_listen_preparation.sql) | `listen-media` |
+| 027 | [版本摘要、发布结果与幂等重跑](migrations/027_deepseek_summary.sql) | `summary-deepseek` |
+| 028 | [视频分段恢复与重试](migrations/028_video_transcript_segments.sql) | `tests/check_summary_video.py` |
+| 029 | [摘要统一使用 DeepSeek 及来源专用授权](migrations/029_deepseek_summary_only.sql) | `summary`、`summary-deepseek` |
 | 030 | [公众号采集器配置、任务版本和逐次质量记录](migrations/030_wechat_collectors.sql) | `tests.check_collectors` 核验版本选择、重试和监测字段 |
