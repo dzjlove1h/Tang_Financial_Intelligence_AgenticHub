@@ -52,3 +52,14 @@ docker compose exec -T api python -m app.operator reconcile-charge --attempt-id 
 账单确认保留原单位价格、请求状态和耗时，金额为零会释放预留。相同依据及金额可安全重放；不同金额、不同依据或币种不匹配时返回错误。若供应商收费高于预留，按实录入，后续请求按剩余预算判断。usage 中 spent 表示总占用，confirmed_cost 与 reserved_cost 分别列出已知费用及待确认金额。
 
 2026-12-08，仅执行 011 的 budget、billing 增量用例。使用本地样例验证超时保留额度、免收释放、预留 2 元确认 0.75 元、重复确认、拒绝冲突、迟到的响应保留已对账金额，以及私有来源费用隔离。真实供应商账单待验。
+
+### 每日金额预算
+
+limits 的 --daily-calls 控制每日调用次数，--daily-budget 控制 UTC 自然日的费用，--monthly-budget 控制月费用。平台和 Provider 两层都能设置。已有配置的 daily_budget 为空，继续沿用原月预算及调用次数。省略 --daily-budget 会保留已设日金额；--clear-daily-budget 移除单独的日金额限制。
+
+```powershell
+docker compose exec -T api python -m app.operator limits provider manual-x --daily-calls 1000 --daily-budget 0 --monthly-budget 0
+docker compose exec -T api python -m app.operator usage
+```
+
+usage 的 daily_spent 和 platform_daily_spent 分别显示今日 Provider 与平台的总占用，包含待确认预留。按原请求时间归入相应 UTC 自然日。上例为零费用配置。

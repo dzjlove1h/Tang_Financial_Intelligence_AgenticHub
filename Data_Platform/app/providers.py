@@ -36,9 +36,9 @@ class ProviderUnavailable(ValueError):
 def reserve(cursor, provider_id: str, endpoint: str, source_ref: str, attempt_id: UUID) -> None:
     """Reserve the declared maximum unit cost under both budget locks."""
     cursor.execute(
-        """SELECT p.enabled, p.daily_calls, p.monthly_budget, p.platform,
+        """SELECT p.enabled, p.daily_calls, p.monthly_budget, p.daily_budget, p.platform,
                   l.daily_calls AS platform_calls, l.monthly_budget AS platform_budget,
-                  l.currency, e.unit_cost
+                  l.daily_budget AS platform_daily_budget, l.currency, e.unit_cost
              FROM data.providers p JOIN data.platform_limits l USING (platform)
              JOIN data.provider_endpoints e ON e.provider_id=p.id
             WHERE p.id=%s AND e.endpoint=%s FOR UPDATE OF l,p""",
@@ -51,11 +51,14 @@ def reserve(cursor, provider_id: str, endpoint: str, source_ref: str, attempt_id
         """SELECT count(*) FILTER (WHERE u.request_time >= date_trunc('day', now(), 'UTC')) AS calls,
                   count(*) FILTER (WHERE u.provider_id=%s AND
                       u.request_time >= date_trunc('day', now(), 'UTC')) AS provider_calls,
+                  coalesce(sum(total_cost) FILTER (WHERE u.request_time >= date_trunc('day', now(), 'UTC')),0) AS day_cost,
+                  coalesce(sum(total_cost) FILTER (WHERE u.provider_id=%s AND
+                       u.request_time >= date_trunc('day', now(), 'UTC')),0) AS provider_day_cost,
                   coalesce(sum(total_cost),0) AS cost,
                   coalesce(sum(total_cost) FILTER (WHERE u.provider_id=%s),0) AS provider_cost
              FROM data.provider_usage_records u JOIN data.providers p ON p.id=u.provider_id
             WHERE p.platform=%s AND u.request_time >= date_trunc('month',now(), 'UTC')""",
-        (provider_id, provider_id, policy["platform"]),
+        (provider_id, provider_id, provider_id, policy["platform"]),
     )
     usage = cursor.fetchone()
     price = policy["unit_cost"]
@@ -64,6 +67,13 @@ def reserve(cursor, provider_id: str, endpoint: str, source_ref: str, attempt_id
         or usage["provider_calls"] >= policy["daily_calls"]
     ):
         raise ProviderUnavailable("Daily call limit reached")
+    if (
+        policy["platform_daily_budget"] is not None
+        and usage["day_cost"] + price > policy["platform_daily_budget"]
+        or policy["daily_budget"] is not None
+        and usage["provider_day_cost"] + price > policy["daily_budget"]
+    ):
+        raise ProviderUnavailable("Daily monetary budget exhausted")
     if (
         usage["cost"] + price > policy["platform_budget"]
         or usage["provider_cost"] + price > policy["monthly_budget"]
@@ -169,29 +179,42 @@ def import_manual(cursor, item: ManualInput, attempt_id: UUID) -> str:
 
 
 def configure_limits(
-    cursor, kind: str, name: str, calls: int, budget: Decimal, enabled: bool | None
+    cursor,
+    kind: str,
+    name: str,
+    calls: int,
+    budget: Decimal,
+    enabled: bool | None,
+    *,
+    daily_budget: Decimal | None = None,
+    clear_daily_budget: bool = False,
 ) -> dict:
     """Apply operating limits to an already registered capability inside one transaction."""
-    if (
-        calls < 0
-        or calls > 2147483647
-        or not budget.is_finite()
-        or not 0 <= budget < 10_000_000_000
-    ):
-        raise ValueError("Supply non-negative daily calls and a finite monthly budget")
-    if budget != budget.quantize(Decimal("0.000001")):
-        raise ValueError("Budget supports up to six decimal places")
+    if not 0 <= calls <= 2147483647:
+        raise ValueError("Daily call limit must fit a non-negative integer")
+    for amount in (budget, daily_budget):
+        if amount is not None and (
+            not amount.is_finite()
+            or not 0 <= amount < 10_000_000_000
+            or amount != amount.quantize(Decimal("0.000001"))
+        ):
+            raise ValueError("Budget must be non-negative with at most six decimal places")
+    if clear_daily_budget and daily_budget is not None:
+        raise ValueError("Choose a daily budget or clear it")
+    update_day = clear_daily_budget or daily_budget is not None
     if kind == "platform" and enabled is None:
         cursor.execute(
-            """UPDATE data.platform_limits SET daily_calls=%s, monthly_budget=%s WHERE platform=%s
-                          RETURNING platform, daily_calls, monthly_budget, currency""",
-            (calls, budget, name),
+            """UPDATE data.platform_limits SET daily_calls=%s, monthly_budget=%s,
+                      daily_budget=CASE WHEN %s THEN %s ELSE daily_budget END WHERE platform=%s
+                      RETURNING platform, daily_calls, monthly_budget, daily_budget, currency""",
+            (calls, budget, update_day, daily_budget, name),
         )
     elif kind == "provider":
         cursor.execute(
-            """UPDATE data.providers SET daily_calls=%s, monthly_budget=%s, enabled=coalesce(%s,enabled)
-                          WHERE id=%s RETURNING id, daily_calls, monthly_budget, enabled""",
-            (calls, budget, enabled, name),
+            """UPDATE data.providers SET daily_calls=%s, monthly_budget=%s, enabled=coalesce(%s,enabled),
+                      daily_budget=CASE WHEN %s THEN %s ELSE daily_budget END
+                      WHERE id=%s RETURNING id, daily_calls, monthly_budget, daily_budget, enabled""",
+            (calls, budget, enabled, update_day, daily_budget, name),
         )
     else:
         raise ValueError("Only a provider can be enabled or disabled")

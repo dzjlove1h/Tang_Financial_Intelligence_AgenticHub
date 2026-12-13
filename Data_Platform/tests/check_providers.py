@@ -107,6 +107,31 @@ try:
         expect_unavailable(cursor, "manual-x")
         assert budget_status(Decimal("8"), Decimal("10")) == "warning"
         assert budget_status(Decimal("10"), Decimal("10")) == "exhausted"
+        configure_limits(
+            cursor, "provider", "manual-x", 1000, Decimal("100"), True, daily_budget=Decimal("0")
+        )
+        configure_limits(cursor, "platform", "x", 1000, Decimal("100"), None)
+        expect_unavailable(cursor, "manual-x")
+        preserved = configure_limits(cursor, "provider", "manual-x", 1001, Decimal("100"), True)
+        assert preserved["daily_budget"] == 0
+        configure_limits(
+            cursor, "provider", "manual-x", 1000, Decimal("100"), True, clear_daily_budget=True
+        )
+        configure_limits(
+            cursor, "platform", "x", 1000, Decimal("100"), None, daily_budget=Decimal("1")
+        )
+        expect_unavailable(cursor, "manual-x")
+        cursor.execute("""UPDATE data.provider_usage_records SET request_time=date_trunc('day',now(),'UTC') - interval '1 second'
+                          WHERE provider_id='manual-x'""")
+        today = uuid4()
+        reserve(cursor, "manual-x", "manual_import", "sample", today)
+        expect_unavailable(cursor, "manual-x")
+        settle(cursor, today, "denied", False, 1)
+        reserve(cursor, "manual-x", "manual_import", "sample", uuid4())
+        configure_limits(
+            cursor, "platform", "x", 1000, Decimal("100"), None, clear_daily_budget=True
+        )
+        reserve(cursor, "manual-x", "manual_import", "sample", uuid4())
         raise RollbackSample
 except RollbackSample:
     print(

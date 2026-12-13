@@ -23,6 +23,13 @@ def main() -> None:
     limits.add_argument("name")
     limits.add_argument("--daily-calls", type=int, required=True)
     limits.add_argument("--monthly-budget", type=Decimal, required=True)
+    daily = limits.add_mutually_exclusive_group()
+    daily.add_argument(
+        "--daily-budget", type=Decimal, help="UTC daily spending cap in the platform currency"
+    )
+    daily.add_argument(
+        "--clear-daily-budget", action="store_true", help="Remove the separate daily spending cap"
+    )
     limits.add_argument("--enabled", action=argparse.BooleanOptionalAction)
     statement = commands.add_parser(
         "reconcile-charge", help="Confirm one request charge from a provider statement"
@@ -52,20 +59,24 @@ def main() -> None:
                     args.daily_calls,
                     args.monthly_budget,
                     args.enabled,
+                    daily_budget=args.daily_budget,
+                    clear_daily_budget=args.clear_daily_budget,
                 )
             except ValueError as error:
                 parser.error(str(error))
         else:
             cursor.execute(
                 """WITH usage AS (
-                    SELECT p.id,p.platform,p.enabled,p.monthly_budget,
+                    SELECT p.id,p.platform,p.enabled,p.monthly_budget,p.daily_budget,
+                           coalesce(sum(u.total_cost) FILTER (WHERE u.request_time >= date_trunc('day',now(),'UTC')),0) AS daily_spent,
                            count(u.attempt_id) AS calls,coalesce(sum(u.total_cost),0) AS spent,
                            coalesce(sum(u.total_cost) FILTER (WHERE u.is_billable IS NULL),0) AS reserved_cost,
                            coalesce(sum(u.total_cost) FILTER (WHERE u.is_billable IS NOT NULL),0) AS confirmed_cost
                       FROM data.providers p LEFT JOIN data.provider_usage_records u
                         ON u.provider_id=p.id AND u.request_time>=date_trunc('month',now(),'UTC')
                      GROUP BY p.id
-                ) SELECT u.*,l.currency,l.monthly_budget AS platform_budget,
+                ) SELECT u.*,l.currency,l.monthly_budget AS platform_budget,l.daily_budget AS platform_daily_budget,
+                         sum(u.daily_spent) OVER (PARTITION BY u.platform) AS platform_daily_spent,
                          sum(u.spent) OVER (PARTITION BY u.platform) AS platform_spent
                     FROM usage u JOIN data.platform_limits l USING(platform) ORDER BY u.id"""
             )

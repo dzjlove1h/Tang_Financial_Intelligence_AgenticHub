@@ -16,19 +16,24 @@ function Reconcile($amount,$currency,$ref,[switch]$Reject) {
     if ($LASTEXITCODE) {throw 'Statement confirmation failed'}
     return ($output|ConvertFrom-Json)
 }
-$before=Read-Cost
-if ([decimal]$before.reserved_cost -ne 2 -or [decimal]$before.confirmed_cost -ne 0 -or $before.awaiting_settlement -ne 1) {throw 'Pending charge reported as confirmed'}
-Reconcile 0.75 USD fixture -Reject
-$first=Reconcile 0.75 CNY fixture
-$second=Reconcile 0.75 CNY fixture
-if ($first.replayed -or !$second.replayed) {throw 'Confirmation replay mismatch'}
-Reconcile 1 CNY fixture -Reject
-Reconcile 0.75 CNY other -Reject
-$after=Read-Cost
-if ($after.calls -ne 1 -or [decimal]$after.cost -ne 0.75 -or [decimal]$after.reserved_cost -ne 0 -or [decimal]$after.confirmed_cost -ne 0.75 -or $after.awaiting_settlement -ne 0) {throw 'Final charge mismatch'}
-if ((Request GET monitoring $other).costs.Count -ne 0) {throw 'Charges leaked across private sources'}
-$usage=docker compose exec -T api python -m app.operator usage
-if ($LASTEXITCODE) {throw 'Usage report failed'}
-$row=($usage|ConvertFrom-Json)|Where-Object id -eq 'manual-x'
-if ([decimal]$row.spent -ne 0.75 -or [decimal]$row.reserved_cost -ne 0 -or [decimal]$row.confirmed_cost -ne 0.75) {throw 'CLI and monitoring disagree'}
+try {
+    $before=Read-Cost
+    if ([decimal]$before.reserved_cost -ne 2 -or [decimal]$before.confirmed_cost -ne 0 -or $before.awaiting_settlement -ne 1) {throw 'Pending charge reported as confirmed'}
+    Reconcile 0.75 USD fixture -Reject
+    $first=Reconcile 0.75 CNY fixture
+    $second=Reconcile 0.75 CNY fixture
+    if ($first.replayed -or !$second.replayed) {throw 'Confirmation replay mismatch'}
+    Reconcile 1 CNY fixture -Reject
+    Reconcile 0.75 CNY other -Reject
+    $after=Read-Cost
+    if ($after.calls -ne 1 -or [decimal]$after.cost -ne 0.75 -or [decimal]$after.reserved_cost -ne 0 -or [decimal]$after.confirmed_cost -ne 0.75 -or $after.awaiting_settlement -ne 0) {throw 'Final charge mismatch'}
+    if ((Request GET monitoring $other).costs.Count -ne 0) {throw 'Charges leaked across private sources'}
+    $usage=docker compose exec -T api python -m app.operator usage
+    if ($LASTEXITCODE) {throw 'Usage report failed'}
+    $row=($usage|ConvertFrom-Json)|Where-Object id -eq 'manual-x'
+    if ([decimal]$row.spent -ne 0.75 -or [decimal]$row.reserved_cost -ne 0 -or [decimal]$row.confirmed_cost -ne 0.75) {throw 'CLI and monitoring disagree'}
+} finally {
+    docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d platform -c "DELETE FROM data.provider_usage_records WHERE attempt_id='$attempt' AND source_ref='$source'" | Out-Null
+    if ($LASTEXITCODE) {throw 'Could not remove synthetic statement fixture'}
+}
 Write-Output 'PASS outstanding reservations, statement confirmation and replay, currency conflicts and scoped cost reporting'
