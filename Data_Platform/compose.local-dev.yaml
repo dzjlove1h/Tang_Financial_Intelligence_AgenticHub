@@ -1,0 +1,6 @@
+# Opt in on the loopback-published API only. Do not add this overlay to remote deployments.
+services:
+  api:
+    environment:
+      DP_LOCAL_DEV_MEMBER: ${DP_LOCAL_DEV_MEMBER:?set organization UUID/member UUID}
+      DP_LOCAL_DEV_GATEWAY: ${DP_LOCAL_DEV_GATEWAY:-}

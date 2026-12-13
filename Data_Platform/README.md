@@ -74,6 +74,8 @@ docker compose up -d --wait
 
 API 仅监听本机，默认健康检查为 [GET /health](http://127.0.0.1:18761/health)。数据库仅在 Compose 网络内开放，密码在被 Git 忽略的本地 .env 中。使用 docker compose down 停止服务并保留命名卷。
 
+本机联调可选用[免登录开发模式](docs/012-信息源权限.md#本机免登录开发模式)。单独加载 `compose.local-dev.yaml` 后，工作台和本机 API 可以直接使用指定成员的关注列表。默认部署继续验证成员令牌。
+
 ## 调度四个平台的本地采集
 
 启动 Compose 并应用迁移后，在 `Data_Platform` 目录运行 `.\.venv\Scripts\python.exe -m scripts.run_collectors`。由组织管理员开启对应平台，再设置来源的采集频率或手动提交任务。关闭平台会暂停派发该组织的新任务和重试。在已登录 Windows 微信的桌面运行公众号 worker，小红书 worker 使用本地注入的 `DP_XHS_COOKIE`。所有设置、运行历史和失败尝试都可通过 API 查询。[接口、重试和运行说明](docs/016-任务恢复.md#平台采集任务)
