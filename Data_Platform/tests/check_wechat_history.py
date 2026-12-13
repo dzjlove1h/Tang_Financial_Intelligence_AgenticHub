@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.wechat_articles import archive_page, rss_articles
+from scripts.wechat_reprints import reprint_article
 from scripts.x_public_io import PublicIndex
 
 FEED = "https://example.org/wechat.xml"
@@ -12,6 +13,31 @@ LINK = "https://mp.weixin.qq.com/s?__biz=ABC&mid=42&idx=1"
 
 
 class WechatHistoryTests(unittest.TestCase):
+    def test_legacy_rss_does_not_turn_title_into_body(self):
+        xml = """<rss xmlns:c="http://purl.org/rss/1.0/modules/content/"><channel>
+        <title>A | wechat-feeds</title><item><link>https://mp.weixin.qq.com/s/post</link>
+        <title>Index title</title><c:encoded>Index title</c:encoded></item></channel></rss>"""
+        self.assertEqual(rss_articles(xml, "A")[0]["public_text"], "")
+        with self.assertRaisesRegex(ValueError, "account_mismatch"):
+            rss_articles(xml, "AA")
+
+    def test_reprint_requires_header_attribution_and_scopes_body(self):
+        page = (
+            '<h1>Report</h1>来源： <a href="https://mp.weixin.qq.com/s/post"> A 原文链接 </a>'
+            '<div id="news-content"><div>story</div><p>paragraph</p></div><p>unrelated</p>'
+        )
+        url = "https://www.meltoday.com/content-123"
+        row = reprint_article(page, url, "A")
+        self.assertEqual(row["article_id"], "post")
+        self.assertEqual(row["text_provenance"], "attributed_reprint")
+        self.assertIsNone(row["published_at"])
+        self.assertIn("paragraph", row["public_text"])
+        self.assertNotIn("unrelated", row["public_text"])
+        with self.assertRaisesRegex(ValueError, "account_mismatch"):
+            reprint_article(page, url, "B")
+        with self.assertRaisesRegex(ValueError, "missing_wechat_original"):
+            reprint_article(page.replace("mp.weixin.qq.com", "example.com"), url, "A")
+
     def test_legacy_archive_uses_labeled_original_and_ignores_cited_posts(self):
         feed = "http://feedmaker.kindle4rss.com/feeds/example.weixin.xml"
         entry = {

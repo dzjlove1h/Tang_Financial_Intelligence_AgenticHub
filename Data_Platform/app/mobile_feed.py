@@ -56,6 +56,7 @@ def list_contents(
                )
                SELECT p.id, p.platform, p.title, p.version, p.source_url, p.author_name,
                       p.published_at, p.collected_at, p.display_time,
+                      v.snapshot->>'published_precision' AS published_precision,
                       CASE WHEN v.body_erased_at IS NULL AND data.body_visible(p.source_id,p.id,p.version)
                            THEN left(v.snapshot->>'body_text',280) END AS body_preview
                FROM page p JOIN data.content_versions v ON v.content_id=p.id AND v.version=p.version
@@ -77,6 +78,7 @@ def read_content(content_id: UUID) -> dict:
             """SELECT c.id, c.platform, c.title, c.version, c.source_url, c.author_name,
                       c.published_at, c.collected_at,
                       coalesce(c.published_at,c.collected_at) AS display_time,
+                      v.snapshot->>'published_precision' AS published_precision,
                       CASE WHEN v.body_erased_at IS NULL AND data.body_visible(c.source_id,c.id,c.version)
                            THEN v.snapshot->>'body_text' END AS body_text
                FROM data.contents c JOIN data.content_versions v ON v.content_id=c.id AND v.version=c.version

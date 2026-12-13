@@ -32,8 +32,10 @@ WM_LBUTTONDOWN = 0x0201
 WM_LBUTTONUP = 0x0202
 MK_LBUTTON = 1
 ACCOUNT_DESCRIPTION = re.compile(r"\s+(?:账号描述|帐号描述)\s*[：:]")
+OTHER_SEARCH_RESULT = re.compile(r"\s+(?:小程序|视频号)$")
 CARD_DATE = re.compile(r"^(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日(?:\s|$)")
 ARTICLE_DATE = re.compile(r"\d{4}年\d{1,2}月\d{1,2}日(?:\s+\d{1,2}:\d{2})?")
+ARTICLE_TIME = re.compile(r"\d{4}年\d{1,2}月\d{1,2}日\s+\d{1,2}:\d{2}")
 PUBLIC_LINK_KEYS = {"__biz", "mid", "idx", "sn"}
 
 
@@ -56,6 +58,10 @@ def public_article_url(value):
 
 def normalized_text(value):
     return re.sub(r"[\s\u200b\u200c\u200d\ufeff]+", "", unicodedata.normalize("NFKC", value))
+
+
+def card_title(label):
+    return re.sub(r"\s+(?:阅读|赞)\s+.*$", "", label).strip()
 
 
 def published_day(label):
@@ -292,9 +298,11 @@ class WeixinAutomation:
         from System.Diagnostics import Process
         from System.Runtime.InteropServices import ExternalException
         from System.Threading import AbandonedMutexException, Mutex
+        from System.Windows.Automation.Text import TextPatternRangeEndpoint
         from System.Windows.Forms import Clipboard
 
         self.ui = automation
+        self.text_endpoints = TextPatternRangeEndpoint
         self.element = automation.AutomationElement
         self.types = automation.ControlType
         self.array = Array[automation.Condition]
@@ -501,7 +509,9 @@ class WeixinAutomation:
 
     def account_cards(self, document):
         cards = [(button, button.Current.Name or "") for button in self.elements(document, self.types.Button)]
-        return [(button, label) for button, label in cards if ACCOUNT_DESCRIPTION.search(label)]
+        return [(button, label) for button, label in cards
+                if (description := ACCOUNT_DESCRIPTION.search(label))
+                and not OTHER_SEARCH_RESULT.search(label[:description.start()])]
 
     def submit_search(self, handle, window, field, query):
         if self.win.no_mouse:
@@ -529,8 +539,20 @@ class WeixinAutomation:
             raise RuntimeError("微信窗口没有保持在前台。")
         self.win.enter_query(query)
 
-    def search(self, query):
+    def matching_account_cards(self, page, query):
+        cards = self.account_cards(page)
+        prefix = query.casefold()
+        return cards if any(label.casefold() == prefix or label.casefold().startswith(prefix + " ")
+                            for _, label in cards) else []
+
+    def search(self, query, *, reuse_exact=False):
         handle, window = self.weixin_window()
+        if reuse_exact:
+            current = self.find_page(window, SEARCH_PAGE)
+            if current is not None:
+                cards = self.matching_account_cards(current, query)
+                if cards:
+                    return handle, cards
         self.open_search(handle, window)
 
         def account_category():
@@ -557,6 +579,13 @@ class WeixinAutomation:
 
         def results():
             page = self.find_page(window, SEARCH_PAGE, type="51", query=query)
+            if page is None and time.monotonic() - sent >= 2.5:
+                # WeChat may return official-account cards on the general results page.
+                general = self.find_page(window, SEARCH_PAGE, type="0", query=query)
+                if general is not None:
+                    cards = self.matching_account_cards(general, query)
+                    if cards:
+                        return handle, cards
             if page is None:
                 return None
             cards = self.account_cards(page)
@@ -569,16 +598,19 @@ class WeixinAutomation:
 
         return self.wait(results, "公众号搜索结果没有加载完成。")
 
-    def newest_card(self, profile):
+    def newest_card(self, profile, article_title=None):
         properties = self.element.ControlTypeProperty
         condition = self.ui.OrCondition(self.condition((properties, self.types.Text)),
                                         self.condition((properties, self.types.Button)))
         current_day, best = None, None
+        wanted = normalized_text(article_title) if article_title else None
         for item in profile.FindAll(self.scope.Descendants, condition):
             label = (item.Current.Name or "").strip()
             if item.Current.ControlType == self.types.Text:
                 current_day = published_day(label) or current_day
             elif current_day and item.Current.IsEnabled and label and label not in ("更多", "查看更多", "查看全部"):
+                if wanted is not None and normalized_text(card_title(label)) != wanted:
+                    continue
                 if best is None or current_day > best[1]:
                     best = item, current_day
         return best
@@ -617,15 +649,56 @@ class WeixinAutomation:
         return "\n".join(item.Current.Name for item in self.elements(body, self.types.Text)
                          if (item.Current.Name or "").strip()) or None
 
-    def latest(self, query, subject):
+    def article_publication(self, document, *, with_time):
+        matcher = ARTICLE_TIME if with_time else ARTICLE_DATE
+        for control_id in ("publish_time", "meta_content"):
+            header = self.find(document, self.element.AutomationIdProperty, control_id, visible=False)
+            if header is None:
+                continue
+            names = [unicodedata.normalize("NFKC", item.Current.Name or "").strip()
+                     for item in (header, *self.elements(header, self.types.Text))]
+            if control_id == "publish_time":
+                split_text = " ".join(dict.fromkeys(name for name in names if name))
+                precise = ARTICLE_TIME.match(split_text)
+                if precise and (precise.end() == len(split_text) or split_text[precise.end()].isspace()):
+                    return precise.group()
+            value = next((name for name in names if matcher.fullmatch(name)), None)
+            if value:
+                return value
+        if with_time:
+            header = self.article_header_text(document)
+            if header:
+                return next((match.group() for match in ARTICLE_TIME.finditer(header)
+                             if not header[match.end():match.end() + 1].isdigit()), None)
+        return None
+
+    def article_header_text(self, document):
+        title = self.find(document, self.element.AutomationIdProperty, "activity-name", visible=False)
+        body = self.find(document, self.element.AutomationIdProperty, "js_content", visible=False)
+        if title is None or body is None:
+            return None
+        pattern = self.pattern(document, self.ui.TextPattern.Pattern)
+        if pattern is None:
+            return None
+        start = pattern.RangeFromChild(title)
+        end = pattern.RangeFromChild(body)
+        points = self.text_endpoints
+        if start is None or end is None or start.CompareEndpoints(points.End, end, points.Start) > 0:
+            return None
+        header = start.Clone()
+        header.MoveEndpointByRange(points.End, end, points.Start)
+        header.MoveEndpointByRange(points.Start, start, points.End)
+        return unicodedata.normalize("NFKC", header.GetText(1024))
+
+    def latest(self, query, subject, **selection):
         owned_tabs = []
         try:
-            return self.read_latest(query, subject, owned_tabs)
+            return self.read_latest(query, subject, owned_tabs, **selection)
         finally:
             self.close_tabs(owned_tabs)
 
-    def read_latest(self, query, subject, owned_tabs):
-        search_host, cards = self.search(query)
+    def read_latest(self, query, subject, owned_tabs, *, article_title=None, expected_url=None):
+        search_host, cards = self.search(query, reuse_exact=True)
         prefix = query.casefold()
         matches = [
             button
@@ -652,9 +725,10 @@ class WeixinAutomation:
             self.win.activate(profile_host)
         self.click(articles, profile_host)
         newest, card_day = self.wait(
-            lambda: self.newest_card(profile), "没有读取到带发布日期的文章卡片。"
+            lambda: self.newest_card(profile, article_title),
+            "没有读取到匹配的历史文章卡片。" if article_title else "没有读取到带发布日期的文章卡片。",
         )
-        expected = re.sub(r"\s+(?:阅读|赞)\s+.*$", "", newest.Current.Name).strip()
+        expected = card_title(newest.Current.Name)
         normalized_title = normalized_text(expected)
         normalized_account = normalized_text(query).casefold()
         before = {
@@ -713,19 +787,15 @@ class WeixinAutomation:
         )
         url = public_article_url(self.value(content))
         try:
-            if (not self.win.no_mouse or not url) and self.win.foreground() == host:
+            if (not self.win.no_mouse or not url or (expected_url and url != expected_url)
+                ) and self.win.foreground() == host:
                 url = self.copy_link(host) or url
         except (RuntimeError, *self.ui_errors):
             pass
         text = self.wait(lambda: self.article_text(content), seconds=5)
-        published = next(
-            (
-                name.strip()
-                for name in (item.Current.Name for item in self.elements(content, self.types.Text))
-                if name and ARTICLE_DATE.fullmatch(name.strip())
-            ),
-            None,
-        )
+        published = self.wait(lambda: self.article_publication(content, with_time=True), seconds=3)
+        if not published:
+            published = self.article_publication(content, with_time=False)
         url = url or public_article_url(self.value(content))
         if not url and not text:
             raise RuntimeError("文章已打开，但未读取到链接或正文。")
@@ -848,6 +918,8 @@ def parse_args(argv):
     latest = commands.add_parser("latest", help="取最新文章并关闭微信页签")
     latest.add_argument("account", metavar="公众号名")
     latest.add_argument("subject", nargs="?", default="", metavar="认证主体")
+    latest.add_argument("--article-title", help="只读取公众号主页上指定标题的文章")
+    latest.add_argument("--expected-url", type=public_article_url, help="用于优先取得与存档一致的原文链接")
     for command in (search, latest):
         command.add_argument("--no-mouse", action="store_true", help="不移动鼠标或发送全局键鼠输入")
     args = parser.parse_args(argv)
@@ -875,7 +947,8 @@ def main(argv=None):
                 _, cards = automation.search(args.account)
                 result = [label for _, label in cards]
             else:
-                result = automation.latest(args.account, args.subject.strip())
+                result = automation.latest(args.account, args.subject.strip(),
+                                           article_title=args.article_title, expected_url=args.expected_url)
         print(json.dumps(result, ensure_ascii=False))
         return 0
     except ImportError:

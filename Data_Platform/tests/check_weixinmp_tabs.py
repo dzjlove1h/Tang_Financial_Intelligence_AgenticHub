@@ -18,6 +18,58 @@ class UiError(RuntimeError):
     pass
 
 
+class PublicationHeaderTest(unittest.TestCase):
+    def test_reads_the_time_between_title_and_body_without_a_named_time_control(self):
+        automation = WeixinAutomation.__new__(WeixinAutomation)
+        automation.element = SimpleNamespace(AutomationIdProperty="id")
+        automation.ui = SimpleNamespace(TextPattern=SimpleNamespace(Pattern="text"))
+        automation.text_endpoints = SimpleNamespace(Start="start", End="end")
+        title, body, document = object(), object(), object()
+        header = Mock()
+        header.GetText.return_value = "数字生命卡兹克\n2026年12月9日 08:04\n北京"
+        start, end = Mock(), Mock()
+        start.Clone.return_value = header
+        start.CompareEndpoints.return_value = -1
+        text_pattern = Mock()
+        text_pattern.RangeFromChild.side_effect = [start, end]
+        automation.find = lambda doc, key, value, **_: {
+            "activity-name": title,
+            "js_content": body,
+        }.get(value)
+        automation.pattern = Mock(return_value=text_pattern)
+
+        self.assertEqual(
+            automation.article_publication(document, with_time=True), "2026年12月9日 08:04"
+        )
+        self.assertEqual(
+            header.MoveEndpointByRange.call_args_list,
+            [
+                call("end", end, "start"),
+                call("start", start, "end"),
+            ],
+        )
+
+    def test_exact_time_comes_from_the_header_even_if_the_day_appears_first(self):
+        automation = WeixinAutomation.__new__(WeixinAutomation)
+        automation.element = SimpleNamespace(AutomationIdProperty="id")
+        automation.types = SimpleNamespace(Text="text")
+        day = SimpleNamespace(Current=SimpleNamespace(Name="2026年12月9日"))
+        minute = SimpleNamespace(Current=SimpleNamespace(Name="12:09"))
+        location = SimpleNamespace(Current=SimpleNamespace(Name="北京"))
+        automation.find = Mock(
+            side_effect=lambda doc, key, value, **options: day if value == "publish_time" else None
+        )
+        automation.elements = Mock(return_value=[day, minute, location])
+
+        document = object()
+        self.assertEqual(
+            automation.article_publication(document, with_time=True), "2026年12月9日 12:09"
+        )
+        automation.elements.return_value = []
+        self.assertIsNone(automation.article_publication(document, with_time=True))
+        self.assertEqual(automation.article_publication(document, with_time=False), "2026年12月9日")
+
+
 class TabCleanupTest(unittest.TestCase):
     def setUp(self):
         self.automation = WeixinAutomation.__new__(WeixinAutomation)

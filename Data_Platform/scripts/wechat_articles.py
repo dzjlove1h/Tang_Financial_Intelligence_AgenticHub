@@ -105,7 +105,9 @@ def rss_articles(xml: str, name: str) -> list:
     channel = ET.fromstring(xml).find("channel")
     if channel is None:
         raise ValueError("invalid_rss_channel")
-    check_name(channel.findtext("title", ""), name)
+    channel_title = channel.findtext("title", "")
+    legacy_index = channel_title.endswith(" | wechat-feeds")
+    check_name(channel_title.removesuffix(" | wechat-feeds"), name)
     articles = []
     for item in channel.findall("item"):
         date = item.findtext("pubDate")
@@ -118,12 +120,16 @@ def rss_articles(xml: str, name: str) -> list:
                 attachments.append(("cover", url))
             elif tag in {"enclosure", "content"} and mime.startswith(("image", "video")):
                 attachments.append(("video" if mime.startswith("video") else "image", url))
+        title = item.findtext("title", "")
+        body = item.findtext(CONTENT, "")
+        if legacy_index and plain(body).strip() == plain(title).strip():
+            body = ""
         articles.append(
             normalize(
                 name,
                 item.findtext("link", ""),
-                item.findtext("title", ""),
-                item.findtext(CONTENT, ""),
+                title,
+                body,
                 item.findtext("description", ""),
                 parsedate_to_datetime(date).astimezone(UTC).isoformat() if date else None,
                 attachments,

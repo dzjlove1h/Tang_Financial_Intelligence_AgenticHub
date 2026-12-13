@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -21,6 +22,8 @@ def verify(folder: Path, account: str | None) -> dict:
     checks = []
     with database() as cur:
         for path in folder.glob("?" * 24 + ".json"):
+            if not re.fullmatch(r"[a-f0-9]{24}", path.stem):
+                continue
             state = json.loads(path.read_text("utf-8"))
             if account and state["account"] != account:
                 continue
