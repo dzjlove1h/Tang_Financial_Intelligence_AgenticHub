@@ -7,6 +7,7 @@
   <title>领宽科技 · 信息广场</title>
   <link rel="icon" href="/marks/tang-sail.svg">
   <link rel="stylesheet" href="/mobile/app.css">
+  <link rel="stylesheet" href="/mobile/flash.css">
   <script>
     try {
       const saved = JSON.parse(localStorage.getItem("lingkuan.mobile.appearance.v1") || "{}");
@@ -27,6 +28,16 @@
       </header>
       <nav class="channels bar" id="channels" aria-label="按来源平台筛选"></nav>
       <div class="feed" id="feed" aria-live="polite"></div>
+    </section>
+
+    <!-- 财经电报：财联社、金十数据快讯的只读时间线，实时推送 -->
+    <section class="page" id="page-flash" data-page="flash" aria-label="财经电报" hidden>
+      <header class="mast">
+        <span class="wordmark"><span class="brand-mark" aria-hidden="true"></span>领宽科技</span>
+        <button type="button" class="icon-btn theme-toggle" aria-label="切换主题"></button>
+      </header>
+      <nav class="channels bar" id="flash-tabs" aria-label="财经电报频道"></nav>
+      <div class="flash" id="flash"></div>
     </section>
 
     <!-- 企业广场：演示数据 -->
@@ -59,6 +70,10 @@
       <button type="button" data-go="feed" aria-current="page">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16M4 12h16M4 18.5h10"/></svg>
         <span>信息广场</span>
+      </button>
+      <button type="button" data-go="flash">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 3 5.5 13.5h6L10.5 21l8-10.5h-6z"/></svg>
+        <span>财经电报</span>
       </button>
       <button type="button" data-go="plaza">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V9l8-5 8 5v11M9 20v-6h6v6"/></svg>

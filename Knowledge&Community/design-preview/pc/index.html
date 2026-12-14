@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>领宽科技 · 信息广场 运营台（设计原型）</title>
+  <script>document.documentElement.dataset.theme = new URLSearchParams(location.search).get("theme") || localStorage.getItem("lk.pc.theme") || "light";</script>
+  <link rel="stylesheet" href="pc.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="rail" id="rail" aria-label="主导航"></aside>
+    <main class="view" id="view"></main>
+  </div>
+  <dialog id="dialog"></dialog>
+  <div class="tip" id="tip" hidden></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,47 @@
+/* 财经电报：只读快讯时间线。颜色、字号、间距沿用 app.css 的 token，深浅主题自动跟随。
+   重点快讯用 --danger 系强调色，并始终带「重点」文字标签，不只靠颜色区分。 */
+:root { --hot: var(--danger); --hot-soft: var(--danger-soft); --rail: var(--line-strong); }
+:root[data-theme="dark"] { --rail: #3a3f40; }
+/* 自行补偿阅读位置，关闭浏览器自带的滚动锚定，避免两次修正。 */
+html.flash-active, html.flash-active body { overflow-anchor: none; }
+
+.flash { position: relative; }
+.flash-status { display: flex; align-items: center; gap: 8px; min-height: 0; padding: 0 var(--right) 0 var(--left); font-size: 12px; color: var(--muted); }
+.flash-status:not(:empty) { min-height: 34px; padding-top: 4px; }
+.flash-status .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); flex: none; }
+.flash-status.live .dot { animation: flash-pulse 2.4s ease-in-out infinite; }
+.flash-status.ok { color: var(--ok); }
+.flash-status.warn { color: var(--warn); }
+.flash-status .spinner { width: 13px; height: 13px; border-width: 2px; border-top-color: var(--warn); }
+.flash-status .btn { margin-left: auto; min-height: 30px; }
+
+/* 时间线：左侧细轨 + 圆点，时间在上，正文在下 */
+.flash-list { padding-bottom: 4px; }
+.flash-list .day { top: calc(44px + var(--top)); }
+.flash-item { position: relative; padding: 10px var(--right) 14px calc(var(--left) + 18px); }
+.flash-item::before { content: ""; position: absolute; left: calc(var(--left) + 3px); top: 0; bottom: 0; border-left: 1px solid var(--rail); }
+.flash-item::after { content: ""; position: absolute; left: var(--left); top: 17px; width: 7px; height: 7px; border-radius: 50%; background: var(--paper); box-shadow: inset 0 0 0 1.5px var(--faint); }
+.day + .flash-item::before { top: 17px; }
+.flash-item.key::after { background: var(--hot); box-shadow: 0 0 0 3px var(--hot-soft); }
+
+.flash-meta { display: flex; align-items: center; gap: 8px; min-height: 22px; font-size: 12px; color: var(--muted); }
+.flash-meta time { font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: .01em; color: var(--ink); }
+.flash-item.key .flash-meta time { color: var(--hot); }
+.flash-src { flex: none; padding: 0 6px; line-height: 18px; border-radius: 4px; background: var(--sunk); color: var(--muted); font-size: 11px; }
+.flash-key { flex: none; padding: 0 6px; line-height: 18px; border-radius: 4px; background: var(--hot); color: var(--paper); font-size: 11px; font-weight: 650; letter-spacing: .08em; }
+[data-theme="dark"] .flash-key { color: #1d1615; }
+.flash-meta .source-link { margin-left: auto; min-height: 32px; margin-block: -6px; padding-left: 10px; font-size: 12.5px; }
+
+.flash-body { margin-top: 4px; font-size: 15px; line-height: 1.68; color: var(--body); white-space: pre-line; overflow-wrap: anywhere; }
+.flash-item.key .flash-body { color: var(--hot); font-weight: 550; }
+[data-theme="dark"] .flash-item.key .flash-body { font-weight: 500; }
+
+/* 新快讯提示：悬浮在频道栏下方，不推动正文 */
+.flash-new { position: fixed; z-index: 6; left: 50%; top: calc(44px + var(--top) + 10px); transform: translateX(-50%); display: inline-flex; align-items: center; gap: 4px; min-height: 36px; padding: 0 14px 0 10px; border-radius: 18px; background: var(--accent); color: var(--accent-ink); font-size: 13px; font-weight: 650; box-shadow: var(--shadow); white-space: nowrap; animation: flash-in .22s ease-out; }
+.flash-new svg { width: 16px; height: 16px; stroke-width: 2.2; }
+.flash-new[hidden] { display: none; }
+
+@keyframes flash-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@keyframes flash-in { from { opacity: 0; transform: translate(-50%, -6px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@media (max-width: 359px) { .flash-body { font-size: 14.5px; } .flash-meta { gap: 6px; } }
+@media (prefers-reduced-motion: reduce) { .flash-status.live .dot, .flash-new { animation: none; } }

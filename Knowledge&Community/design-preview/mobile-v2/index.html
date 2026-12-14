@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#fbf9f5">
+  <title>领宽科技 · 新版移动端设计稿</title>
+  <link rel="icon" href="/marks/tang-sail.svg">
+  <link rel="stylesheet" href="/v2/app.css">
+  <script>
+    try {
+      const saved = JSON.parse(localStorage.getItem("lingkuan.mobile.appearance.v1") || "{}");
+      document.documentElement.dataset.theme = saved.theme === "dark" ? "dark" : "light";
+      const size = localStorage.getItem("lingkuan.mobile.reading-size.v2");
+      if (["0", "1", "2"].includes(size)) document.documentElement.dataset.readingSize = size;
+    } catch { document.documentElement.dataset.theme = "light"; }
+  </script>
+  <script type="module" src="/v2/app.mjs"></script>
+</head>
+<body>
+  <div class="app" id="app">
+    <!-- 信息广场：保留「领宽科技」字样，不再显示页面大标题；字样随页面滚走，频道栏吸顶 -->
+    <section class="page" id="page-feed" data-page="feed" aria-label="信息广场">
+      <header class="mast">
+        <span class="wordmark"><span class="brand-mark" aria-hidden="true"></span>领宽科技</span>
+        <button type="button" class="icon-btn theme-toggle" aria-label="切换主题"></button>
+      </header>
+      <nav class="channels bar" id="channels" aria-label="按来源平台筛选"></nav>
+      <div class="feed" id="feed" aria-live="polite"></div>
+    </section>
+
+    <!-- 企业广场：演示数据 -->
+    <section class="page" id="page-plaza" data-page="plaza" aria-label="企业广场" hidden>
+      <header class="mast">
+        <span class="wordmark"><span class="brand-mark" aria-hidden="true"></span>领宽科技</span>
+        <span class="demo-tag">演示数据</span>
+        <button type="button" class="icon-btn theme-toggle" aria-label="切换主题"></button>
+      </header>
+      <nav class="channels bar" id="plaza-tabs" aria-label="企业广场范围"></nav>
+      <div class="plaza" id="plaza"></div>
+    </section>
+
+    <!-- 我的：账号与权限本版暂缓，先放占位和阅读偏好 -->
+    <section class="page" id="page-me" data-page="me" aria-label="我的" hidden>
+      <header class="mast">
+        <span class="wordmark"><span class="brand-mark" aria-hidden="true"></span>领宽科技</span>
+        <button type="button" class="icon-btn theme-toggle" aria-label="切换主题"></button>
+      </header>
+      <div class="me" id="me"></div>
+    </section>
+
+    <!-- 文章详情：整页阅读，返回回到列表原位置 -->
+    <section class="page reader" id="page-article" data-page="article" aria-label="文章详情" hidden></section>
+
+    <!-- 迷你播放条：任何页面都能看到正在听什么，并一键暂停 -->
+    <div class="mini" id="mini" hidden></div>
+
+    <nav class="dock" id="dock" aria-label="主导航">
+      <button type="button" data-go="feed" aria-current="page">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16M4 12h16M4 18.5h10"/></svg>
+        <span>信息广场</span>
+      </button>
+      <button type="button" data-go="plaza">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V9l8-5 8 5v11M9 20v-6h6v6"/></svg>
+        <span>企业广场</span>
+      </button>
+      <button type="button" data-go="me">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20a7.5 7.5 0 0 1 15 0"/></svg>
+        <span>我的</span>
+      </button>
+    </nav>
+  </div>
+
+  <dialog class="sheet" id="summary-sheet" aria-label="AI 摘要"></dialog>
+  <dialog class="sheet player-sheet" id="player-sheet" aria-label="听文章"></dialog>
+  <dialog class="viewer" id="viewer" aria-label="查看图片"></dialog>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

@@ -1,7 +1,8 @@
-// 应用外壳：三个底部入口（信息广场 / 企业广场 / 我的）+ 整页文章详情 + 摘要抽屉 + 播放器。
+// 应用外壳：四个底部入口（信息广场 / 财经电报 / 企业广场 / 我的）+ 整页文章详情 + 摘要抽屉 + 播放器。
 // 用 hash 路由，系统返回键能从文章回到列表原位置。
 import { createReader } from "./article.mjs";
 import { createFeed } from "./feed.mjs";
+import { createFlash } from "./flash.mjs";
 import { createPlayer } from "./player.mjs";
 import { createMe } from "./me.mjs";
 import { createPlaza } from "./plaza.mjs";
@@ -11,7 +12,7 @@ import { createViewer } from "./viewer.mjs";
 
 const $ = (selector) => document.querySelector(selector);
 const app = $("#app");
-const pages = { feed: $("#page-feed"), plaza: $("#page-plaza"), me: $("#page-me"), article: $("#page-article") };
+const pages = { feed: $("#page-feed"), flash: $("#page-flash"), plaza: $("#page-plaza"), me: $("#page-me"), article: $("#page-article") };
 
 // 品牌字样滚出视口后，吸顶的频道栏补齐顶部安全区。
 const stuck = new IntersectionObserver((entries) => {
@@ -46,6 +47,7 @@ const viewer = (images, index, options) => imageViewer.open(images, index, optio
 
 // ── 模块 ──
 const feed = createFeed({ channels: $("#channels"), root: $("#feed"), onOpen: (item) => go(`#/a/${item.id}`, item) });
+const flash = createFlash({ tabs: $("#flash-tabs"), root: $("#flash") });
 const plaza = createPlaza({ tabs: $("#plaza-tabs"), root: $("#plaza"), onOpenStory: (story) => go(`#/demo/${story.id}`, story) });
 const me = createMe($("#me"));
 const summary = createSummary($("#summary-sheet"), {
@@ -96,7 +98,9 @@ function showPage(name) {
     tab = name;
     dock.querySelector("[aria-current]")?.removeAttribute("aria-current");
     dock.querySelector(`[data-go="${name}"]`).setAttribute("aria-current", "page");
-    requestAnimationFrame(() => window.scrollTo(0, scroll.get(name) || 0));
+    // 先取出要恢复的位置：隐藏旧页面引起的滚动事件可能在下一帧前到达，会把这里的记录改成 0。
+    const top = scroll.get(name) || 0;
+    requestAnimationFrame(() => window.scrollTo(0, top));
   }
   shown = name;
 }
@@ -107,6 +111,7 @@ function route(restoreScroll = 0) {
   const article = /^#\/a\/([0-9a-f-]{36})(?:\/v\/([1-9]\d{0,8}))?$/i.exec(hash);
   const demo = /^#\/demo\/([a-z]+)$/.exec(hash);
   if (article) {
+    flash.leave();
     showPage("article");
     reader.open(pending.get(hash) || feed.items().find((entry) => entry.id === article[1]) || { id: article[1] }, restoreScroll,
       article[2] ? Number(article[2]) : undefined);
@@ -115,7 +120,10 @@ function route(restoreScroll = 0) {
     reader.openDemo(pending.get(hash));
   } else {
     reader.close();
-    showPage(hash === "#/plaza" ? "plaza" : hash === "#/me" ? "me" : "feed");
+    const name = { "#/flash-news": "flash", "#/plaza": "plaza", "#/me": "me" }[hash] || "feed";
+    showPage(name);
+    // 财经电报只在页面可见时保持一个订阅，离开即关闭连接与请求。
+    if (name === "flash") flash.enter(); else flash.leave();
     if (hash === "#/plaza") plaza.start();
     if (hash === "#/me") me.render();
   }
@@ -133,10 +141,12 @@ dock.addEventListener("click", (event) => {
   const target = event.target.closest("[data-go]")?.dataset.go;
   if (!target) return;
   if (target === tab && shown === tab) {
-    if (target === "feed") feed.refresh(); else window.scrollTo({ top: 0, behavior: "smooth" });
+    if (target === "feed") feed.refresh();
+    else if (target === "flash") flash.jumpToLatest();
+    else window.scrollTo({ top: 0, behavior: "smooth" });
     return;
   }
-  go(target === "plaza" ? "#/plaza" : target === "me" ? "#/me" : "#/");
+  go({ flash: "#/flash-news", plaza: "#/plaza", me: "#/me" }[target] || "#/");
 });
 
 // 本机热更新：脚本改动后整页刷新，回到刚才的页面和阅读位置。

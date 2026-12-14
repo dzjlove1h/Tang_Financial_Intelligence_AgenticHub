@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#fbf9f5">
+  <title>领宽科技 · 信息广场</title>
+  <link rel="icon" href="/marks/tang-sail.svg">
+  <link rel="stylesheet" href="/mobile-theme.css">
+  <link rel="stylesheet" href="/mobile/app.css">
+  <script defer src="/identity.js"></script>
+  <script type="module" src="/mobile/app.mjs"></script>
+</head>
+<body>
+  <div class="phone">
+    <header class="mast">
+      <div class="wordmark"><span class="brand-mark" aria-hidden="true"></span>领宽科技</div>
+      <div class="mast-tools">
+        <button type="button" id="theme-switch" class="theme-switch">暗灰</button>
+      </div>
+    </header>
+    <main id="main">
+      <section id="feed" aria-labelledby="feed-title">
+        <h1 id="feed-title" tabindex="-1">信息广场</h1>
+        <div id="article-list" aria-label="文章列表">
+          <div class="feed-controls">
+            <select id="platform" aria-label="按来源平台筛选"><option value="">全部平台</option></select>
+            <button type="button" id="refresh-feed" class="text-btn">刷新</button>
+          </div>
+          <p id="feed-message" class="feed-message" role="status"></p>
+          <button type="button" id="retry-feed" class="text-btn" hidden>重试</button>
+          <button type="button" id="clear-platform" class="text-btn" hidden>查看全部平台</button>
+          <div id="timeline"></div>
+          <p id="page-message" class="feed-message" role="status"></p>
+          <button type="button" id="next-page" class="text-btn more" hidden>加载更多</button>
+        </div>
+      </section>
+      <section id="plaza" aria-labelledby="plaza-title" hidden>
+        <h1 id="plaza-title" tabindex="-1">企业广场</h1>
+        <div id="plaza-content"></div>
+      </section>
+      <section id="listen" aria-labelledby="listen-title" hidden>
+        <h1 id="listen-title" tabindex="-1">听模式</h1>
+        <section class="player" aria-label="朗读播放器">
+          <h2 id="listen-track" class="player-title">选择要朗读的内容</h2>
+          <div id="listen-meta" class="meta"></div>
+          <div id="listen-wave" class="wave" aria-hidden="true"></div>
+          <div id="listen-preparation" class="listen-preparation" hidden>
+            <div class="listen-progress" aria-hidden="true"><span></span></div>
+          </div>
+          <input type="range" class="seek" id="listen-seek" min="0" max="1" value="0" step=".1" aria-label="朗读进度" disabled>
+          <div class="clock"><span id="listen-elapsed">00:00</span><span id="listen-duration">—</span></div>
+          <div class="track-controls">
+            <button type="button" id="listen-prev" aria-label="上一条" disabled>⏮</button>
+            <button type="button" id="listen-play" class="round" aria-label="播放" disabled>▶</button>
+            <button type="button" id="listen-next" aria-label="下一条" disabled>⏭</button>
+          </div>
+        </section>
+        <h2 class="section-title">朗读内容</h2>
+        <div class="choices">
+          <button type="button" class="choice" data-listen-mode="article" aria-pressed="true">原文章</button>
+          <button type="button" class="choice" data-listen-mode="summary" aria-pressed="false">AI 摘要</button>
+          <button type="button" class="choice" data-listen-mode="plaza" aria-pressed="false">企业广场 · 演示数据</button>
+        </div>
+        <label class="voice-line"><b>音色</b><select id="listen-voice" aria-label="选择音色" disabled></select></label>
+        <button type="button" id="listen-toggle" class="primary block" disabled>开始朗读</button>
+        <p id="listen-status" class="hint" role="status" aria-live="polite"></p>
+        <audio id="listen-audio" preload="metadata" hidden></audio>
+      </section>
+    </main>
+    <nav id="dock" aria-label="主导航">
+      <button type="button" data-page="feed" aria-current="page">
+        <svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 4h18v16H3z M7 8h4v4H7z M14 8h3m-3 4h3M7 16h10"/></svg>信息广场
+      </button>
+      <button type="button" data-page="plaza">
+        <svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M2 20a6 6 0 0 1 12 0m1-6a5 5 0 0 1 7 5 M12 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M15 4a3 3 0 1 1 0 6"/></svg>企业广场
+      </button>
+      <button type="button" data-page="listen">
+        <svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 15v-3a9 9 0 0 1 18 0v3 M3 13h4v8H4q-1 0-1-2z M21 13h-4v8h3q1 0 1-2z"/></svg>听模式
+      </button>
+    </nav>
+  </div>
+  <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+</body>
+</html>
