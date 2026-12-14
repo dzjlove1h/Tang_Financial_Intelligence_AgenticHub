@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1472" width="1240" height="1472" role="img" aria-labelledby="diagram-title diagram-desc" lang="zh-CN">
+<title id="diagram-title">财经情报平台多模态摘要处理流程 · 020 评审稿</title>
+<desc id="diagram-desc">公众号、小红书、X、抖音的原始版本先核验授权，再解析正文、图片、语音与画面。已有证据可复用。获准时 GLM-5.3-Flash 复核图片或理解视频。多模态综合候选为 GLM，纯文字及获准备用为 DeepSeek。发布同一版本供阅读和 Qwen 朗读。知识库与研究 Bot 可以直接检索获准证据。</desc>
+<defs><style>text{font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",Arial,sans-serif}.main,.optional,.reuse{fill:none;stroke-linejoin:round;stroke-linecap:round;stroke-width:2.8}.main{stroke:#69818a}.optional{stroke:#b36724;stroke-dasharray:7 7}.reuse{stroke:#07836e}</style>
+<marker id="main-tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 10 5 0 10Z" fill="#69818a"/></marker>
+<marker id="optional-tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 10 5 0 10Z" fill="#b36724"/></marker>
+<marker id="reuse-tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 10 5 0 10Z" fill="#07836e"/></marker>
+</defs>
+<rect x="0" y="0" width="1240" height="1472" rx="0" fill="#f7faf9" stroke="none" stroke-width="1.8"/>
+<g id="heading">
+<rect x="0" y="0" width="1240" height="135" rx="0" fill="#10363d" stroke="none" stroke-width="1.8"/>
+<text x="48" y="56" font-size="37" fill="#ffffff" text-anchor="start" font-weight="700">多模态摘要处理流程</text>
+<text x="49" y="102" font-size="21" fill="#c6e9e0" text-anchor="start" font-weight="500">同一版本共用一份带出处的摘要，解析结果按权限复用。</text>
+<text x="1190" y="52" font-size="20" fill="#b2e8d9" text-anchor="end" font-weight="700">020   /   技术方案</text>
+<text x="1190" y="101" font-size="18" fill="#dcece9" text-anchor="end" font-weight="500">2026.12.14    ·    待评审</text>
+</g>
+<g id="sources">
+<text x="48" y="177" font-size="20" fill="#096a5e" text-anchor="start" font-weight="700">四平台接入与版本管理</text>
+<path d="M649 170H702" class="main" marker-end="url(#main-tip)"/>
+<text x="714" y="177" font-size="18" fill="#3f5a63" text-anchor="start" font-weight="500">处理路径</text>
+<path d="M821 170H874" class="optional" marker-end="url(#optional-tip)"/>
+<text x="886" y="177" font-size="18" fill="#9a4f0f" text-anchor="start" font-weight="500">按需调用</text>
+<path d="M997 170H1050" class="reuse" marker-end="url(#reuse-tip)"/>
+<text x="1062" y="177" font-size="18" fill="#096a5e" text-anchor="start" font-weight="500">证据复用</text>
+<rect x="48" y="200" width="430" height="108" rx="13" fill="#fff" stroke="#b8ced0" stroke-width="1.8"/>
+<text x="263" y="241" font-size="22" fill="#12333c" text-anchor="middle" font-weight="700">微信公众号  ·  小红书  ·  X  ·  抖音</text>
+<text x="263" y="280" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">平台适配器保留原链、素材和顺序</text>
+<path d="M478 254H548" class="main" marker-end="url(#main-tip)"/>
+<rect x="550" y="200" width="642" height="108" rx="13" fill="#e8f6f1" stroke="#95c9b9" stroke-width="1.8"/>
+<text x="871" y="241" font-size="24" fill="#096a5e" text-anchor="middle" font-weight="700">数据中台  /  指定文章版本</text>
+<text x="871" y="280" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">核对可见性、用途和预算，命中有效缓存直接复用</text>
+<path d="M871 308V338H182" class="main"/>
+<path d="M871 338H1058" class="main"/>
+<path d="M182 338V374" class="main" marker-end="url(#main-tip)"/>
+<path d="M474 338V374" class="main" marker-end="url(#main-tip)"/>
+<path d="M766 338V374" class="main" marker-end="url(#main-tip)"/>
+<path d="M1058 338V374" class="main" marker-end="url(#main-tip)"/>
+<circle cx="871" cy="338" r="4" fill="#69818a"/>
+<circle cx="474" cy="338" r="4" fill="#69818a"/>
+<circle cx="766" cy="338" r="4" fill="#69818a"/>
+</g>
+<g id="evidence-inputs">
+<rect x="48" y="376" width="268" height="124" rx="13" fill="#fff" stroke="#b8ced0" stroke-width="1.8"/>
+<text x="182" y="417" font-size="24" fill="#12333c" text-anchor="middle" font-weight="700">正文结构</text>
+<text x="182" y="450" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">标题、作者、发布时间</text>
+<text x="182" y="477" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">段落、表头与图注</text>
+<rect x="340" y="376" width="268" height="124" rx="13" fill="#fff" stroke="#b8ced0" stroke-width="1.8"/>
+<text x="474" y="417" font-size="24" fill="#12333c" text-anchor="middle" font-weight="700">原始图片</text>
+<text x="474" y="450" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">去重、分类、本地 OCR</text>
+<text x="474" y="477" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">图页、区域与单元格</text>
+<rect x="632" y="376" width="268" height="124" rx="13" fill="#fff" stroke="#b8ced0" stroke-width="1.8"/>
+<text x="766" y="417" font-size="24" fill="#12333c" text-anchor="middle" font-weight="700">视频语音</text>
+<text x="766" y="450" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">提取音轨、本地 ASR</text>
+<text x="766" y="477" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">识别说话区间与时间码</text>
+<rect x="924" y="376" width="268" height="124" rx="13" fill="#fff" stroke="#b8ced0" stroke-width="1.8"/>
+<text x="1058" y="417" font-size="24" fill="#12333c" text-anchor="middle" font-weight="700">视频画面</text>
+<text x="1058" y="450" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">按时间窗选帧、读字幕</text>
+<text x="1058" y="477" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">提取场景与屏幕文字</text>
+<path d="M182 500V726" class="main" marker-end="url(#main-tip)"/>
+<path d="M766 500V726" class="main" marker-end="url(#main-tip)"/>
+<rect x="94.5" y="579" width="175" height="29" rx="4" fill="#f7faf9" stroke="none" stroke-width="1.8"/>
+<text x="182" y="600" font-size="18" fill="#3f5a63" text-anchor="middle" font-weight="600">段落与原始位置</text>
+<rect x="681" y="579" width="170" height="29" rx="4" fill="#f7faf9" stroke="none" stroke-width="1.8"/>
+<text x="766" y="600" font-size="18" fill="#3f5a63" text-anchor="middle" font-weight="600">带时间码的转写</text>
+<path d="M474 500V553" class="optional" marker-end="url(#optional-tip)"/>
+<path d="M340 438H328V704H474V726" class="main" marker-end="url(#main-tip)"/>
+<path d="M474 673V704" class="optional"/>
+<circle cx="474" cy="704" r="4" fill="#69818a"/>
+<path d="M1058 500V553" class="optional" marker-end="url(#optional-tip)"/>
+<path d="M1192 438H1214V704H1058V726" class="main" marker-end="url(#main-tip)"/>
+<path d="M1058 673V704" class="optional"/>
+<circle cx="1058" cy="704" r="4" fill="#69818a"/>
+<rect x="340" y="555" width="268" height="118" rx="13" fill="#fff7eb" stroke="#e3b87c" stroke-width="1.8"/>
+<text x="474" y="593" font-size="23" fill="#9a4f0f" text-anchor="middle" font-weight="700">GLM-5.3-Flash</text>
+<text x="474" y="626" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">图片理解与难图复核</text>
+<text x="474" y="653" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">图表、财报、公式</text>
+<rect x="924" y="555" width="268" height="118" rx="13" fill="#fff7eb" stroke="#e3b87c" stroke-width="1.8"/>
+<text x="1058" y="593" font-size="23" fill="#9a4f0f" text-anchor="middle" font-weight="700">GLM-5.3-Flash</text>
+<text x="1058" y="626" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">视频理解与画面补充</text>
+<text x="1058" y="653" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">关键帧或获准短片</text>
+</g>
+<g id="evidence-store">
+<rect x="48" y="728" width="1144" height="114" rx="13" fill="#10574f" stroke="none" stroke-width="1.8"/>
+<text x="620" y="772" font-size="28" fill="#ffffff" text-anchor="middle" font-weight="700">统一多模态证据库</text>
+<text x="620" y="813" font-size="20" fill="#e1f5ee" text-anchor="middle" font-weight="500">按版本关联段落、图页和时间码，合并重复信息，保留冲突、可信度和缺失范围</text>
+</g>
+<g id="summary-routing">
+<path d="M250 842V923" class="optional" marker-end="url(#optional-tip)"/>
+<path d="M672 842V923" class="optional" marker-end="url(#optional-tip)"/>
+<path d="M1058 842V923" class="reuse" marker-end="url(#reuse-tip)"/>
+<rect x="168" y="868" width="164" height="29" rx="4" fill="#f7faf9" stroke="none" stroke-width="1.8"/>
+<text x="250" y="889" font-size="18" fill="#3f5a63" text-anchor="middle" font-weight="600">图文与视频</text>
+<rect x="569.5" y="868" width="205" height="29" rx="4" fill="#f7faf9" stroke="none" stroke-width="1.8"/>
+<text x="672" y="889" font-size="18" fill="#3f5a63" text-anchor="middle" font-weight="600">纯文字或授权备用</text>
+<rect x="964.5" y="868" width="187" height="29" rx="4" fill="#f7faf9" stroke="none" stroke-width="1.8"/>
+<text x="1058" y="889" font-size="18" fill="#096a5e" text-anchor="middle" font-weight="600">不必等待摘要</text>
+<rect x="48" y="925" width="404" height="122" rx="13" fill="#fff7eb" stroke="#e3b87c" stroke-width="1.8"/>
+<text x="250" y="965" font-size="24" fill="#9a4f0f" text-anchor="middle" font-weight="700">GLM-5.3-Flash</text>
+<text x="250" y="998" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">综合正文、图片和视频证据</text>
+<text x="250" y="1025" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">多模态主模型候选</text>
+<rect x="470" y="925" width="404" height="122" rx="13" fill="#fff7eb" stroke="#e3b87c" stroke-width="1.8"/>
+<text x="672" y="965" font-size="24" fill="#9a4f0f" text-anchor="middle" font-weight="700">DeepSeek Flash</text>
+<text x="672" y="998" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">纯文字首选，获准后可备用</text>
+<text x="672" y="1025" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">交叉验证需单独授权和预算</text>
+<rect x="924" y="925" width="268" height="122" rx="13" fill="#e8f6f1" stroke="#95c9b9" stroke-width="1.8"/>
+<text x="1058" y="965" font-size="24" fill="#096a5e" text-anchor="middle" font-weight="700">授权证据检索</text>
+<text x="1058" y="998" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">按成员和用途过滤</text>
+<text x="1058" y="1025" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">原文、图页与时间码</text>
+<path d="M250 1047V1098" class="main" marker-end="url(#main-tip)"/>
+<path d="M672 1047V1098" class="main" marker-end="url(#main-tip)"/>
+<path d="M1058 1047V1262" class="reuse" marker-end="url(#reuse-tip)"/>
+<rect x="48" y="1100" width="826" height="111" rx="13" fill="#e8f6f1" stroke="#95c9b9" stroke-width="1.8"/>
+<text x="461" y="1142" font-size="24" fill="#096a5e" text-anchor="middle" font-weight="700">核验引用与数字，发布同一版本摘要</text>
+<text x="461" y="1181" font-size="20" fill="#3f5a63" text-anchor="middle" font-weight="500">材料不全就标出缺口，证据不足则不发布结论</text>
+</g>
+<g id="consumers">
+<path d="M250 1211V1262" class="main" marker-end="url(#main-tip)"/>
+<path d="M672 1211V1262" class="main" marker-end="url(#main-tip)"/>
+<rect x="48" y="1264" width="404" height="111" rx="13" fill="#eaf3fb" stroke="#acc9e3" stroke-width="1.8"/>
+<text x="250" y="1298.5" font-size="23" fill="#285d88" text-anchor="middle" font-weight="700">Knowledge &amp; Community</text>
+<text x="250" y="1331.5" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">段落、图片、时间码可回查</text>
+<text x="250" y="1358.5" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">显示摘要与实际覆盖</text>
+<rect x="470" y="1264" width="404" height="111" rx="13" fill="#eaf3fb" stroke="#acc9e3" stroke-width="1.8"/>
+<text x="672" y="1298.5" font-size="23" fill="#285d88" text-anchor="middle" font-weight="700">Qwen3-TTS</text>
+<text x="672" y="1331.5" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">按已发布朗读稿合成</text>
+<text x="672" y="1358.5" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">音频按版本和音色复用</text>
+<rect x="924" y="1264" width="268" height="111" rx="13" fill="#eaf3fb" stroke="#acc9e3" stroke-width="1.8"/>
+<text x="1058" y="1298.5" font-size="22" fill="#285d88" text-anchor="middle" font-weight="700">知识库与研究 Bot</text>
+<text x="1058" y="1331.5" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">检索获准材料</text>
+<text x="1058" y="1358.5" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">引用原始证据</text>
+<path d="M48 1404H1192" stroke="#c1d4d2" stroke-width="1.5"/>
+<text x="620" y="1445" font-size="20" fill="#12333c" text-anchor="middle" font-weight="600">每次外发前单独复核。默认只选一个综合模型，未授权不外发，不自动切换供应商。</text>
+</g>
+</svg>
