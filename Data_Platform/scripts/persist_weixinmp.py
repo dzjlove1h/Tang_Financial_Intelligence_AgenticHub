@@ -7,9 +7,6 @@ from uuid import UUID
 
 from app.db import database
 from scripts.collector_timing import measure_stage
-from scripts.persist_wechat_history import persist
-from scripts.wechat_article_detail import fetch_detail, verified_detail
-from scripts.weixinmp_adapter import MAX_BYTES, observation
 
 
 def followed_sources() -> dict[str, str]:
@@ -58,6 +55,11 @@ def ingest(
     repair: bool = False,
 ) -> dict:
     """Accept one export and return its collection run and archive result."""
+    # A pre-search describe should not import the media, storage and parsing stack.
+    from scripts.persist_wechat_history import persist
+    from scripts.wechat_article_detail import fetch_detail, verified_detail
+    from scripts.weixinmp_adapter import observation
+
     with measure_stage("detail"):
         source = describe(source_id)
         stored_id = source["external_account_id"]
@@ -138,6 +140,8 @@ def main() -> int:
         elif args.command == "describe":
             result = describe(source_id)
         else:
+            from scripts.weixinmp_adapter import MAX_BYTES
+
             data = sys.stdin.buffer.read(MAX_BYTES + 1)
             if len(data) > MAX_BYTES:
                 raise ValueError("collector_output_too_large")

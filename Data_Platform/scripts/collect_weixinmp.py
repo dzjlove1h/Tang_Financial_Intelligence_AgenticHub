@@ -8,7 +8,8 @@ import sys
 from pathlib import Path
 from uuid import UUID
 
-from scripts.collector_timing import TIMING_ENV, forward_timings, measure_stage
+from scripts.collector_timing import WECHAT_STAGES, forward_timings, measure_stage
+from scripts.wechat_runtime import CONTAINER_ID, V1_PYTHON_ENV, compose_command
 from scripts.weixinmp_adapter import MAX_BYTES
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -70,26 +71,15 @@ def _pipeline(
     data: bytes = b"",
     *,
     reading_repair: bool = False,
+    workspace: str | None = None,
 ) -> dict:
-    args = [
-        "docker",
-        "compose",
-        "run",
-        "--rm",
-        "--no-deps",
-        "-T",
-        "-e",
-        TIMING_ENV,
-        "-v",
-        f"{ROOT}:/workspace:ro",
-        "-w",
-        "/workspace",
-        "api",
-        "python",
-        "-m",
-        "scripts.persist_weixinmp",
-        command,
-    ]
+    if workspace is None:
+        args = [*compose_command(reader=command == "ingest"), "api"]
+    elif CONTAINER_ID.fullmatch(workspace):
+        args = ["docker", "exec", "-i", workspace]
+    else:
+        raise ValueError("invalid_wechat_runtime")
+    args.extend(["python", "-m", "scripts.persist_weixinmp", command])
     if command == "ingest" and sys.platform == "win32":
         from scripts.wechat_reading_export import reading_export
 
@@ -100,27 +90,20 @@ def _pipeline(
             document.pop("readingError", None)
             with measure_stage("detail"):
                 data = json.dumps(reading_export(document), ensure_ascii=False).encode()
-        ca_path = os.environ.get("DP_WECHAT_CA_FILE")
-        local_ca = ROOT / ".local" / "wechat-ca.pem"
-        if ca_path or local_ca.is_file():
-            cert = (Path(ca_path) if ca_path else local_ca).resolve(strict=True)
-            if not cert.is_file():
-                raise ValueError("invalid_ca_file")
-            args[args.index("api") : args.index("api")] = [
-                "-v",
-                f"{cert}:/tmp/reader-ca.pem:ro",
-                "-e",
-                "SSL_CERT_FILE=/tmp/reader-ca.pem",
-            ]
-    if reading_repair:
-        args.append("--reading-repair")
     if source_id is not None:
         args.append(str(source_id))
+    if reading_repair:
+        args.append("--reading-repair")
     if account_id is not None:
         args.extend(("--account-id", account_id))
     try:
         proc = subprocess.run(
-            args, cwd=ROOT, input=data, capture_output=True, timeout=600, check=False
+            args,
+            cwd=ROOT,
+            input=data,
+            capture_output=True,
+            timeout=600,
+            check=False,
         )
     except subprocess.TimeoutExpired as error:
         forward_timings(error.stderr or b"")
@@ -168,7 +151,8 @@ def _latest(
     exe = package / (
         "WeixinMp-Background.exe" if collector_type == "weixinmp_v2" else "WeixinMp-Python.exe"
     )
-    args = [str(exe), "latest"]
+    python = os.environ.get(V1_PYTHON_ENV) if collector_type == "weixinmp_v1" and no_mouse else None
+    args = [python, "-m", "scripts.weixinmp_fast", "latest"] if python else [str(exe), "latest"]
     if no_mouse:
         args.append("--no-mouse")
         if collector_type == "weixinmp_v2":
@@ -182,7 +166,7 @@ def _latest(
     try:
         proc = subprocess.run(
             args,
-            cwd=package,
+            cwd=ROOT if python else package,
             capture_output=True,
             timeout=120,
             check=False,
@@ -190,6 +174,8 @@ def _latest(
         )
     except FileNotFoundError as error:
         raise RuntimeError("weixinmp_package_missing") from error
+    if python:
+        forward_timings(proc.stderr, stages=WECHAT_STAGES)
     output = proc.stderr.decode("utf-8", errors="replace")
     if desktop is not None and collector_type == "weixinmp_v2":
         desktop.update(_desktop_observation(output))
@@ -257,6 +243,7 @@ def main() -> int:
         help="Require original page when replaying a local export, without auto-generating summaries",
     )
     parser.add_argument("--collector-type", choices=tuple(PACKAGES), default="weixinmp_v1")
+    parser.add_argument("--worker-container", help=argparse.SUPPRESS)
     parser.add_argument(
         "--no-mouse", action="store_true", help="Do not use global mouse or keyboard input"
     )
@@ -280,31 +267,34 @@ def main() -> int:
                     data = export.read(MAX_BYTES + 1)
                 if len(data) > MAX_BYTES:
                     raise RuntimeError("collector_output_too_large")
-            elif args.profile_only:
-                data = _profile_latest(
-                    {**_pipeline("describe", source_id, None), "after_ms": args.refresh_after_ms}
-                )
             else:
-                source = _pipeline("describe", source_id, args.account_id)
+                with measure_stage("wechat_describe"):
+                    source = _pipeline(
+                        "describe", source_id, args.account_id, workspace=args.worker_container
+                    )
                 if (
                     args.account_id
                     and source["external_account_id"]
                     and args.account_id != source["external_account_id"]
                 ):
                     raise RuntimeError("configured_account_id_mismatch")
-                data = _latest(
-                    source["account"],
-                    args.subject,
-                    no_mouse=args.no_mouse,
-                    collector_type=args.collector_type,
-                    desktop=desktop,
-                )
+                if args.profile_only:
+                    data = _profile_latest({**source, "after_ms": args.refresh_after_ms})
+                else:
+                    data = _latest(
+                        source["account"],
+                        args.subject,
+                        no_mouse=args.no_mouse,
+                        collector_type=args.collector_type,
+                        desktop=desktop,
+                    )
             result = _pipeline(
                 "ingest",
                 source_id,
                 args.account_id,
                 data,
                 reading_repair=args.reading_repair or args.profile_only,
+                workspace=args.worker_container,
             )
             if result.get("failures"):
                 failed = True

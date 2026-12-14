@@ -12,9 +12,11 @@ import time
 from pathlib import Path
 
 if __package__:
-    from .collector_timing import NS_PER_MS, TIMING_ENV, stage_durations_ms
+    from .collector_timing import NS_PER_MS, TIMING_ENV, WECHAT_STAGES, stage_durations_ms
+    from .wechat_runtime import V1_PYTHON_ENV, WechatRuntime, v1_python
 else:
-    from collector_timing import NS_PER_MS, TIMING_ENV, stage_durations_ms
+    from collector_timing import NS_PER_MS, TIMING_ENV, WECHAT_STAGES, stage_durations_ms
+    from wechat_runtime import V1_PYTHON_ENV, WechatRuntime, v1_python
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORMS = ("x", "wechat", "douyin", "xiaohongshu")
@@ -62,15 +64,30 @@ PERMANENT = {
 log = logging.getLogger(__name__)
 
 
-def run_command(args: list[str], timeout_seconds: int) -> subprocess.CompletedProcess:
+def run_command(
+    args: list[str], timeout_seconds: int, *, workspace: WechatRuntime | None = None
+) -> subprocess.CompletedProcess:
     """Apply a bound to the process tree that owns this lease."""
+    env = {**os.environ, TIMING_ENV: "1"}
+    env.pop(V1_PYTHON_ENV, None)
+    if workspace is not None:
+        started = time.monotonic()
+        if "weixinmp_v1" in args and "--no-mouse" in args and (python := v1_python()):
+            env[V1_PYTHON_ENV] = python
+        identifier = workspace.acquire(timeout_seconds)
+        log.info("WeChat workspace ready in %d ms", (time.monotonic() - started) * 1000)
+        remaining = timeout_seconds - (time.monotonic() - started)
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired("wechat_workspace", timeout_seconds)
+        timeout_seconds = remaining
+        args = [*args, "--worker-container", identifier]
     with subprocess.Popen(
         args,
         cwd=ROOT,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         start_new_session=os.name != "nt",
-        env={**os.environ, TIMING_ENV: "1"},
+        env=env,
     ) as process:
         try:
             out, err = process.communicate(timeout=timeout_seconds)
@@ -323,7 +340,9 @@ def wechat_quality(report: dict) -> dict | None:
     }
 
 
-def execute(job: dict, root: Path) -> tuple[list[dict], dict[str, int], dict | None]:
+def execute(
+    job: dict, root: Path, *, workspace: WechatRuntime | None = None
+) -> tuple[list[dict], dict[str, int], dict | None]:
     """Return code-based diagnostics, measured stage durations and optional article quality."""
     output = root / job["source_id"]
     platform = job["platform"]
@@ -339,7 +358,11 @@ def execute(job: dict, root: Path) -> tuple[list[dict], dict[str, int], dict | N
             return [failure("launch", "browser_reader_not_configured")], {}, None
         if platform == "wechat" and sys.platform != "win32":
             return [failure("launch", "unsupported_host")], {}, None
-        result = run_command(command_for(job, output, name), job["timeout_seconds"])
+        command = command_for(job, output, name)
+        if platform == "wechat" and workspace is not None:
+            result = run_command(command, job["timeout_seconds"], workspace=workspace)
+        else:
+            result = run_command(command, job["timeout_seconds"])
         stderr = result.stderr
         errors = get_errors(platform, result, output)
         if job.get("follow_flow"):
@@ -348,6 +371,9 @@ def execute(job: dict, root: Path) -> tuple[list[dict], dict[str, int], dict | N
                     error["retryable"] = False
         if platform == "wechat":
             report = read_report(result.stdout)
+            if workspace is not None:
+                transport_errors = {"pipeline_process_failed", "TimeoutExpired", "OSError"}
+                workspace.release(discard=not report or report.get("error") in transport_errors)
             quality = wechat_quality(report)
             if not errors and (not quality or "body_chars" not in quality):
                 errors = [failure("worker", "collector_result_unavailable")]
@@ -382,6 +408,8 @@ def execute(job: dict, root: Path) -> tuple[list[dict], dict[str, int], dict | N
             errors = [failure("launch", f"collector_exit_{abs(result.returncode)}")]
     except subprocess.TimeoutExpired as error:
         stderr = error.stderr or b""
+        if platform == "wechat" and workspace is not None:
+            workspace.close()
         if platform in ("x", "xiaohongshu"):
             try:
                 subprocess.run(
@@ -390,8 +418,12 @@ def execute(job: dict, root: Path) -> tuple[list[dict], dict[str, int], dict | N
             except (OSError, subprocess.SubprocessError):
                 log.warning("Collector container cleanup deferred for job %s", job["id"])
         errors = [failure("worker", "collector_timeout")]
+    except subprocess.CalledProcessError:
+        errors = [failure("launch", "collector_runtime_unavailable")]
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         errors = [failure("worker", "collector_result_unavailable")]
+    if platform == "wechat" and (timings := stage_durations_ms(stderr, stages=WECHAT_STAGES)):
+        log.info("WeChat job %s local stages (ms) %s", job["id"], timings)
     return errors, stage_durations_ms(stderr), quality
 
 
@@ -429,14 +461,35 @@ def main() -> None:
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
     filters = [item for platform in args.platform or PLATFORMS for item in ("--platform", platform)]
+    workspace = WechatRuntime()
+    try:
+        _work_loop(args, filters, workspace)
+    finally:
+        workspace.close()
+
+
+def _work_loop(args: argparse.Namespace, filters: list[str], workspace: WechatRuntime) -> None:
     pending = None
+    idle_delay = 1 if args.platform == ["wechat"] else 5
     while True:
+        workspace.expire_idle()
         try:
             if pending is None:
+                requested = time.perf_counter_ns()
                 job = queue("claim", filters)
                 if job:
                     started = time.perf_counter_ns()
-                    errors, durations, quality = execute(job, args.output.resolve())
+                    if job["platform"] == "wechat":
+                        log.info(
+                            "WeChat job %s claimed in %d ms",
+                            job["id"],
+                            (started - requested) // NS_PER_MS,
+                        )
+                        errors, durations, quality = execute(
+                            job, args.output.resolve(), workspace=workspace
+                        )
+                    else:
+                        errors, durations, quality = execute(job, args.output.resolve())
                     pending = {
                         "job_id": job["id"],
                         "attempt": job["attempt"],
@@ -447,6 +500,7 @@ def main() -> None:
                         "quality": quality,
                     }
             if pending:
+                reporting = time.perf_counter_ns()
                 try:
                     saved = queue("complete", [], pending)
                 except subprocess.TimeoutExpired:
@@ -455,19 +509,27 @@ def main() -> None:
                         raise
                     saved = queue("complete", [], pending)
                 log.info(
-                    "Collection job %s attempt %s: %s",
+                    "Collection job %s attempt %s: %s (report took %d ms)",
                     pending["job_id"],
                     pending["attempt"],
                     saved["status"] if saved else "lease replaced",
+                    (time.perf_counter_ns() - reporting) // NS_PER_MS,
                 )
                 pending = None
+                if not args.once and job["platform"] == "wechat":
+                    # Only the server may choose the next eligible source or release a retry.
+                    idle_delay = 1
+                    continue
+                idle_delay = 5
             if args.once:
                 return
         except (OSError, subprocess.SubprocessError, ValueError) as error:
             log.error("Collector queue unavailable: %s", type(error).__name__)
             if args.once:
                 raise SystemExit(1) from None
-        time.sleep(5)
+            idle_delay = 5
+        time.sleep(idle_delay)
+        idle_delay = min(5, idle_delay * 2)
 
 
 if __name__ == "__main__":
