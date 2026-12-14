@@ -9,6 +9,7 @@ import threading
 import time
 from email.message import Message
 from http.client import HTTPConnection
+from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -246,6 +247,82 @@ class ArticleChatTest(TestCase):
             self.call(CHAT, 422, {"messages": MESSAGES, **extra})
         self.call(OLD, 422, {"messages": MESSAGES, "model": "small"})
         self.send.assert_not_called()
+
+    def test_manual_catalog_routes_each_model_once(self):
+        template = Path(__file__).resolve().parents[1] / "ai-providers.env.example"
+        lines = template.read_text(encoding="utf-8").splitlines()
+        (config,) = (line for line in lines if line.startswith("DP_AI_PROVIDERS_JSON="))
+        providers = json.loads(config.split("=", 1)[1].strip("'"))
+        for provider in providers:
+            self.assertIs(provider["enabled"], False)
+            provider["enabled"] = True
+        self.enterContext(
+            patch.dict(
+                os.environ,
+                {
+                    "DP_AI_PROVIDERS_JSON": json.dumps(providers),
+                    "DP_GLM_ENABLED": "true",
+                    "DP_GLM_BASE_URL": "https://open.bigmodel.cn/api/paas/v4",
+                    "DP_GLM_MODEL": "glm-5.3-flash",
+                    "DP_AI_MOONSHOT_API_KEY": "stub-moonshot",
+                    "DP_AI_MINIMAX_API_KEY": "stub-minimax",
+                },
+            )
+        )
+        routes = {
+            "deepseek": ("https://api.deepseek.com", ["deepseek-flash", "deepseek-v4-pro"]),
+            "glm": (
+                "https://open.bigmodel.cn/api/paas/v4",
+                [
+                    "glm-5.3-flash",
+                    "glm-5.3-flashx",
+                    "glm-5.3-flashx-legal",
+                    "glm-5.4",
+                ],
+            ),
+            "moonshot": (
+                "https://api.moonshot.cn/v1",
+                [
+                    "kimi-k3.1-pro",
+                    "kimi-k3.1-pro-highspeed",
+                    "kimi-k3",
+                ],
+            ),
+            "minimax": (
+                "https://api.minimax.cn/v1",
+                [
+                    "MiniMax-M4",
+                    "MiniMax-M3.1-Flash",
+                    "MiniMax-M3",
+                ],
+            ),
+        }
+        info = self.call("/v1/ai/models", 200)
+        self.assertEqual(info["default_model"], "deepseek-flash")
+        self.assertCountEqual(
+            [(item["provider"], item["id"]) for item in info["items"]],
+            [
+                (supplier, model.lower())
+                for supplier, (_, models) in routes.items()
+                for model in models
+            ],
+        )
+        self.send.assert_not_called()
+        for supplier, (base, models) in routes.items():
+            for model in models:
+                alias = model.lower()
+                with self.subTest(model=alias):
+                    self.send.reset_mock()
+                    data = self.call(CHAT, 200, {"model": alias, "messages": MESSAGES})
+                    self.send.assert_called_once()
+                    self.assertEqual((data["provider"], data["model"]), (supplier, alias))
+                    request = self.send.call_args.args[0]
+                    self.assertEqual(request.full_url, base + "/chat/completions")
+                    self.assertEqual(
+                        request.unredirected_hdrs["Authorization"], f"Bearer stub-{supplier}"
+                    )
+                    self.assertEqual(json.loads(request.data)["model"], model)
+        self.assertEqual(self.fixture.read()["processing_status"], "unprocessed")
 
     def test_configured_models_use_alias_own_key_and_normalized_output(self):
         info = self.call("/v1/ai/models", 200)

@@ -76,7 +76,7 @@ try {
                 if ($LASTEXITCODE) { throw "Failed $name check" }
             }
             'ai-gateway' {
-                docker compose run --rm --no-deps -T -e DP_AI_TEST_ISOLATED=1 -e SUMMARY_TEST_LIVE=0 -v "$root/tests:/srv/tests:ro" migrate python -m unittest -v tests.check_ai_gateway tests.check_deepseek
+                docker compose run --rm --no-deps -T -e DP_AI_TEST_ISOLATED=1 -e SUMMARY_TEST_LIVE=0 -v "$root/tests:/srv/tests:ro" -v "$root/ai-providers.env.example:/srv/ai-providers.env.example:ro" migrate python -m unittest -v tests.check_ai_gateway tests.check_deepseek
                 if ($LASTEXITCODE) { throw 'AI gateway check failed' }
             }
             'summary-deepseek' {
