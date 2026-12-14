@@ -59,7 +59,9 @@ class IndexPage(HTMLParser):
                 if self.index == "xoutlier" and "post-link" in classes:
                     self.link = match
                     self.capture = "a"
-                elif self.index == "offmedian" and attrs.get("data-slot") == "button":
+                elif self.index == "offmedian" and (
+                    attrs.get("data-slot") == "button" or attrs.get("aria-label") == "View on X"
+                ):
                     self.link = match
         if self.index == "offmedian" and tag == "p" and "text-[15.5px]" in classes:
             self.capture = "p"

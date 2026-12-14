@@ -74,6 +74,8 @@ docker compose up -d --wait
 
 API 仅监听本机，默认健康检查为 [GET /health](http://127.0.0.1:18761/health)。数据库仅在 Compose 网络内开放，密码在被 Git 忽略的本地 .env 中。使用 docker compose down 停止服务并保留命名卷。
 
+本机联调可选用[免登录开发模式](docs/012-信息源权限.md#本机免登录开发模式)。单独加载 `compose.local-dev.yaml` 后，工作台和本机 API 可以直接使用指定成员的关注列表。默认部署继续验证成员令牌。
+
 ## 调度四个平台的本地采集
 
 启动 Compose 并应用迁移后，在 `Data_Platform` 目录运行 `.\.venv\Scripts\python.exe -m scripts.run_collectors`。由组织管理员开启对应平台，再设置来源的采集频率或手动提交任务。关闭平台会暂停派发该组织的新任务和重试。在已登录 Windows 微信的桌面运行公众号 worker，小红书 worker 使用本地注入的 `DP_XHS_COOKIE`。所有设置、运行历史和失败尝试都可通过 API 查询。[接口、重试和运行说明](docs/016-任务恢复.md#平台采集任务)
@@ -107,7 +109,13 @@ docker compose run --rm --no-deps -T -v "${PWD}:/workspace:ro" -w /workspace --e
 
 `--resume` 跳过详情和媒体已核实的作品，补查新作品及失败项。省略它会重新核对已知作品。`--max-pages` 控制每个主页本轮向下浏览的批数，`--max-posts` 控制每个作者本轮读取的详情数。各账号断点按公开主页 ID 写入 `.local/douyin-history/`，结构为 `posts → 作品 ID → observations → douyin`。文案、版本、来源和附件索引保存到 PostgreSQL；原文 JSON、封面、作品图片、视频文件保存到 RustFS 的 `tang-content` 桶。写入后核对对象非空及字节数，下载时计算的 SHA-256 随附件登记。用 `--archive-only` 可直接重放已有断点。查看该目录的 `archive.json`（指定账号时为 `archive-selected.json`）核对内容 ID、版本、文件角色、对象键、字节数及写入结果。未取得作品视频或图集，或有文件归档失败时，命令返回非零状态。[004 采集范围](docs/004-接入可行性.md) · [018 存储记录](docs/018-分层存储验收.md)
 
+## 采集 X 关注账号的最新一条
+
+`POST /v1/sources/{id}/collection-jobs` 直接从 X 账号主页选出一篇最新可见原帖，核验身份后按需读取该帖详情。复用现有 worker，跳过转发、回复和已完成的帖子。关注列表同步昵称，保留自定义名称。详情返回原帖时间、长文、图片、视频和封面。本路径关闭自动摘要和听前准备。[配置、读取与验证](docs/015-本地增量与对账.md#x-每个关注账号只取最新一条) · [32 个关注账号实测](docs/026-本地验收与联调清单.md#015-和-016-x-增量实测)
+
 ## 用代码回填 X 公开收录页
+
+以下是独立的历史样本工具。日常增量任务不会调用这些收录站或使用其旧缓存。
 
 从项目目录执行下面命令。运行前需应用数据库迁移。脚本从 PostgreSQL 读取仍在关注且状态正常的 X 用户名，在 XOutlier 和 OffMedian 发现帖子，随后逐条检查 Sotwe 的公开详情页。每条帖子独立提取正文、图片和视频，同一帖可以同时包含三者。识别后默认下载图片、视频和独立封面，并写入本机 RustFS；无需模型或 X API 凭据。运行前启动本机对象服务（`docker compose up -d objects`）。
 

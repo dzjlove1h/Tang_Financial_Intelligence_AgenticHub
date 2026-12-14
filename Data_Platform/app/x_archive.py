@@ -26,7 +26,12 @@ def archive_file(folder, job, store_error=None):
     ):
         raise ValueError("Invalid post identity")
     role = job["role"]
-    if (role, kind) not in {("image", "image"), ("video", "video"), ("poster", "image")}:
+    if (role, kind) not in {
+        ("image", "image"),
+        ("video", "video"),
+        ("poster", "image"),
+        ("cover", "image"),
+    }:
         raise ValueError("Invalid asset role")
     return archive_asset(
         folder,

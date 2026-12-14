@@ -14,7 +14,7 @@ function element(tag, text, className) {
   return node;
 }
 async function api(path, method="GET", body) {
-  const response = await fetch("/v1/" + path,{method,headers:{Authorization:"Bearer "+token,
+  const response = await fetch("/v1/" + path,{method,headers:{...(token ? {Authorization:"Bearer "+token} : {}),
     "Content-Type":"application/json"},body:body === undefined ? undefined : JSON.stringify(body)});
   const result = await response.json();
   if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "请检查输入字段");
@@ -150,3 +150,10 @@ $("categorize").onclick = handle(async()=>{
   await api("source-categories/batch","POST",{ids,category}); await refresh();
 });
 for (const id of ["platform","search","category","state"]) $(id).oninput=render;
+refresh().then(()=>{
+  if (token) return;
+  $("login").hidden=true;
+  $("workspace").hidden=false;
+  $("logout").hidden=true;
+  $("notice").textContent="本机开发模式";
+}).catch(()=>{ /* The standard server requires the login form. */ });

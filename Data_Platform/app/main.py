@@ -15,6 +15,7 @@ from .enrichment import router as enrichment_router
 from .events import router as events_router
 from .http_errors import install_error_contract
 from .ingestion import router as ingestion_router
+from .local_access import install_local_access
 from .media import router as media_router
 from .monitoring import router as monitoring_router
 from .offline_imports import router as offline_imports_router
@@ -30,6 +31,7 @@ from .wechat_verification import router as wechat_verification_router
 
 app = FastAPI(title="Tang Data Platform", version="0.1")
 install_error_contract(app)
+install_local_access(app)
 app.include_router(sources_router)
 app.include_router(imports_router)
 app.include_router(ingestion_router)
