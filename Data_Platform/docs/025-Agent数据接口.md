@@ -10,6 +10,8 @@
 | --- | --- | --- |
 | POST /v1/tools/search_contents | query，可选 platform、cursor、limit | 当前成员可见文章及下一页游标 |
 | POST /v1/tools/search_evidence | query，可选 content_id、version、limit | [只读证据检索](025-多模态证据检索与验收.md)，按 search 授权筛选 |
+| POST /v1/tools/search_bot_evidence | 同 search_evidence | 仅 bot 授权，返回相同引文结构 |
+| POST /v1/tools/get_evidence | content_id、version、evidence_id，可选 excerpt_offset | 重新验证 bot 授权与版本后回查一条引文，不可用返回 404 |
 | POST /v1/tools/get_content | content_id，可选 version | 正文、段落及对应引文定位。每个定位包含内容 ID、版本、平台、作者、原始链接与段落 ID |
 | POST /v1/tools/generate_content_summary | content_id，可选 version | 授权版本的摘要运行及状态，完成后返回摘要；新任务可再次调用查看进度 |
 | GET /v1/tools/index-health | 成员凭据 | PostgreSQL 全文索引的有效和就绪状态 |

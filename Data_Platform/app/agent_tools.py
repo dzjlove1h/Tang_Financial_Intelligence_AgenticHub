@@ -10,7 +10,7 @@ from .auth import Actor, CurrentActor
 from .contents import read, search
 from .db import database
 from .enrichment import enqueue, result
-from .evidence_search import EvidenceSearch, search_units
+from .evidence_search import EvidenceReference, EvidenceSearch, resolve_unit, search_units
 from .http_errors import request_id
 
 router = APIRouter(prefix="/v1/tools", tags=["agent tools"])
@@ -65,6 +65,22 @@ def search_evidence(request: EvidenceSearch, actor: CurrentActor, response: Resp
     response.headers["Cache-Control"] = "private, no-store"
     with audited(actor, "search_evidence", request.content_id):
         return search_units(actor, request)
+
+
+@router.post("/search_bot_evidence")
+def search_bot_evidence(request: EvidenceSearch, actor: CurrentActor, response: Response) -> dict:
+    """Find only Bot-authorized evidence. Disabled scopes raise 403."""
+    response.headers["Cache-Control"] = "private, no-store"
+    with audited(actor, "search_bot_evidence", request.content_id):
+        return search_units(actor, request, purpose="bot")
+
+
+@router.post("/get_evidence")
+def get_evidence(request: EvidenceReference, actor: CurrentActor, response: Response) -> dict:
+    """Resolve a Bot citation under current authority, or return 404 if unavailable."""
+    response.headers["Cache-Control"] = "private, no-store"
+    with audited(actor, "get_evidence", request.content_id):
+        return resolve_unit(actor, request)
 
 
 @router.post("/get_content")

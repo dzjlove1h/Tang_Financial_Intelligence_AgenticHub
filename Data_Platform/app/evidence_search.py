@@ -1,7 +1,8 @@
 """Read-only retrieval over explicitly released version bindings. No job submission."""
 
 import os
-from urllib.parse import urlsplit, urlunsplit
+from typing import Literal
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -93,7 +94,12 @@ def _excerpt(db, source: Material, unit: dict, offset: int) -> dict:
         try:
             parts = urlsplit(origin["source_url"])
             if parts.scheme in {"https", "http"} and parts.hostname and not parts.username:
-                url = urlunsplit(parts._replace(fragment=""))
+                params = [
+                    (k, v)
+                    for k, v in parse_qsl(parts.query, max_num_fields=48)
+                    if k in {"__biz", "mid", "idx", "sn"} and parts.hostname == "mp.weixin.qq.com"
+                ]
+                url = urlunsplit(parts._replace(fragment="", query=urlencode(params)))
         except ValueError:
             pass
     location = {
@@ -140,12 +146,14 @@ def _excerpt(db, source: Material, unit: dict, offset: int) -> dict:
     }
 
 
-def search_units(actor: Actor, req: EvidenceSearch) -> dict:
+def search_units(
+    actor: Actor, req: EvidenceSearch, *, purpose: Literal["search", "bot"] = "search"
+) -> dict:
     """Rank only granted evidence. Recheck in a fresh transaction, omitting stale hits."""
     hits = []
     with database() as db:
         db.execute("SET LOCAL statement_timeout='3s'")
-        for key in sorted(_scope(db, actor, "search")):
+        for key in sorted(_scope(db, actor, purpose)):
             if (req.content_id and key[1] != req.content_id) or (
                 req.version and key[2] != req.version
             ):
@@ -159,7 +167,7 @@ def search_units(actor: Actor, req: EvidenceSearch) -> dict:
                 hits.append((row["pos"] == 0, -row["rank"], key, i, stamp, max(0, row["pos"] - 61)))
     items = []
     with database() as db:
-        live = _scope(db, actor, "search")
+        live = _scope(db, actor, purpose)
         verified = {}
         for _, _, key, i, stamp, offset in sorted(hits)[: req.limit]:
             if key not in live:
@@ -170,3 +178,30 @@ def search_units(actor: Actor, req: EvidenceSearch) -> dict:
             if source := verified[key]:
                 items.append(_excerpt(db, source, source.units[i], offset))
     return {"items": items}
+
+
+class EvidenceReference(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    content_id: UUID
+    version: int = Field(ge=1, le=2147483647, strict=True)
+    evidence_id: str = Field(pattern=r"^[a-f0-9]{64}$")
+    excerpt_offset: int = Field(default=0, ge=0, lt=2000, strict=True)
+
+
+def resolve_unit(actor: Actor, ref: EvidenceReference) -> dict:
+    """Reopen one citation under the Bot grant. Hide missing and inaccessible items alike."""
+    with database() as db:
+        for key in _scope(db, actor, "bot"):
+            if key[1:] != (ref.content_id, ref.version):
+                continue
+            source = _load(db, actor, key)
+            if not source:
+                continue
+            for unit in source.units:
+                if unit["id"] == ref.evidence_id and ref.excerpt_offset < len(unit["text"]):
+                    if key not in _scope(db, actor, "bot"):
+                        break
+                    fresh = _load(db, actor, key)
+                    if fresh and fresh.fingerprint == source.fingerprint:
+                        return _excerpt(db, fresh, unit, ref.excerpt_offset)
+    raise HTTPException(404, "evidence_unavailable")
