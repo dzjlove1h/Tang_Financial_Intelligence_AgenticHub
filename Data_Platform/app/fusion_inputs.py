@@ -122,6 +122,7 @@ def assemble(manifest: Manifest, snapshot: dict, author: str | None, media: dict
     pictures = []
     videos = []
     text_count = 0
+    visual_sources = set()
     scope = [manifest.source_id, manifest.content_id, manifest.version]
 
     def add(kind, text, quality, loc):
@@ -181,12 +182,40 @@ def assemble(manifest: Manifest, snapshot: dict, author: str | None, media: dict
             "result_hash": source["result_sha256"],
         }
         before = len(units)
-        if kind == "image":
+        if kind == "image" and source.get("manual"):
+            result = source["result_meta"]
+            record["material"] = result["material"]
+            record["tiles"] = len(result["tiles"])
+            if result["material"] == "non_content":
+                record["availability"] = "excluded"
+                continue
+            if result["material"] == "unreadable":
+                gaps.append({"ordinal": ordinal, "reason": "image_unreadable"})
+                continue
+            visual_sources.add("image")
+            for row in source["rows"]:
+                add(
+                    "image",
+                    row["text"],
+                    row["quality"],
+                    {
+                        **base,
+                        "page_no": b["page_no"],
+                        "seq": row["seq"],
+                        "bbox": row["bbox"],
+                        "region": "tile",
+                        "tile": row["structured"]["tile"],
+                        "evidence_type": row["kind"],
+                    },
+                )
+        elif kind == "image":
             for text, quality, anchor in _lines(source["rows"]):
                 add(kind, text, quality, {**base, "page_no": b["page_no"], **anchor})
         else:
             stats = source["result_meta"]["coverage"]
             record["coverage"] = stats
+            if source.get("manual") and stats.get("visual_windows"):
+                visual_sources.add("video")
             if stats["state"] != "succeeded" or stats.get("frames", {}).get(
                 "ocr_unavailable_frames"
             ):
@@ -194,6 +223,8 @@ def assemble(manifest: Manifest, snapshot: dict, author: str | None, media: dict
             for row in source["rows"]:
                 group = row["structured"]
                 for pos, raw in enumerate(group["sources"]):
+                    if source.get("manual") and pos:
+                        continue
                     start, end = raw["start_ms"], raw["end_ms"]
                     if (
                         not 0 <= start <= end <= stats["duration_ms"]
@@ -211,10 +242,30 @@ def assemble(manifest: Manifest, snapshot: dict, author: str | None, media: dict
                         "track": raw.get("track"),
                         "bbox": raw.get("bbox"),
                     }
+                    if source.get("manual"):
+                        anchor.update(
+                            origin=raw["origin"],
+                            precision=raw.get("precision", "millisecond"),
+                            sources=[
+                                {
+                                    "origin": s["origin"],
+                                    "kind": s["kind"],
+                                    "start_ms": s["start_ms"],
+                                    "end_ms": s["end_ms"],
+                                }
+                                for s in group["sources"]
+                            ],
+                        )
+                        if raw.get("precision") == "unknown":
+                            anchor.update(start_ms=None, end_ms=None, sources=[])
                     add(
                         raw["kind"],
                         raw["text"],
-                        "conflict" if group["possible_conflicts"] else raw["quality"],
+                        "conflict"
+                        if group["possible_conflicts"]
+                        else group["quality"]
+                        if source.get("manual")
+                        else raw["quality"],
                         anchor,
                     )
         record["included"] = len(units) > before
@@ -229,7 +280,7 @@ def assemble(manifest: Manifest, snapshot: dict, author: str | None, media: dict
         "images": pictures,
         "videos": videos,
         "gaps": gaps,
-        "visual_semantics": "not_analyzed",
+        "visual_semantics": "+".join(sorted(visual_sources)) or "not_analyzed",
     }
     return Material(manifest, header, units, coverage)
 
