@@ -18,6 +18,7 @@ DEFAULT_WECHAT_COLLECTOR: WechatCollector = "weixinmp_v1"
 PLATFORMS = ("x", "wechat", "douyin", "xiaohongshu")
 JOB_TIMEOUT = 900
 ATTEMPT_LIMIT = 3
+BATCH_WORKER_ONLINE = "w.seen_at > clock_timestamp() - interval '20 seconds'"
 Code = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_]{1,64}$")]
 Milliseconds = Annotated[int, Field(ge=0, le=9_223_372_036_854_775_807)]
 TimedStage = Literal["discovery", "detail", "ingestion", "archive"]
@@ -200,8 +201,10 @@ def claim(
     job_ids: list[str] | None = None,
 ) -> dict | None:
     """Expire abandoned leases, enqueue the next due source and lease one eligible job."""
-    if (wechat_links and platforms != ["wechat"]) or (job_ids is not None and not wechat_links):
+    if wechat_links and platforms != ["wechat"]:
         raise ValueError("invalid_wechat_scope")
+    if job_ids is not None and (not job_ids or len(platforms) != 1):
+        raise ValueError("invalid_job_scope")
     if job_ids is not None:
         job_ids = [str(UUID(key)) for key in job_ids]
     with database() as cursor:
@@ -211,17 +214,23 @@ def claim(
             cursor.execute(
                 """UPDATE data.collector_jobs j SET status='failed',finished_at=now()
                 WHERE j.status='queued' AND j.collector_type='weixinmp_v2'
+                  AND ((%s::uuid[] IS NULL AND NOT EXISTS (
+                    SELECT 1 FROM data.collector_batch_items i WHERE i.job_id=j.id))
+                    OR j.id=ANY(%s::uuid[]))
                   AND j.created_at<=now()-interval '24 hours' AND (EXISTS(
                     SELECT 1 FROM data.follow_operations f WHERE f.source_id=j.source_id
                     AND f.response->>'initial_job_id'=j.id::text
                     AND f.response->>'result'='waiting_for_refresh') OR EXISTS(
                     SELECT 1 FROM data.collector_attempts t WHERE t.job_id=j.id AND t.attempt=j.attempts
-                    AND t.errors->0->>'reason'='weixinmp_profile_cache_stale'))"""
+                    AND t.errors->0->>'reason'='weixinmp_profile_cache_stale'))""",
+                (job_ids, job_ids),
             )
         cursor.execute(
-            """SELECT * FROM data.collector_jobs WHERE status='running' AND lease_until<=now()
+            """SELECT j.* FROM data.collector_jobs j WHERE j.status='running' AND j.lease_until<=now()
                AND (NOT %s OR collector_type='weixinmp_v1')
-               AND (%s::uuid[] IS NULL OR id=ANY(%s::uuid[])) FOR UPDATE""",
+               AND ((%s::uuid[] IS NULL AND NOT EXISTS (
+                   SELECT 1 FROM data.collector_batch_items i WHERE i.job_id=j.id))
+                   OR j.id=ANY(%s::uuid[])) FOR UPDATE OF j""",
             (wechat_links, job_ids, job_ids),
         )
         for job in cursor.fetchall():
@@ -257,6 +266,7 @@ def claim(
         )
         cursor.execute(
             f"""SELECT j.id,j.source_id,j.collector_type,a.platform,a.handle,
+                       i.batch_id,
                        CASE WHEN a.platform IN ('x','douyin') AND s.scope='personal'
                          AND a.external_account_id IS NOT NULL
                          THEN s.org_id::text||'/'||s.owner_id::text
@@ -278,10 +288,17 @@ def claim(
                        EXISTS(SELECT 1 FROM data.follow_operations f WHERE f.source_id=s.id) AS follow_flow,
                        coalesce(s.display_label,a.display_name) AS name
                 FROM data.collector_jobs j JOIN data.sources s ON s.id=j.source_id
+                LEFT JOIN data.collector_batch_items i ON i.job_id=j.id
                 JOIN data.source_accounts a ON a.id=s.account_id
                 JOIN data.collector_platform_settings p ON p.org_id=s.org_id AND p.platform=a.platform
                 WHERE j.status IN ('queued','retrying') AND j.ready_at<=now() AND a.platform=ANY(%s)
-                  AND (%s::uuid[] IS NULL OR (j.id=ANY(%s::uuid[]) AND j.trigger='manual'))
+                  AND ((%s::uuid[] IS NULL AND i.batch_id IS NULL)
+                    OR (j.id=ANY(%s::uuid[]) AND j.trigger='manual'))
+                  AND (i.batch_id IS NULL OR EXISTS (
+                      SELECT 1 FROM data.collector_batches b
+                      JOIN data.source_subscriptions sub ON sub.org_id=b.org_id AND sub.user_id=b.user_id
+                      WHERE b.id=i.batch_id AND sub.source_id=s.id AND sub.is_following))
+                  AND (%s OR j.collector_type IS DISTINCT FROM 'weixinmp_v1' OR i.batch_id IS NULL)
                   AND (NOT %s OR j.collector_type='weixinmp_v1')
                   AND (%s OR NOT EXISTS (SELECT 1 FROM data.wechat_link_jobs w WHERE w.job_id=j.id))
                   AND NOT j.stop_requested AND (a.platform<>'douyin' OR j.trigger='manual')
@@ -292,6 +309,7 @@ def claim(
                   AND NOT EXISTS(SELECT 1 FROM data.collector_jobs r JOIN data.sources rs ON rs.id=r.source_id
                                  JOIN data.source_accounts ra ON ra.id=rs.account_id
                                  WHERE r.status='running' AND ra.platform=a.platform
+                                 AND (r.lease_until IS NULL OR r.lease_until>now())
                                  AND NOT (%s AND EXISTS (
                                      SELECT 1 FROM data.wechat_link_jobs w WHERE w.job_id=r.id)))
                 ORDER BY j.ready_at,j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED""",
@@ -299,6 +317,7 @@ def claim(
                 platforms,
                 job_ids,
                 job_ids,
+                wechat_links,
                 wechat_links,
                 wechat_links,
                 supports_weixinmp_v2,

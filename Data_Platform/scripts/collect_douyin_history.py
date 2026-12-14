@@ -15,12 +15,14 @@ from playwright.sync_api import sync_playwright
 
 if __package__:
     from .collector_timing import TIMING_ENV, measure_stage
+    from .collector_transport import helper_command
     from .douyin_public import latest_page, profile_pages, read_work, work_url
     from .douyin_sources import BASE, FOLLOWED_DOUYIN, PROFILE_ID, DouyinSource, resolve_accounts
     from .platform_session import SessionError, check_page, reader_page
     from .x_public_io import ROOT, write_json
 else:
     from collector_timing import TIMING_ENV, measure_stage
+    from collector_transport import helper_command
     from douyin_public import latest_page, profile_pages, read_work, work_url
     from douyin_sources import BASE, FOLLOWED_DOUYIN, PROFILE_ID, DouyinSource, resolve_accounts
     from platform_session import SessionError, check_page, reader_page
@@ -28,7 +30,7 @@ else:
 
 
 def followed_accounts(member: str | None = None) -> list[DouyinSource]:
-    """Read active subscriptions via the running API container's existing DB connection."""
+    """Read active subscriptions via an isolated database helper."""
     query = f"""
 import json
 from app.db import database
@@ -49,7 +51,7 @@ with database() as cur:
     print(json.dumps(cur.fetchall()))
 """
     output = subprocess.check_output(
-        ["docker", "compose", "exec", "-T", "api", "python", "-"],
+        [*helper_command(), "collector-store", "python", "-"],
         input=query.encode(),
         cwd=ROOT,
     )
@@ -263,7 +265,7 @@ def main() -> None:
             f"{args.output.resolve()}:/history",
             "-w",
             "/workspace",
-            "api",
+            "collector-store",
             "python",
             "-m",
             "scripts.archive_douyin_history",

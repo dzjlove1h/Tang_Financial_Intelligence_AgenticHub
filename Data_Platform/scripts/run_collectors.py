@@ -216,7 +216,7 @@ def command_for(job: dict, output: Path, container_name: str) -> list[str]:
             *compose,
             "-e",
             "DP_XHS_COOKIE",
-            "api",
+            "collector-store",
             "python",
             "-m",
             "scripts.persist_xiaohongshu_history",
@@ -224,7 +224,7 @@ def command_for(job: dict, output: Path, container_name: str) -> list[str]:
             job["name"],
             "--source-id",
             source,
-            *(["--latest-one"] if job.get("follow_flow") else []),
+            *(["--latest-one"] if job.get("follow_flow") or job.get("batch_id") else []),
         ]
     ca = Path(os.environ.get("DP_X_CA_FILE") or ROOT / ".local/x-ca.pem")
     if ca.is_file():
@@ -243,7 +243,7 @@ def command_for(job: dict, output: Path, container_name: str) -> list[str]:
         "DP_X_COOKIE=" if job.get("browser_member") else "DP_X_COOKIE",
         "-v",
         f"{output}:/history",
-        "api",
+        "collector-store",
         "python",
         "-m",
         "scripts.collect_x_incremental",
@@ -432,7 +432,7 @@ def execute(
                     "external_content_id": str(key),
                     "result": "stored" if changed else "unchanged",
                 }
-            elif job.get("follow_flow") or platform == "douyin":
+            elif job.get("batch_id") or job.get("follow_flow") or platform == "douyin":
                 errors = [failure("worker", "collector_result_unavailable")]
         if result.returncode and not errors:
             errors = [failure("launch", f"collector_exit_{abs(result.returncode)}")]

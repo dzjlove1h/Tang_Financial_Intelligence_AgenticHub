@@ -12,6 +12,7 @@ from pydantic import AwareDatetime, BaseModel, Field, model_validator
 from .auth import Actor, CurrentActor
 from .collector_queue import (
     ATTEMPT_LIMIT,
+    BATCH_WORKER_ONLINE,
     DEFAULT_WECHAT_COLLECTOR,
     ELIGIBLE,
     Platform,
@@ -57,6 +58,7 @@ class Trigger(BaseModel):
 
 
 class JobFilters(BaseModel):
+    batch_id: UUID | None = None
     platform: ManagedPlatform | None = None
     collector_type: WechatCollector | None = None
     source_id: UUID | None = None
@@ -234,16 +236,30 @@ def enqueue(cursor: RealDictCursor, source_id: UUID, request: Trigger) -> dict:
     return job
 
 
+def _batch_filter(actor: Actor, batch_id: UUID | None) -> tuple[str, tuple]:
+    if batch_id is None:
+        return "", ()
+    return (
+        """AND EXISTS (SELECT 1 FROM data.collector_batch_items i
+            JOIN data.collector_batches b ON b.id=i.batch_id
+            WHERE i.job_id=j.id AND b.id=%s AND b.org_id=%s AND b.user_id=%s)""",
+        (str(batch_id), actor.org_id, actor.user_id),
+    )
+
+
 def query_jobs(cursor: RealDictCursor, actor: Actor, filters: JobFilters) -> list[dict]:
     """Read one page of visible jobs and one extra row to detect a following page."""
     if filters.platform in FLASH_PLATFORMS:
+        if filters.batch_id:
+            raise HTTPException(422, "Article filters do not apply to flash")
         return flash.jobs(cursor, actor, filters)
+    scope, params = _batch_filter(actor, filters.batch_id)
     anchor: datetime | None = None
     after = str(filters.cursor) if filters.cursor else None
     if after:
         cursor.execute(
-            f"SELECT j.created_at {JOB_SOURCE} WHERE {SOURCE_VISIBILITY} AND j.id=%s",
-            (actor.org_id, actor.user_id, after),
+            f"SELECT j.created_at {JOB_SOURCE} WHERE {SOURCE_VISIBILITY} {scope} AND j.id=%s",
+            (actor.org_id, actor.user_id, *params, after),
         )
         row = cursor.fetchone()
         if row is None:
@@ -253,7 +269,7 @@ def query_jobs(cursor: RealDictCursor, actor: Actor, filters: JobFilters) -> lis
     cursor.execute(
         f"""SELECT {JOB_TIMING}, a.platform,
                    coalesce(s.display_label,a.display_name) AS display_name {JOB_SOURCE}
-            WHERE {SOURCE_VISIBILITY}
+            WHERE {SOURCE_VISIBILITY} {scope}
               AND (%s::uuid IS NULL OR j.source_id=%s)
               AND (%s::text IS NULL OR a.platform=%s)
               AND (%s::text IS NULL OR j.collector_type=%s)
@@ -265,6 +281,7 @@ def query_jobs(cursor: RealDictCursor, actor: Actor, filters: JobFilters) -> lis
         (
             actor.org_id,
             actor.user_id,
+            *params,
             source_id,
             source_id,
             filters.platform,
@@ -329,42 +346,63 @@ def job_details(source_id: UUID, job_id: UUID, actor: CurrentActor) -> dict:
 
 @router.post("/sources/{source_id}/collection-jobs/{job_id}/retry", status_code=202)
 def redrive(source_id: UUID, job_id: UUID, actor: CurrentActor) -> dict:
+    with database() as cursor:
+        return retry_job(cursor, source_id, job_id, actor)
+
+
+def retry_job(cursor: RealDictCursor, source_id: UUID, job_id: UUID, actor: Actor) -> dict:
+    """Renew one failed job in this transaction or raise HTTP 409 for an unsafe retry."""
+    visible_source(cursor, actor, source_id, write=True)
+    cursor.execute(
+        "SELECT * FROM data.collector_jobs WHERE source_id=%s AND id=%s",
+        (str(source_id), str(job_id)),
+    )
+    previous = cursor.fetchone()
+    if not previous:
+        raise HTTPException(404, "Collection job not found")
+    if previous["status"] != "failed":
+        raise HTTPException(409, "Only a failed collection job can be retried")
+    settings = require_eligible(cursor, source_id)
+    if previous["stop_requested"]:
+        raise HTTPException(409, "job_cancelled")
+    # A shared source can have multiple subscribers. Only the batch owner may revive its job.
+    cursor.execute(
+        f"""SELECT b.user_id,sub.is_following,coalesce({BATCH_WORKER_ONLINE},false) AS online
+            FROM data.collector_batch_items i JOIN data.collector_batches b ON b.id=i.batch_id
+            LEFT JOIN data.source_subscriptions sub ON sub.source_id=i.source_id AND sub.user_id=b.user_id
+            LEFT JOIN data.collector_batch_workers w ON w.capability=coalesce(b.collector_type,b.platform)
+            WHERE i.job_id=%s""",
+        (str(job_id),),
+    )
+    if batch := cursor.fetchone():
+        if batch["user_id"] != str(actor.user_id):
+            raise HTTPException(404, "Collection job not found")
+        if not batch["is_following"]:
+            raise HTTPException(409, "job_cancelled")
+        if not batch["online"]:
+            raise HTTPException(503, "collection_worker_offline")
+    check_follow_storage(cursor, actor, str(source_id))
+    if previous["collector_type"] == "weixinmp_v1":
+        cursor.execute(
+            "SELECT 1 FROM data.follow_operations WHERE source_id=%s LIMIT 1",
+            (str(source_id),),
+        )
+        if cursor.fetchone():
+            raise HTTPException(409, "background_only")
+    if settings["platform"] == "douyin" and previous["trigger"] != "manual":
+        raise HTTPException(409, "douyin_manual_only")
     try:
-        with database() as cursor:
-            visible_source(cursor, actor, source_id, write=True)
-            cursor.execute(
-                "SELECT * FROM data.collector_jobs WHERE source_id=%s AND id=%s",
-                (str(source_id), str(job_id)),
-            )
-            previous = cursor.fetchone()
-            if not previous:
-                raise HTTPException(404, "Collection job not found")
-            if previous["status"] != "failed":
-                raise HTTPException(409, "Only a failed collection job can be retried")
-            settings = require_eligible(cursor, source_id)
-            if previous["stop_requested"]:
-                raise HTTPException(409, "job_cancelled")
-            check_follow_storage(cursor, actor, str(source_id))
-            if previous["collector_type"] == "weixinmp_v1":
-                cursor.execute(
-                    "SELECT 1 FROM data.follow_operations WHERE source_id=%s LIMIT 1",
-                    (str(source_id),),
-                )
-                if cursor.fetchone():
-                    raise HTTPException(409, "background_only")
-            if settings["platform"] == "douyin" and previous["trigger"] != "manual":
-                raise HTTPException(409, "douyin_manual_only")
-            cursor.execute(
-                """UPDATE data.collector_jobs SET status='retrying',ready_at=now(),finished_at=NULL,
-                   attempt_limit=attempts+%s WHERE id=%s AND status='failed' RETURNING *""",
-                (1 if settings["platform"] == "douyin" else ATTEMPT_LIMIT, str(job_id)),
-            )
-            job = cursor.fetchone()
-            if not job:
-                raise HTTPException(409, "Collection job is no longer failed")
-            return job
+        cursor.execute(
+            """UPDATE data.collector_jobs SET status='retrying',ready_at=now(),finished_at=NULL,
+           attempt_limit=attempts+%s WHERE id=%s AND status='failed' RETURNING *""",
+            (1 if settings["platform"] == "douyin" else ATTEMPT_LIMIT, str(job_id)),
+        )
     except UniqueViolation as error:
         raise HTTPException(409, "A collection job is already active for this source") from error
+    job = cursor.fetchone()
+    if not job:
+        raise HTTPException(409, "Collection job is no longer failed")
+    return job
 
 
 @router.get("/collection-failures")
@@ -373,6 +411,7 @@ def failures(
     platform: ManagedPlatform | None = None,
     collector_type: WechatCollector | None = None,
     source_id: UUID | None = None,
+    batch_id: UUID | None = None,
     unresolved_only: bool = False,
     limit: Limit = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -380,16 +419,17 @@ def failures(
     """List failed attempts, including failures later resolved by another attempt."""
     with database() as cursor:
         if platform in FLASH_PLATFORMS:
-            if source_id or collector_type:
+            if source_id or collector_type or batch_id:
                 raise HTTPException(422, "Article filters do not apply to flash")
             return flash.failures(cursor, actor, platform, unresolved_only, limit, offset)
+        scope, params = _batch_filter(actor, batch_id)
         cursor.execute(
             f"""SELECT f.*,j.source_id,j.collector_type,j.status AS job_status,
                       CASE WHEN j.status='retrying' THEN j.ready_at END AS next_retry_at,
                       a.platform,coalesce(s.display_label,a.display_name) AS display_name
                FROM data.collector_attempts f JOIN data.collector_jobs j ON j.id=f.job_id
                JOIN data.sources s ON s.id=j.source_id JOIN data.source_accounts a ON a.id=s.account_id
-               WHERE f.status='failed' AND {SOURCE_VISIBILITY}
+               WHERE f.status='failed' AND {SOURCE_VISIBILITY} {scope}
                  AND (%s::text IS NULL OR a.platform=%s) AND (%s::uuid IS NULL OR s.id=%s)
                  AND (%s::text IS NULL OR j.collector_type=%s)
                  AND (NOT %s OR j.status<>'succeeded')
@@ -397,6 +437,7 @@ def failures(
             (
                 actor.org_id,
                 actor.user_id,
+                *params,
                 platform,
                 platform,
                 str(source_id) if source_id else None,

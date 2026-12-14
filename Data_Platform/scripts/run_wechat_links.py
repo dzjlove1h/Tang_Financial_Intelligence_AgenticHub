@@ -5,14 +5,15 @@ import os
 import subprocess
 import threading
 import time
-from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from datetime import datetime
 from uuid import UUID
 
 from scripts.collect_weixinmp import _latest
+from scripts.collector_transport import CollectorStore, report_attempt
 from scripts.wechat_reading_export import reading_export
-from scripts.wechat_runtime import ROOT, compose_command, v1_python
+from scripts.wechat_runtime import compose_command, v1_python
 from scripts.weixinmp_adapter import can_retain_text
 
 PRINT_LOCK = threading.Lock()
@@ -64,74 +65,14 @@ def _ms(t: int) -> int:
     return (time.perf_counter_ns() - t) // 1_000_000
 
 
-class Store:
-    """Keep database helpers warm over private stdin/stdout. No API port is published."""
+class Store(CollectorStore):
+    """Use the WeChat protocol and its optional reader CA."""
 
-    def __enter__(self):
-        self.lock = threading.Lock()
-        self.writes = threading.Lock()
-        self.seq = 0
-        self.responses = {}
-        self.process = subprocess.Popen(
-            [
-                *compose_command(reader=True),
-                "api",
-                "python",
-                "-u",
-                "-m",
-                "scripts.wechat_link_store",
-            ],
-            cwd=ROOT,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        self.reader = threading.Thread(target=self._listen, daemon=True)
-        self.reader.start()
-        return self
+    module = "scripts.wechat_link_store"
 
-    def _listen(self) -> None:
-        try:
-            for line in self.process.stdout:
-                seq, result = json.loads(line)
-                with self.lock:
-                    reply = self.responses.get(seq)
-                    if reply:
-                        reply.set_result(result)
-        finally:
-            with self.lock:
-                for reply in self.responses.values():
-                    if not reply.done():
-                        reply.set_exception(RuntimeError("wechat_store_closed"))
-
-    def call(self, op: str, **params) -> dict:
-        """Send one private request and await its matching reply or a bounded timeout."""
-        with self.lock:
-            self.seq += 1
-            seq = self.seq
-            result = self.responses[seq] = Future()
-        try:
-            data = json.dumps(dict(op=op, seq=seq, **params), ensure_ascii=False).encode()
-            with self.writes:
-                self.process.stdin.write(data + b"\n")
-                self.process.stdin.flush()
-            reply = result.result(timeout=600 if op == "archive" else 90)
-            if reply.get("error"):
-                raise RuntimeError(reply["error"])
-            return reply
-        finally:
-            with self.lock:
-                self.responses.pop(seq, None)
-
-    def __exit__(self, *exc):
-        self.process.stdin.close()
-        try:
-            self.process.wait(timeout=20)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            self.process.wait()
-        self.reader.join(timeout=3)
-        self.process.stdout.close()
+    @staticmethod
+    def command() -> list[str]:
+        return compose_command(reader=True)
 
 
 class Attempt:
@@ -253,14 +194,7 @@ class Attempt:
             quality=quality,
         )
         start = time.perf_counter_ns()
-        for n in range(3):
-            try:
-                receipt = self.store.call("complete", payload=payload)
-                break
-            except (TimeoutError, RuntimeError, OSError):
-                if n == 2:
-                    raise
-                time.sleep(1 + n)
+        receipt = report_attempt(self.store, payload)
         if cache is not None and receipt["status"] != "retrying":
             cache.pop(self.job["id"], None)
         _event(

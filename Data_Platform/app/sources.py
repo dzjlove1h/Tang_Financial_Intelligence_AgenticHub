@@ -145,14 +145,18 @@ def list_sources(actor: CurrentActor, include_latest: bool = False) -> list[dict
 
 
 def stop_outstanding(cursor, sid: str) -> None:
-    """Cancel work when no active subscription remains, including work leased before a refollow."""
+    """Stop a member’s batch on unfollow and shared jobs on the last unfollow, even if leased."""
     cursor.execute(
         """UPDATE data.collector_jobs j SET stop_requested=true,
         status=CASE WHEN j.status='running' THEN j.status ELSE 'failed' END,
         finished_at=CASE WHEN j.status='running' THEN NULL ELSE now() END
         WHERE j.source_id=%s AND j.status IN ('queued','retrying','running')
         AND NOT EXISTS (SELECT 1 FROM data.sources s JOIN data.source_subscriptions sub
-        ON sub.source_id=s.id WHERE s.id=j.source_id AND s.business_status='active' AND sub.is_following)""",
+        ON sub.source_id=s.id
+        LEFT JOIN data.collector_batch_items i ON i.job_id=j.id
+        LEFT JOIN data.collector_batches b ON b.id=i.batch_id
+        WHERE s.id=j.source_id AND s.business_status='active' AND sub.is_following
+          AND (i.batch_id IS NULL OR (sub.org_id=b.org_id AND sub.user_id=b.user_id)))""",
         (sid,),
     )
 

@@ -1,7 +1,9 @@
 # Optional local-only profile reader. Grant access to one org_id/user_id, never to every member.
 services:
   api:
-    environment:
+    environment: &reader
       DP_WECHAT_LOOKUP_MEMBER: ${DP_WECHAT_LOOKUP_MEMBER:-}
       DP_BROWSER_LOOKUP_MEMBER: ${DP_BROWSER_LOOKUP_MEMBER:-}
       DP_BROWSER_LOGIN_PLATFORMS: ${DP_BROWSER_LOGIN_PLATFORMS:-}
+  collector-store:
+    environment: *reader

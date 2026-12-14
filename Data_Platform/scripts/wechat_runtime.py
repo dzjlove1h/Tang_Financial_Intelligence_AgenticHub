@@ -11,8 +11,10 @@ from pathlib import Path
 
 if __package__:
     from .collector_timing import TIMING_ENV
+    from .collector_transport import helper_command
 else:
     from collector_timing import TIMING_ENV
+    from collector_transport import helper_command
 
 ROOT = Path(__file__).resolve().parents[1]
 LIFETIME_SECONDS = 1800
@@ -54,20 +56,7 @@ def v1_python() -> str | None:
 
 def compose_command(*, reader: bool) -> list[str]:
     """Build the original isolated pipeline environment. Fail closed on an invalid CA file."""
-    args = [
-        "docker",
-        "compose",
-        "run",
-        "--rm",
-        "--no-deps",
-        "-T",
-        "-e",
-        TIMING_ENV,
-        "-v",
-        f"{ROOT}:/workspace:ro",
-        "-w",
-        "/workspace",
-    ]
+    args = helper_command()
     if reader and sys.platform == "win32":
         configured = os.environ.get("DP_WECHAT_CA_FILE")
         cert = Path(configured) if configured else ROOT / ".local" / "wechat-ca.pem"
@@ -101,7 +90,7 @@ class WechatRuntime:
             # The bounded lifetime also reaps the workspace after a killed host worker.
             lifetime = max(LIFETIME_SECONDS, timeout + 120)
             result = subprocess.run(
-                [*compose_command(reader=True), "-d", "api", "sleep", str(lifetime)],
+                [*compose_command(reader=True), "-d", "collector-store", "sleep", str(lifetime)],
                 cwd=ROOT,
                 capture_output=True,
                 check=True,

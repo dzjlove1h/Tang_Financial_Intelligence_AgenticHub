@@ -1,18 +1,14 @@
 """Transactional V1 link handoffs, idempotent stages and a private stdio worker."""
 
-import json
-import sys
-import threading
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-import psycopg2
 from psycopg2.extras import Json
 
 from app.collector_queue import ATTEMPT_LIMIT, ELIGIBLE, Completion, claim, complete
 from app.db import database
+from scripts.collector_transport import serve
 from scripts.persist_wechat_history import (
     ArticleObject,
     archive_objects,
@@ -452,29 +448,8 @@ def dispatch(req: dict) -> dict:
 
 
 def main() -> None:
-    """Handle concurrent, bounded host requests without opening a network listener."""
-    output = threading.Lock()
-
-    def respond(req: dict) -> None:
-        try:
-            result = dispatch(req)
-        except ValueError as exc:
-            code = str(exc)
-            result = {
-                "error": code
-                if code.isascii() and code.isidentifier() and len(code) <= 64
-                else "invalid_wechat_data"
-            }
-        except psycopg2.Error:
-            result = {"error": "wechat_db_error"}
-        except Exception as exc:
-            result = {"error": "wechat_" + type(exc).__name__[:48]}
-        with output:
-            print(json.dumps([req["seq"], result], default=str), flush=True)
-
-    with ThreadPoolExecutor(max_workers=5) as pool:
-        for line in sys.stdin.buffer:
-            pool.submit(respond, json.loads(line))
+    """Serve the private WeChat handoff protocol on stdio."""
+    serve(dispatch, namespace="wechat")
 
 
 if __name__ == "__main__":

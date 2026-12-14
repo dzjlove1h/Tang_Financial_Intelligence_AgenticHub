@@ -17,6 +17,7 @@ from playwright.sync_api import TimeoutError as BrowserTimeout
 from playwright.sync_api import sync_playwright
 
 from scripts import probe_xiaohongshu_http as red
+from scripts.collector_transport import helper_command
 
 ROOT = Path(__file__).resolve().parents[1]
 USER_MENU = 'a[href*="/user/profile/"]'
@@ -358,11 +359,8 @@ def main() -> int:
             checkpoint = _latest(page, args.author or "")
         process = subprocess.run(
             [
-                "docker",
-                "compose",
-                "exec",
-                "-T",
-                "api",
+                *helper_command(),
+                "collector-store",
                 "python",
                 "-m",
                 "scripts.persist_xiaohongshu_history",

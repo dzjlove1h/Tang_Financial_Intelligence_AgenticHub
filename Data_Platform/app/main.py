@@ -10,6 +10,7 @@ from .ai_gateway import router as ai_router
 from .ai_media import router as ai_media_router
 from .anchors import router as anchors_router
 from .article_detail import router as article_detail_router
+from .collection_batches import router as batches_router
 from .collectors import router as collectors_router
 from .contents import router as contents_router
 from .db import database
@@ -53,6 +54,7 @@ app.include_router(wechat_verification_router)
 app.include_router(article_detail_router)
 app.include_router(scheduling_router)
 app.include_router(collectors_router)
+app.include_router(batches_router)
 app.include_router(flash_management_router)
 app.include_router(flash_router)
 app.include_router(history_router)
