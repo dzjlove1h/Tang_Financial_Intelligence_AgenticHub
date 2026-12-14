@@ -9,9 +9,9 @@ from psycopg2.errors import UniqueViolation
 from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from scripts.wechat_locator import ARTICLE_KEY, lead_key
+from scripts.wechat_locator import ARTICLE_KEY, PROFILE_KEY, lead_key, native_profile, profile_key
 
-from . import browser_lookups, wechat_lookups
+from . import browser_lookups, wechat_desktop, wechat_lookups
 from .auth import Actor, CurrentActor
 from .collector_queue import Platform
 from .collectors import CollectionSchedule, Trigger, enqueue, save_schedule
@@ -37,13 +37,17 @@ class Resolve(Input):
     platform: Platform
     input: str = Field(min_length=1, max_length=2048)
     candidate_id: UUID | None = None
+    wechat_choice_id: UUID | None = None
+    poll_only: bool = False
 
 
 class Search(Input):
     platform: Platform
     query: str = Field(min_length=1, max_length=2048)
     mode: Literal["local", "external", "all"] = "all"
-    match: Literal["auto", "nickname", "cached_article"] = "auto"
+    match: Literal["auto", "nickname", "cached_article", "wechat_client"] = "auto"
+    operation_id: UUID | None = None
+    poll_only: bool = False
     limit: int = Field(ge=1, le=50, default=20)
     cursor: UUID | None = None
 
@@ -88,6 +92,7 @@ def _settings(db, actor, platform):
 def capabilities(platform: Platform, actor: CurrentActor) -> dict:
     """Return the actual platform policy without exposing credentials."""
     xhs = platform == "xiaohongshu" and browser_lookups.authorized(actor)
+    desktop = platform == "wechat" and wechat_desktop.enabled(actor)
     x_people = platform == "x" and browser_lookups.session_enabled(
         platform, f"{actor.org_id}/{actor.user_id}"
     )
@@ -98,13 +103,16 @@ def capabilities(platform: Platform, actor: CurrentActor) -> dict:
             "supports_schedule": platform != "douyin",
             "local_session_configured": xhs
             or browser_lookups.session_enabled(platform, f"{actor.org_id}/{actor.user_id}"),
-            "external_keyword_search": xhs or x_people,
+            "wechat_desktop": desktop,
+            "external_keyword_search": xhs or x_people or desktop,
             "external_input": "keyword_handle_id_or_link"
             if xhs
             else "keyword_handle_or_link"
             if x_people
             else "handle_or_link"
             if platform == "x"
+            else "client_keyword_or_cached_profile_or_article"
+            if desktop
             else "exact_cached_name_id_or_article"
             if platform == "wechat" and wechat_lookups.authorized(actor)
             else "official_link",
@@ -171,6 +179,7 @@ def _get(db, actor, candidate_id):
             row["profile"].get("evidence_kind") == "wechat_profile_cache"
             and not wechat_lookups.authorized(actor)
         )
+        or (row["profile"].get("reader") == "wechat_desktop" and not wechat_desktop.enabled(actor))
         or (
             row["profile"].get("reader") == "local_browser"
             and not browser_lookups.authorized(actor)
@@ -195,14 +204,32 @@ def _external(actor, platform, value, *, nickname=False, expected=None, cached_a
         return [], "invalid_search_term"
     if platform == "wechat":
         urls = LINK.findall(value)
-        key = lead_key(urls[0].rstrip(".,)")) if len(urls) == 1 else None
-        if (cached_article and not key) or ARTICLE_KEY.fullmatch(value):
+        url = urls[0].rstrip(".,)") if len(urls) == 1 else ""
+        key = lead_key(url)
+        native = native_profile(value)
+        home = profile_key(url)
+        if (
+            (cached_article and not key)
+            or ARTICLE_KEY.fullmatch(value)
+            or PROFILE_KEY.fullmatch(value)
+            or ("weixin://" in value.lower() and (not native or urls))
+        ):
             return [], "invalid_platform_url"
-        if not urls or cached_article or (key and wechat_lookups.authorized(actor)):
-            cached, state = wechat_lookups.request_profile(actor, key or value)
+        if home or not urls or cached_article or (key and wechat_lookups.authorized(actor)):
+            cached, state = wechat_lookups.request_profile(
+                actor, native[0] if native else home or key or value
+            )
             if cached:
+                if (
+                    native
+                    and (cached["external_account_id"], cached["profile"]["display_name"]) != native
+                ):
+                    return [], "author_mismatch"
                 with database() as db:
-                    return [_decorate(db, actor, cached)], "ok"
+                    profile = _decorate(db, actor, cached)
+                    if native:
+                        profile["matched_by"] = "home"
+                    return [profile], "ok"
             if not key or cached_article or state != "wechat_not_found":
                 return [], state
     try:
@@ -242,6 +269,16 @@ def _external(actor, platform, value, *, nickname=False, expected=None, cached_a
 @router.post("/accounts/resolve")
 def resolve(item: Resolve, actor: CurrentActor) -> dict:
     """Resolve a public locator. Return a diagnostic instead of a fabricated account."""
+    if item.wechat_choice_id or item.poll_only:
+        if item.platform != "wechat" or item.candidate_id or not item.wechat_choice_id:
+            raise HTTPException(422, "invalid_search_term")
+        items, state = wechat_desktop.request_action(
+            actor, item.wechat_choice_id, item.input, select=True, poll_only=item.poll_only
+        )
+        if items:
+            with database() as db:
+                items = [_decorate(db, actor, _get(db, actor, items[0]["candidate_id"]))]
+        return {"items": items, "external_status": state, "next_cursor": None}
     expected = None
     if item.candidate_id:
         with database() as db:
@@ -260,6 +297,19 @@ def resolve(item: Resolve, actor: CurrentActor) -> dict:
 @router.post("/accounts/search")
 def search(item: Search, actor: CurrentActor) -> dict:
     """Find visible subscriptions and independently query supported external locators."""
+    if item.match == "wechat_client" or item.operation_id or item.poll_only:
+        if (
+            item.platform != "wechat"
+            or item.mode != "external"
+            or item.cursor
+            or item.match != "wechat_client"
+            or not item.operation_id
+        ):
+            raise HTTPException(422, "invalid_search_term")
+        items, state = wechat_desktop.request_action(
+            actor, item.operation_id, item.query, select=False, poll_only=item.poll_only
+        )
+        return {"items": items[: item.limit], "external_status": state, "next_cursor": None}
     items, state = [], "not_requested"
     if not item.cursor and item.mode != "local":
         items, state = _external(
@@ -366,10 +416,12 @@ def _apply(db, actor, item, action, source_id):
             raise HTTPException(409, "profile_check_required")
         platform = p["platform"]
         if (
-            (platform == "xiaohongshu" or p.get("session_bound"))
-            and p.get("reader") == "local_browser"
-            and item.scope != "personal"
-        ):
+            p.get("reader") == "wechat_desktop"
+            or (
+                (platform == "xiaohongshu" or p.get("session_bound"))
+                and p.get("reader") == "local_browser"
+            )
+        ) and item.scope != "personal":
             raise HTTPException(422, "personal_session_required")
         if item.initial_fetch == "specified" and (platform != "douyin" or not p.get("work_url")):
             raise HTTPException(422, "douyin_work_required")
@@ -590,6 +642,8 @@ def _list(db, actor, *, platform=None, following=None, sid=None, after=None, lim
         CASE WHEN q.enabled AND v.subscribed AND v.business_status='active' AND p.enabled
              AND v.platform<>'douyin' THEN q.next_run_at END AS next_run_at,
         j.id AS job_id,j.status AS job_status,j.trigger,j.attempts,j.finished_at,
+        j.collector_type AS job_collector_type,
+        CASE WHEN j.status='retrying' AND NOT j.stop_requested THEN j.ready_at END AS next_retry_at,
         CASE WHEN NOT j.stop_requested AND j.status IN ('failed','retrying')
              THEN t.errors->0->>'stage' END AS failure_stage,
         CASE WHEN j.id IS NULL THEN NULL WHEN EXISTS(

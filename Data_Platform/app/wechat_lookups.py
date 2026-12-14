@@ -11,7 +11,7 @@ from uuid import UUID
 
 from psycopg2.extras import Json
 
-from scripts.wechat_locator import ARTICLE_KEY, NATIVE_ID
+from scripts.wechat_locator import ARTICLE_KEY, NATIVE_ID, PROFILE_KEY
 
 from .auth import Actor
 from .db import database
@@ -162,11 +162,62 @@ def _identity_matches(query: str, uid: str, name: str, article_key: str | None =
         return False
     if not isinstance(name, str) or not name.strip() or len(name) > 100 or not name.isprintable():
         return False
-    if ARTICLE_KEY.fullmatch(query):
+    if ARTICLE_KEY.fullmatch(query) or PROFILE_KEY.fullmatch(query):
         return query == article_key
     if NATIVE_ID.fullmatch(query):
         return uid == query
     return name == query
+
+
+def _save_profile(db, scope, query, reply, *, issuer=None):
+    uid = reply["uid"]
+    if not _identity_matches(query, uid, reply["name"], reply.get("article_key")):
+        raise ValueError("identity_mismatch")
+    stamp = datetime.fromtimestamp(int(reply["observed"]), UTC)
+    age = (datetime.now(UTC) - stamp).total_seconds()
+    by_url = ARTICLE_KEY.fullmatch(query) or PROFILE_KEY.fullmatch(query)
+    if age < 0 or (by_url and (age > 21600 or not reply.get("published"))):
+        raise ValueError("invalid_observation")
+    avatar = reply.get("avatar") or ""
+    url = urlsplit(avatar)
+    safe = (
+        url.scheme == "https"
+        and url.netloc in {"wx.qlogo.cn", "mmbiz.qpic.cn", "wx.qpic.cn"}
+        and not url.query
+        and not url.fragment
+    )
+    profile = dict(
+        platform="wechat",
+        external_account_id=uid,
+        handle=uid,
+        display_name=reply["name"],
+        home_url=None,
+        avatar_url=avatar if safe else None,
+        bio=reply.get("bio", "")[:1000],
+        evidence_kind="wechat_profile_cache",
+        matched_by=("article" if ARTICLE_KEY.fullmatch(query) else "home")
+        if by_url
+        else "id"
+        if NATIVE_ID.fullmatch(query)
+        else "name",
+        profile_observed_at=stamp.isoformat(),
+        reason_code="wechat_cache_stale" if age > 21600 else "background_check_required",
+    )
+    if age <= 21600 and reply.get("published"):
+        published = datetime.fromisoformat(reply["published"])
+        if published.tzinfo is None or (published - stamp).total_seconds() > 5:
+            raise ValueError("invalid_publication")
+        profile["latest_published_at"] = published.isoformat()
+    if issuer is not None:
+        if age > 60 or not profile.get("latest_published_at"):
+            raise ValueError("invalid_observation")
+        profile.update(reader="wechat_desktop", matched_by="desktop", issuer=issuer)
+    db.execute(
+        """INSERT INTO data.follow_candidates(org_id,user_id,platform,external_account_id,profile)
+           VALUES(%s,%s,'wechat',%s,%s) RETURNING id""",
+        (*scope, uid, Json(profile)),
+    )
+    return db.fetchone()["id"]
 
 
 def _finish(db, scope, reply):
@@ -183,52 +234,7 @@ def _finish(db, scope, reply):
     code = reply["state"]
     candidate = None
     if code == "ok":
-        uid = reply["uid"]
-        query = pending["account_name"]
-        if not _identity_matches(query, uid, reply["name"], reply.get("article_key")):
-            raise ValueError("identity_mismatch")
-        stamp = datetime.fromtimestamp(int(reply["observed"]), UTC)
-        age = (datetime.now(UTC) - stamp).total_seconds()
-        if age < 0 or (
-            ARTICLE_KEY.fullmatch(query) and (age > 21600 or not reply.get("published"))
-        ):
-            raise ValueError("invalid_observation")
-        avatar = reply.get("avatar") or ""
-        url = urlsplit(avatar)
-        safe = (
-            url.scheme == "https"
-            and url.netloc in {"wx.qlogo.cn", "mmbiz.qpic.cn", "wx.qpic.cn"}
-            and not url.query
-            and not url.fragment
-        )
-        profile = dict(
-            platform="wechat",
-            external_account_id=uid,
-            handle=uid,
-            display_name=reply["name"],
-            home_url=None,
-            avatar_url=avatar if safe else None,
-            bio=reply.get("bio", "")[:1000],
-            evidence_kind="wechat_profile_cache",
-            matched_by="article"
-            if ARTICLE_KEY.fullmatch(query)
-            else "id"
-            if NATIVE_ID.fullmatch(query)
-            else "name",
-            profile_observed_at=stamp.isoformat(),
-            reason_code="wechat_cache_stale" if age > 21600 else "background_check_required",
-        )
-        if age <= 21600 and reply.get("published"):
-            published = datetime.fromisoformat(reply["published"])
-            if published.tzinfo is None or (published - stamp).total_seconds() > 5:
-                raise ValueError("invalid_publication")
-            profile["latest_published_at"] = published.isoformat()
-        db.execute(
-            """INSERT INTO data.follow_candidates(org_id,user_id,platform,external_account_id,profile)
-               VALUES(%s,%s,'wechat',%s,%s) RETURNING id""",
-            (*scope, uid, Json(profile)),
-        )
-        candidate = db.fetchone()["id"]
+        candidate = _save_profile(db, scope, pending["account_name"], reply)
     elif code not in ("wechat_not_found", "wechat_ambiguous", "wechat_cache_unavailable"):
         raise ValueError("invalid_lookup_state")
     db.execute(

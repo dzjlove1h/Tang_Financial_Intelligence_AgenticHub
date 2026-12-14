@@ -1,0 +1,119 @@
+event,shanghai_2026_12_14,method,path_id_prefix,http,scope,evidence
+1,18:06:56,PUT,/v1/collectors/wechat/settings,200,正常,enabled=true collector_type=weixinmp_v2
+2,18:06:56,GET,/v2/account-capabilities,200,正常,wechat_desktop=True
+3,18:06:56,GET,/v2/account-capabilities,200,正常,peer  wechat_desktop=False
+4,18:06:56,POST,/v2/accounts/search,403,正常,peer  detail=wechat_desktop_disabled
+5,18:06:57,POST,/v2/accounts/search,410,正常,detail=wechat_choice_expired
+6,18:06:57,POST,/v2/accounts/search,422,正常,detail=invalid_search_term
+7,18:06:57,POST,/v2/accounts/search,422,正常,detail=invalid_search_term
+8,18:06:57,POST,/v2/accounts/search,200,正常,external_status=not_requested count=0
+9,18:06:57,GET,/v2/follows,200,正常,count=0
+10,18:06:57,POST,/v2/accounts/search,200,正常,full name background external_status=wechat_lookup_pending count=0
+11,18:07:03,POST,/v2/accounts/search,200,正常,full name background external_status=ok count=1 reason_code=background_check_required identity_status=verified evidence_kind=wechat_profile_cache matched_by=name can_request=True subscribed=False latest_published_at=2026-12-14T09:44:59+00:00 observed_at=2026-12-14T09:52:16+00:00 uidHash=8096afa9f3
+12,18:09:56,POST,/v2/accounts/search,200,关键词,UI external_status=wechat_desktop_pending count=0
+13,18:09:56,POST,/v2/accounts/search,200,关键词,repeat same id external_status=wechat_desktop_pending count=0
+14,18:09:56,POST,/v2/accounts/search,409,关键词,detail=identity_conflict
+15,18:09:56,POST,/v2/accounts/search,409,关键词,detail=wechat_desktop_busy
+16,18:10:28,POST,/v2/accounts/search,200,关键词,UI poll external_status=ok count=20 query=中国基金
+17,18:10:29,POST,/v2/accounts/resolve,409,关键词,detail=identity_conflict
+18,18:10:29,POST,/v2/accounts/resolve,403,关键词,peer  detail=wechat_desktop_disabled
+19,18:10:29,GET,/v2/account-candidates/a5569400,404,关键词,detail=candidate_not_found
+20,18:10:30,POST,/v2/accounts/resolve,200,关键词,UI external_status=wechat_desktop_pending count=0
+21,18:10:43,POST,/v2/accounts/resolve,200,关键词,UI poll external_status=weixinmp_refresh_failed count=0
+22,18:14:08,POST,/v2/accounts/search,200,互斥冲突,UI external_status=wechat_desktop_pending count=0
+23,18:14:08,POST,/v2/accounts/search,200,互斥冲突,repeat same id external_status=wechat_desktop_pending count=0
+24,18:14:08,POST,/v2/accounts/search,409,互斥冲突,detail=identity_conflict
+25,18:14:08,POST,/v2/accounts/search,409,互斥冲突,detail=wechat_desktop_busy
+26,18:14:18,POST,/v2/accounts/search,200,互斥冲突,UI poll external_status=weixinmp_refresh_failed count=0
+27,18:16:26,POST,/v2/accounts/search,200,公众号全名及原始ID,UI external_status=wechat_desktop_pending count=0
+28,18:16:26,POST,/v2/accounts/search,200,公众号全名及原始ID,repeat same id external_status=wechat_desktop_pending count=0
+29,18:16:26,POST,/v2/accounts/search,409,公众号全名及原始ID,detail=identity_conflict
+30,18:16:26,POST,/v2/accounts/search,409,公众号全名及原始ID,detail=wechat_desktop_busy
+31,18:16:36,POST,/v2/accounts/search,200,公众号全名及原始ID,UI poll external_status=ok count=20 query=中国基金报
+32,18:16:36,POST,/v2/accounts/resolve,409,公众号全名及原始ID,detail=identity_conflict
+33,18:16:36,POST,/v2/accounts/resolve,403,公众号全名及原始ID,peer  detail=wechat_desktop_disabled
+34,18:16:36,GET,/v2/account-candidates/05595837,404,公众号全名及原始ID,detail=candidate_not_found
+35,18:16:37,POST,/v2/accounts/resolve,200,公众号全名及原始ID,UI external_status=wechat_desktop_pending count=0
+36,18:16:46,POST,/v2/accounts/resolve,200,公众号全名及原始ID,UI poll external_status=ok count=1 reason_code=background_check_required identity_status=verified evidence_kind=wechat_profile_cache matched_by=desktop can_request=True subscribed=False latest_published_at=2026-12-14T09:55:00+00:00 observed_at=2026-12-14T10:16:41+00:00 uidHash=8096afa9f3
+37,18:16:47,GET,/v2/account-candidates/e319cf77,404,公众号全名及原始ID,peer  detail=candidate_not_found
+38,18:16:47,POST,/v2/account-candidates/e319cf77/validate,200,公众号全名及原始ID,reason_code=background_check_required identity_status=verified evidence_kind=wechat_profile_cache matched_by=desktop can_request=True subscribed=False latest_published_at=2026-12-14T09:55:00+00:00 observed_at=2026-12-14T10:16:41+00:00 uidHash=8096afa9f3
+39,18:16:47,POST,/v2/follows,422,公众号全名及原始ID,detail=personal_session_required
+40,18:16:47,POST,/v2/accounts/search,200,公众号全名及原始ID,id external_status=wechat_lookup_pending count=0
+41,18:16:51,POST,/v2/accounts/search,200,公众号全名及原始ID,id external_status=ok count=1 reason_code=background_check_required identity_status=verified evidence_kind=wechat_profile_cache matched_by=id can_request=True subscribed=False latest_published_at=2026-12-14T09:55:00+00:00 observed_at=2026-12-14T10:16:41+00:00 uidHash=8096afa9f3
+42,18:16:52,POST,/v2/follows,202,公众号全名及原始ID,UI subscribed=True source_id=2f5b3dde initial_job_id=a40c1ca5 job_status=queued
+43,18:17:17,GET,/v2/follows,200,首采及复采,count=1 subscribed=True source_id=2f5b3dde job_status=running uidHash=8096afa9f3
+44,18:17:17,GET,/v2/follows,200,首采及复采,peer  count=0
+45,18:17:17,GET,/v2/account-candidates/e319cf77,200,首采及复采,reason_code=background_check_required identity_status=verified evidence_kind=wechat_profile_cache matched_by=desktop can_request=True subscribed=True source_id=2f5b3dde latest_published_at=2026-12-14T09:55:00+00:00 observed_at=2026-12-14T10:16:41+00:00 uidHash=8096afa9f3
+46,18:17:17,GET,/v2/follows/2f5b3dde/status,200,首采及复采,subscribed=True source_id=2f5b3dde job_status=running uidHash=8096afa9f3
+47,18:17:17,GET,/v2/follows/2f5b3dde/status,404,首采及复采,peer  detail=source_not_found
+48,18:17:17,POST,/v2/accounts/search,200,首采及复采,article external_status=wechat_lookup_pending count=0
+49,18:17:22,POST,/v2/accounts/search,200,首采及复采,article external_status=ok count=1 reason_code=background_check_required identity_status=verified evidence_kind=wechat_profile_cache matched_by=article can_request=True subscribed=True source_id=2f5b3dde latest_published_at=2026-12-14T09:55:00+00:00 observed_at=2026-12-14T10:16:41+00:00 uidHash=8096afa9f3
+50,18:17:30,GET,/v2/follows/2f5b3dde/contents,200,首采及复采,count=1 id=f38d1899 published_at=2026-12-14T09:55:00Z version=1
+51,18:17:30,GET,/v2/contents/f38d1899,200,首采及复采,id=f38d1899 published_at=2026-12-14T09:55:00Z version=1
+52,18:17:30,GET,/v2/contents/f38d1899/versions/1,200,首采及复采,id=f38d1899 published_at=2026-12-14T09:55:00Z version=1
+53,18:17:30,GET,/v2/follows/2f5b3dde/status,200,首采及复采,subscribed=True result=stored source_id=2f5b3dde job_status=succeeded version=1 uidHash=8096afa9f3
+54,18:17:34,GET,/v2/contents/f38d1899,200,首采及复采,id=f38d1899 published_at=2026-12-14T09:55:00Z version=1
+55,18:17:34,POST,/v1/sources/2f5b3dde/collection-jobs,202,首采及复采,status=queued source_id=2f5b3dde id=808371af
+56,18:18:16,GET,/v2/follows/2f5b3dde/status,200,首采及复采,subscribed=True result=unchanged source_id=2f5b3dde job_status=succeeded version=1 uidHash=8096afa9f3
+57,18:18:36,GET,/v2/contents/f38d1899,200,首采及复采,id=f38d1899 published_at=2026-12-14T09:55:00Z version=1
+58,18:18:56,GET,/v2/contents/f38d1899/versions/1/media/676ca451,200,首采及复采,cover 91641 bytes sha256=ed71c3152b83
+59,18:19:26,GET,/v2/contents/f38d1899/versions/1/media/676ca451,404,首采及复采,peer  detail=Media not found
+60,18:19:36,GET,/v2/contents/f38d1899/versions/1/media/bff93189,200,首采及复采,image 615246 bytes sha256=04fa57a1fc0e
+61,18:19:36,GET,/v2/contents/f38d1899/versions/1/media/bff93189,404,首采及复采,peer  detail=Media not found
+62,18:19:36,GET,/v2/contents/f38d1899/versions/1/media/f6608d38,200,首采及复采,image 2060934 bytes sha256=23c642d4a07c
+63,18:19:36,GET,/v2/contents/f38d1899/versions/1/media/f6608d38,404,首采及复采,peer  detail=Media not found
+64,18:19:36,GET,/v2/contents/f38d1899/versions/1/media/3a03651e,200,首采及复采,image 89820 bytes sha256=d2e8060870a2
+65,18:19:36,GET,/v2/contents/f38d1899/versions/1/media/3a03651e,404,首采及复采,peer  detail=Media not found
+66,18:19:36,GET,/v2/contents/f38d1899,404,首采及复采,peer  detail=Content not found
+67,18:21:17,POST,/v2/accounts/resolve,200,本机主页及头条链接,client home external_status=wechat_lookup_pending count=0
+68,18:21:22,POST,/v2/accounts/resolve,200,本机主页及头条链接,client home external_status=ok count=1 reason_code=background_check_required identity_status=verified evidence_kind=wechat_profile_cache matched_by=home can_request=True subscribed=True source_id=2f5b3dde latest_published_at=2026-12-14T09:55:00+00:00 observed_at=2026-12-14T10:16:41+00:00 uidHash=8096afa9f3
+69,18:21:22,POST,/v2/accounts/resolve,200,本机主页及头条链接,wrong nickname external_status=author_mismatch count=0
+70,18:21:22,POST,/v2/accounts/resolve,200,本机主页及头条链接,duplicate uid external_status=invalid_platform_url count=0
+71,18:21:22,POST,/v2/accounts/resolve,200,本机主页及头条链接,https home external_status=wechat_lookup_pending count=0
+72,18:21:26,POST,/v2/accounts/resolve,200,本机主页及头条链接,https home external_status=ok count=1 reason_code=background_check_required identity_status=verified evidence_kind=wechat_profile_cache matched_by=home can_request=True subscribed=True source_id=2f5b3dde latest_published_at=2026-12-14T09:55:00+00:00 observed_at=2026-12-14T10:16:41+00:00 uidHash=8096afa9f3
+73,18:21:26,POST,/v2/accounts/resolve,200,本机主页及头条链接,peer peer home external_status=wechat_reader_not_configured count=0
+74,18:21:26,POST,/v2/accounts/resolve,200,本机主页及头条链接,duplicate publisher external_status=invalid_platform_url count=0
+75,18:21:26,POST,/v2/accounts/resolve,200,本机主页及头条链接,other host external_status=invalid_platform_url count=0
+76,18:21:26,POST,/v2/accounts/resolve,200,本机主页及头条链接,lead external_status=wechat_lookup_pending count=0
+77,18:21:32,POST,/v2/accounts/resolve,200,本机主页及头条链接,lead external_status=ok count=1 reason_code=background_check_required identity_status=verified evidence_kind=wechat_profile_cache matched_by=article can_request=True subscribed=True source_id=2f5b3dde latest_published_at=2026-12-14T09:55:00+00:00 observed_at=2026-12-14T10:16:41+00:00 uidHash=8096afa9f3
+78,18:21:32,POST,/v2/accounts/resolve,200,本机主页及头条链接,gh external_status=ok count=1 reason_code=background_check_required identity_status=verified evidence_kind=wechat_profile_cache matched_by=id can_request=True subscribed=True source_id=2f5b3dde latest_published_at=2026-12-14T09:55:00+00:00 observed_at=2026-12-14T10:16:41+00:00 uidHash=8096afa9f3
+79,18:21:32,GET,/v2/follows/2f5b3dde/contents,200,本机主页及头条链接,count=1 id=f38d1899 published_at=2026-12-14T09:55:00Z version=1
+80,18:24:43,POST,/v1/sources/2f5b3dde/collection-jobs,202,隔离故障注入,status=queued source_id=2f5b3dde id=bc9ba85e
+81,18:24:46,GET,/v2/follows/2f5b3dde/status,200,隔离故障注入,reason_code=weixinmp_verification_required subscribed=True source_id=2f5b3dde job_status=failed uidHash=8096afa9f3
+82,18:24:46,GET,/v1/sources/2f5b3dde/collection-jobs/bc9ba85e,200,隔离故障注入,status=failed source_id=2f5b3dde id=bc9ba85e
+83,18:24:47,POST,/v1/sources/2f5b3dde/collection-jobs,202,隔离故障注入,status=queued source_id=2f5b3dde id=fe4fe562
+84,18:24:49,GET,/v2/follows/2f5b3dde/status,200,隔离故障注入,reason_code=weixinmp_search_limited subscribed=True source_id=2f5b3dde job_status=failed uidHash=8096afa9f3
+85,18:24:50,GET,/v1/sources/2f5b3dde/collection-jobs/fe4fe562,200,隔离故障注入,status=failed source_id=2f5b3dde id=fe4fe562
+86,18:24:51,POST,/v1/sources/2f5b3dde/collection-jobs,202,隔离故障注入,status=queued source_id=2f5b3dde id=5b84b35d
+87,18:24:53,POST,/v1/sources/2f5b3dde/collection-jobs/5b84b35d/retry,404,隔离故障注入,peer  detail=Source not found
+88,18:24:53,GET,/v2/follows/2f5b3dde/status,200,隔离故障注入,reason_code=weixinmp_login_required subscribed=True source_id=2f5b3dde job_status=failed uidHash=8096afa9f3
+89,18:24:54,POST,/v1/sources/2f5b3dde/collection-jobs/5b84b35d/retry,202,隔离故障注入,UI status=retrying source_id=2f5b3dde id=5b84b35d
+90,18:24:56,GET,/v2/follows/2f5b3dde/status,200,隔离故障注入,reason_code=weixinmp_request_failed subscribed=True source_id=2f5b3dde job_status=retrying uidHash=8096afa9f3
+91,18:24:56,GET,/v1/sources/2f5b3dde/collection-jobs/5b84b35d,200,隔离故障注入,status=retrying source_id=2f5b3dde id=5b84b35d
+92,18:25:08,GET,/v2/follows/2f5b3dde/status,200,隔离故障注入,reason_code=worker_lease_expired subscribed=True source_id=2f5b3dde job_status=retrying uidHash=8096afa9f3
+93,18:25:08,GET,/v1/sources/2f5b3dde/collection-jobs/5b84b35d,200,隔离故障注入,status=retrying source_id=2f5b3dde id=5b84b35d
+94,18:25:55,GET,/v1/sources/2f5b3dde/collection-jobs/5b84b35d,200,恢复实采,status=succeeded source_id=2f5b3dde id=5b84b35d
+95,18:25:55,GET,/v2/follows/2f5b3dde/status,200,恢复实采,subscribed=True result=unchanged source_id=2f5b3dde job_status=succeeded version=1 uidHash=8096afa9f3
+96,18:25:55,GET,/v2/contents/f38d1899,200,恢复实采,id=f38d1899 published_at=2026-12-14T09:55:00Z version=1
+97,18:25:55,GET,/v2/account-capabilities,200,恢复实采,wechat_desktop=True
+98,18:26:29,POST,/v2/follows,202,订阅控制,concurrent replay subscribed=True source_id=2f5b3dde initial_job_id=a40c1ca5 job_status=queued
+99,18:26:29,POST,/v2/follows,202,订阅控制,concurrent replay subscribed=True source_id=2f5b3dde initial_job_id=a40c1ca5 job_status=queued
+100,18:26:29,POST,/v2/follows,409,订阅控制,detail=operation_conflict
+101,18:26:29,POST,/v1/sources/2f5b3dde/actions/pause,200,订阅控制,status=ok
+102,18:26:29,POST,/v1/sources/2f5b3dde/collection-jobs,409,订阅控制,detail=Collection requires an enabled platform and an active followed
+103,18:26:30,POST,/v1/sources/2f5b3dde/actions/resume,200,订阅控制,status=ok
+104,18:26:30,GET,/v2/follows/2f5b3dde/status,200,订阅控制,subscribed=True result=unchanged source_id=2f5b3dde job_status=succeeded version=1 uidHash=8096afa9f3
+105,18:26:30,POST,/v1/sources/2f5b3dde/collection-jobs,202,订阅控制,status=queued source_id=2f5b3dde id=5c51221d
+106,18:26:31,GET,/v2/follows/2f5b3dde/status,200,订阅控制,subscribed=True source_id=2f5b3dde job_status=running uidHash=8096afa9f3
+107,18:26:32,POST,/v2/follows/2f5b3dde/unsubscribe,200,订阅控制,subscribed=False source_id=2f5b3dde
+108,18:26:32,GET,/v2/follows/2f5b3dde/status,200,订阅控制,reason_code=cancelled subscribed=False source_id=2f5b3dde job_status=failed uidHash=8096afa9f3
+109,18:26:32,GET,/v1/sources/2f5b3dde/collection-jobs/5c51221d,200,订阅控制,status=failed source_id=2f5b3dde id=5c51221d
+110,18:26:33,GET,/v2/follows/2f5b3dde/contents,200,订阅控制,count=1 id=f38d1899 published_at=2026-12-14T09:55:00Z version=1
+111,18:26:33,POST,/v2/follows/2f5b3dde/subscribe,201,订阅控制,subscribed=True result=saved_only source_id=2f5b3dde
+112,18:26:33,POST,/v1/sources/2f5b3dde/actions/archive,200,订阅控制,status=ok
+113,18:26:33,POST,/v2/follows/2f5b3dde/subscribe,409,订阅控制,detail=archived
+114,18:26:33,GET,/v2/follows/2f5b3dde/status,200,订阅控制,reason_code=cancelled subscribed=True source_id=2f5b3dde job_status=failed uidHash=8096afa9f3
+115,18:26:33,GET,/v2/follows/2f5b3dde/contents,200,订阅控制,count=1 id=f38d1899 published_at=2026-12-14T09:55:00Z version=1
+116,18:27:12,POST,/v2/accounts/search,200,桌面进程离线,desktop worker offline external_status=wechat_desktop_pending count=0
+117,18:27:38,POST,/v2/accounts/search,410,桌面进程离线,desktop worker offline detail=wechat_choice_expired
+118,18:27:38,GET,/v2/follows/2f5b3dde/status,200,桌面进程离线,reason_code=cancelled subscribed=True source_id=2f5b3dde job_status=failed uidHash=8096afa9f3

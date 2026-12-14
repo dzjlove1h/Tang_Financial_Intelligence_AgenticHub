@@ -31,7 +31,7 @@ def _profile(reader, name):
     return rows[name]
 
 
-def _target(ui, host, name, subject):
+def _cards(ui, host, name):
     """Re-read the same results after navigation. Never resubmit a slow query."""
     root = ui.root(host)
     page = ui.find_page(root, v1.SEARCH_PAGE)
@@ -51,8 +51,12 @@ def _target(ui, host, name, subject):
             raise RuntimeError("weixinmp_verification_required")
         if re.search("过于频繁|搜索太频繁", message):
             raise RuntimeError("weixinmp_search_limited")
+    return ui.account_cards(page)
+
+
+def _target(ui, host, name, subject):
     matches = []
-    for button, label in ui.account_cards(page):
+    for button, label in _cards(ui, host, name) or ():
         header = v1.ACCOUNT_DESCRIPTION.split(label, maxsplit=1)[0].strip()
         if header != name and not header.startswith(name + " "):
             continue
@@ -65,13 +69,18 @@ def _target(ui, host, name, subject):
 
 
 def _fresh(reader, name, uid, before, start_ms):
-    row = _profile(reader, name)
+    rows = reader.read_profiles({name})
+    if name not in rows:
+        return None
+    row = rows[name]
+    if not row:
+        raise RuntimeError("weixinmp_account_ambiguous")
     if row["AccountInfo"]["UserName"] != uid or row["AccountInfo"]["NickName"] != name:
         raise RuntimeError("weixinmp_profile_identity_mismatch")
     server, written = int(row["TimeNow"]), int(row["updateTime"])
     if (
-        server <= int(before["TimeNow"])
-        or written <= int(before["updateTime"])
+        server <= int(before.get("TimeNow", 0))
+        or written <= int(before.get("updateTime", 0))
         or server < start_ms // 1000
         or written < start_ms
     ):
@@ -89,14 +98,17 @@ def _refresh(ui, reader, name, subject):
     if list(ui.browser_pages(v1.PROFILE_PAGE, showName=name)):
         raise RuntimeError("weixinmp_profile_already_open")
     host, _ = ui.search(name, reuse_exact=False)
+    return _open_profile(ui, reader, name, uid, old, host, lambda: _target(ui, host, name, subject))
+
+
+def _open_profile(ui, reader, name, uid, old, host, target):
+    """Only the selected card may open a new profile. Verify its URL and both cache clocks."""
     owned = []
     started = None
 
     def open_match():
         nonlocal started
-        card = ui.wait(
-            lambda: _target(ui, host, name, subject), "weixinmp_no_exact_account", seconds=8
-        )
+        card = ui.wait(target, "weixinmp_no_exact_account", seconds=8)
         started = time.time_ns() // 1_000_000
         ui.click(card, host)
 
@@ -112,8 +124,11 @@ def _refresh(ui, reader, name, subject):
         hwnd, doc = ui.open_tab(open_match, locate, "weixinmp_profile_not_rendered", owned)
         url = ui.value(doc)
         params = parse_qs(urlsplit(url).query)
+        if uid is None:
+            uid = params.get("userName", [""])[0]
         if (
             url.partition("?")[0] != v1.PROFILE_PAGE
+            or not re.fullmatch(r"[A-Za-z0-9_-]{3,128}", uid)
             or params.get("userName") != [uid]
             or params.get("showName") != [name]
         ):
