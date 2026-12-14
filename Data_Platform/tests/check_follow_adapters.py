@@ -4,6 +4,7 @@ import json
 import unittest
 from unittest.mock import patch
 
+from app import browser_lookups
 from app import follow_adapters as adapter
 from scripts import probe_xiaohongshu_http as red
 from scripts import run_collectors as worker
@@ -15,6 +16,33 @@ NOTE = "69f80c0100000000380353f0"
 
 
 class FollowAdapterTests(unittest.TestCase):
+    def test_browser_locators_strip_query_and_reject_mixed_links(self):
+        video = f"https://www.douyin.com/video/{WORK}"
+        self.assertEqual(adapter.browser_locator("douyin", f"分享 {video}?extra=private"), video)
+        profile = f"{red.ORIGIN}/user/profile/{NOTE}"
+        self.assertEqual(
+            adapter.browser_locator("xiaohongshu", profile + "?xsec_token=private"), profile
+        )
+        for value in (video + " " + video, "https://www.douyin.com.evil.example/video/" + WORK):
+            with self.assertRaises(adapter.Unavailable):
+                adapter.browser_locator("douyin", value)
+        self.assertIsNone(adapter.browser_locator("douyin", "抖音号"))
+
+    def test_browser_result_bound_to_original_locator(self):
+        home = "https://www.douyin.com/user/" + USER
+        req = dict(platform="douyin", url=home)
+        reply = dict(uid=USER, name="作者", url="https://example.com", cookie="no")
+        result = browser_lookups._profile(req, reply)
+        self.assertEqual(result["home_url"], home)
+        self.assertNotIn("cookie", result)
+        self.assertNotIn("work_url", result)
+        with self.assertRaisesRegex(adapter.Unavailable, "author_mismatch"):
+            browser_lookups._profile(req, dict(reply, uid=USER + "a"))
+        video = f"https://www.douyin.com/video/{WORK}"
+        result = browser_lookups._profile(dict(req, url=video), reply)
+        self.assertEqual(result["work_url"], video)
+        self.assertEqual(result["reason_code"], "manual_only")
+
     def test_exact_aliases(self):
         for value in [
             "Alias",

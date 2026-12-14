@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import sys
 from typing import Annotated, Literal
 from uuid import UUID
@@ -205,6 +206,14 @@ def claim(platforms: list[str], *, supports_weixinmp_v2: bool = False) -> dict |
         )
         cursor.execute(
             f"""SELECT j.id,j.source_id,j.collector_type,a.platform,a.handle,
+                       CASE WHEN a.platform='xiaohongshu' AND EXISTS(
+                         SELECT 1 FROM data.follow_operations f WHERE f.source_id=j.source_id
+                         AND f.response->>'reader'='local_browser')
+                         THEN s.org_id::text||'/'||s.owner_id::text END AS browser_member,
+                       a.external_account_id,
+                       (SELECT f.response->>'requested_work' FROM data.follow_operations f
+                         WHERE f.source_id=j.source_id AND f.response->>'initial_job_id'=j.id::text
+                         AND f.response ? 'requested_work' LIMIT 1) AS requested_work,
                        CASE WHEN a.platform='wechat' AND EXISTS(
                             SELECT 1 FROM data.follow_operations f WHERE f.source_id=j.source_id
                             AND f.response->>'initial_job_id'=j.id::text
@@ -230,6 +239,8 @@ def claim(platforms: list[str], *, supports_weixinmp_v2: bool = False) -> dict |
         job = cursor.fetchone()
         if job is None:
             return None
+        if job["browser_member"] and job["browser_member"] != os.getenv("DP_BROWSER_LOOKUP_MEMBER"):
+            job["browser_member"] = "disabled"
         cursor.execute(
             """UPDATE data.collector_jobs SET status='running',attempts=attempts+1,
                    lease_until=now()+make_interval(secs=>%s) WHERE id=%s RETURNING attempts""",

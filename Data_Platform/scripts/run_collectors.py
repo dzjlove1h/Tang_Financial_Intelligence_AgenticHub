@@ -34,6 +34,8 @@ PERMANENT = {
     "author_identity_unverified",
     "author_mismatch",
     "login_required",
+    "browser_reader_not_configured",
+    "video_unavailable",
     "unsupported_host",
     "wechat_body_and_raw_storage_policies_required",
     "weixinmp_login_required",
@@ -150,7 +152,11 @@ def command_for(job: dict, output: Path, container_name: str) -> list[str]:
             "1",
             "--max-posts",
             "1",
-            "--latest-one",
+            *(
+                ["--specified", job["requested_work"]]
+                if job.get("requested_work")
+                else ["--latest-one"]
+            ),
         ]
     compose = [
         "docker",
@@ -169,6 +175,18 @@ def command_for(job: dict, output: Path, container_name: str) -> list[str]:
         "/workspace",
     ]
     if platform == "xiaohongshu":
+        if job.get("browser_member"):
+            return [
+                sys.executable,
+                "-m",
+                "scripts.xiaohongshu_session",
+                "--source-id",
+                source,
+                "--member",
+                job["browser_member"],
+                "--author",
+                job.get("external_account_id") or "",
+            ]
         return [
             *compose,
             "-e",
@@ -222,7 +240,7 @@ def douyin_errors(output: Path, result: subprocess.CompletedProcess) -> list[dic
     row = rows[0]
     index = row["indexes"]["douyin_profile"]["result"]
     errors = []
-    if index not in ("list_end_reported", "page_limit", "more"):
+    if index not in ("list_end_reported", "page_limit", "more", "specified"):
         errors.append(failure("discovery", index))
     if row["failed_last_read"]:
         state = json.loads((output / row["file"]).read_text(encoding="utf-8"))
@@ -310,12 +328,15 @@ def execute(job: dict, root: Path) -> tuple[list[dict], dict[str, int], dict | N
     output = root / job["source_id"]
     platform = job["platform"]
     if platform == "douyin":
-        output = output / f"{job['id']}-{job['attempt']}"
+        # A job UUID is globally unique. Avoid nesting two UUIDs before a long sec_uid on Windows.
+        output = root / f"dy-{job['id']}-{job['attempt']}"
     name = f"dp-collect-{job['id']}-{job['attempt']}"
     stderr = b""
     quality = None
     try:
         output.mkdir(parents=True, exist_ok=True)
+        if job.get("browser_member") == "disabled":
+            return [failure("launch", "browser_reader_not_configured")], {}, None
         if platform == "wechat" and sys.platform != "win32":
             return [failure("launch", "unsupported_host")], {}, None
         result = run_command(command_for(job, output, name), job["timeout_seconds"])
@@ -426,7 +447,13 @@ def main() -> None:
                         "quality": quality,
                     }
             if pending:
-                saved = queue("complete", [], pending)
+                try:
+                    saved = queue("complete", [], pending)
+                except subprocess.TimeoutExpired:
+                    # Completion is idempotent for this job/attempt. Never replay a manual read.
+                    if not args.once:
+                        raise
+                    saved = queue("complete", [], pending)
                 log.info(
                     "Collection job %s attempt %s: %s",
                     pending["job_id"],

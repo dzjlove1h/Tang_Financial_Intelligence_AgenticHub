@@ -209,6 +209,27 @@ def _wechat(value: str) -> dict:
     )
 
 
+def browser_locator(platform: str, value: str) -> str | None:
+    """Normalize an eligible public browser target. Raise Unavailable for invalid hosts."""
+    if not LINK.search(value) or platform not in {"douyin", "xiaohongshu"}:
+        return None
+    try:
+        path = _link(platform, value).path
+    except (OSError, TransportError, ValueError) as exc:
+        if isinstance(exc, Unavailable):
+            raise
+        raise Unavailable("invalid_platform_url") from exc
+    if platform == "douyin":
+        work = re.fullmatch(r"/(?:share/)?(video|note)/([1-9][0-9]{14,19})/?", path)
+        if work:
+            return f"https://www.douyin.com/{work[1]}/{work[2]}"
+        if re.fullmatch(rf"/user/{SEC}/?", path):
+            return "https://www.douyin.com" + path.rstrip("/")
+    elif re.fullmatch(r"/user/profile/[a-f0-9]{24}/?", path):
+        return red.ORIGIN + path.rstrip("/")
+    return None
+
+
 def _douyin(value: str) -> dict:
     p = _link("douyin", value)
     m = re.fullmatch(rf"/user/({SEC})/?", p.path)
@@ -250,6 +271,7 @@ def _douyin(value: str) -> dict:
         bio=user.get("signature"),
         followers_count=user.get("followerCount"),
         evidence_kind="profile" if m else "work",
+        work_url=None if m else url,
         reason_code="manual_only",
     )
 

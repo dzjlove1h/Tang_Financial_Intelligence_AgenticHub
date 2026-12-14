@@ -9,12 +9,12 @@ from psycopg2.errors import UniqueViolation
 from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from . import wechat_lookups
+from . import browser_lookups, wechat_lookups
 from .auth import Actor, CurrentActor
 from .collector_queue import Platform
 from .collectors import CollectionSchedule, Trigger, enqueue, save_schedule
 from .db import database
-from .follow_adapters import LINK, Unavailable, lookup
+from .follow_adapters import LINK, Unavailable, browser_locator, lookup
 from .follow_storage import ensure_follow_storage
 from .sources import Scope, ensure_source, record, stop_outstanding, visible_source
 
@@ -48,6 +48,11 @@ class Operation(Input):
     operation_id: UUID
 
 
+class Work(Operation):
+    input: str = Field(min_length=1, max_length=2048)
+    storage_days: int | None = Field(default=None, ge=1, le=36500)
+
+
 class Subscribe(Operation):
     initial_fetch: Literal["latest_one", "none"] = "none"
     storage_days: int | None = Field(default=None, ge=1, le=36500)
@@ -62,7 +67,7 @@ class Subscribe(Operation):
 class Confirm(Subscribe):
     candidate_id: UUID
     scope: Scope = "personal"
-    initial_fetch: Literal["latest_one", "none", "when_fresh"] = "latest_one"
+    initial_fetch: Literal["latest_one", "none", "when_fresh", "specified"] = "latest_one"
     interval_seconds: int | None = Field(default=None, ge=60, le=604800)
 
 
@@ -144,9 +149,16 @@ def _get(db, actor, candidate_id):
         (str(candidate_id), actor.org_id, actor.user_id),
     )
     row = db.fetchone()
-    if not row or (
-        row["profile"].get("evidence_kind") == "wechat_profile_cache"
-        and not wechat_lookups.authorized(actor)
+    if (
+        not row
+        or (
+            row["profile"].get("evidence_kind") == "wechat_profile_cache"
+            and not wechat_lookups.authorized(actor)
+        )
+        or (
+            row["profile"].get("reader") == "local_browser"
+            and not browser_lookups.authorized(actor)
+        )
     ):
         raise HTTPException(404, "candidate_not_found")
     if row["expired"]:
@@ -162,6 +174,12 @@ def _external(actor, platform, value):
         with database() as db:
             return [_decorate(db, actor, cached)], "ok"
     try:
+        if browser_lookups.authorized(actor) and (url := browser_locator(platform, value)):
+            row, state = browser_lookups.request_profile(actor, platform, url)
+            if not row:
+                return [], state
+            with database() as db:
+                return [_decorate(db, actor, row)], "ok"
         profile = lookup(platform, value)
     except Unavailable as error:
         return [], str(error)
@@ -281,6 +299,14 @@ def _apply(db, actor, item, action, source_id):
             raise HTTPException(403, "administrator_required")
         p = _get(db, actor, item.candidate_id)["profile"]
         platform = p["platform"]
+        if (
+            platform == "xiaohongshu"
+            and p.get("reader") == "local_browser"
+            and item.scope != "personal"
+        ):
+            raise HTTPException(422, "personal_session_required")
+        if item.initial_fetch == "specified" and (platform != "douyin" or not p.get("work_url")):
+            raise HTTPException(422, "douyin_work_required")
         if item.initial_fetch == "when_fresh" and (
             platform != "wechat"
             or p["evidence_kind"] != "wechat_profile_cache"
@@ -315,6 +341,8 @@ def _apply(db, actor, item, action, source_id):
         "result": None,
         "reason_code": None,
     }
+    if create and platform == "xiaohongshu" and p.get("reader") == "local_browser":
+        reply["reader"] = "local_browser"
     if action == "unsubscribe":
         if state["subscribed"]:
             db.execute(
@@ -327,6 +355,32 @@ def _apply(db, actor, item, action, source_id):
         return 200, reply
     if source["business_status"] == "archived":
         raise HTTPException(409, "archived")
+    if isinstance(item, Work):
+        if platform != "douyin":
+            raise HTTPException(422, "douyin_work_required")
+        if (
+            not state["subscribed"]
+            or source["business_status"] != "active"
+            or source["access_status"] in ("restricted", "unavailable")
+        ):
+            raise HTTPException(409, "source_inactive")
+        if source["scope"] == "organization" and actor.role != "admin":
+            raise HTTPException(403, "administrator_required")
+        if not state["external_account_id"]:
+            raise HTTPException(409, "author_identity_unverified")
+        ensure_follow_storage(db, actor, sid, platform, item.storage_days)
+        job = enqueue(
+            db,
+            source_id,
+            Trigger(operation_id=uuid5(NAMESPACE_URL, f"work/{actor.user_id}/{item.operation_id}")),
+        )
+        return 202, {
+            **reply,
+            "initial_job_id": job["id"],
+            "job_status": job["status"],
+            "requested_work": item.input,
+            "purpose": "specified",
+        }
     if state["subscribed"]:
         db.execute(
             """SELECT id,status FROM data.collector_jobs WHERE source_id=%s AND
@@ -379,6 +433,9 @@ def _apply(db, actor, item, action, source_id):
         collector_type="weixinmp_v2" if platform == "wechat" else None,
     )
     job = enqueue(db, source_id, trigger)
+    if item.initial_fetch == "specified":
+        reply["requested_work"] = p["work_url"]
+        reply["purpose"] = "specified"
     if wait:
         db.execute(
             "UPDATE data.collector_jobs SET ready_at=created_at+interval '24 hours' WHERE id=%s",
@@ -433,6 +490,18 @@ def subscribe(source_id: UUID, item: Subscribe, actor: CurrentActor, response: R
     return _write(actor, item, "subscribe", response, source_id)
 
 
+@router.post("/follows/{source_id}/works", status_code=202)
+def request_work(source_id: UUID, item: Work, actor: CurrentActor, response: Response) -> dict:
+    """Request one public Douyin work. Reject unsupported links or an inactive follow."""
+    try:
+        url = browser_locator("douyin", item.input)
+    except Unavailable as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if not url or "/user/" in url:
+        raise HTTPException(422, "douyin_work_required")
+    return _write(actor, item.model_copy(update={"input": url}), "work", response, source_id)
+
+
 @router.post("/follows/{source_id}/unsubscribe")
 def unsubscribe(source_id: UUID, item: Operation, actor: CurrentActor, response: Response) -> dict:
     """Retain articles and other subscribers. Raise HTTP 404 for a private source of another member."""
@@ -454,6 +523,10 @@ def _list(db, actor, *, platform=None, following=None, sid=None, after=None, lim
         CASE WHEN q.enabled AND v.subscribed AND v.business_status='active' AND p.enabled
              AND v.platform<>'douyin' THEN q.next_run_at END AS next_run_at,
         j.id AS job_id,j.status AS job_status,j.trigger,j.attempts,j.finished_at,
+        CASE WHEN j.id IS NULL THEN NULL WHEN EXISTS(
+          SELECT 1 FROM data.follow_operations f WHERE f.source_id=v.source_id
+            AND f.response->>'initial_job_id'=j.id::text AND f.response ? 'requested_work')
+          THEN 'specified' ELSE 'latest_one' END AS purpose,
         CASE WHEN j.stop_requested THEN 'cancelled'
           WHEN j.status='queued' AND w.id IS NOT NULL AND j.ready_at>now() THEN 'waiting_for_refresh'
           WHEN j.status='failed' AND w.id IS NOT NULL AND j.attempts=0 THEN 'wechat_refresh_timeout'
@@ -463,6 +536,11 @@ def _list(db, actor, *, platform=None, following=None, sid=None, after=None, lim
         j.result_content_id AS content_id,j.result_version AS version,j.result_state AS result,
         (SELECT max(done.finished_at) FROM data.collector_jobs done WHERE done.source_id=v.source_id
             AND done.status='succeeded') AS last_success_at,
+        (SELECT max(done.finished_at) FROM data.collector_jobs done WHERE done.source_id=v.source_id
+          AND done.status='succeeded' AND NOT EXISTS(
+              SELECT 1 FROM data.follow_operations f WHERE f.source_id=v.source_id
+                AND f.response->>'initial_job_id'=done.id::text AND f.response ? 'requested_work'))
+          AS last_latest_check_at,
         (SELECT max(c.collected_at) FROM data.source_contents l JOIN data.contents c ON c.id=l.content_id
          WHERE l.source_id=v.source_id AND c.status='active') AS last_new_content_at
         FROM visible v LEFT JOIN data.collector_schedules q ON q.source_id=v.source_id

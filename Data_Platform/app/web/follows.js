@@ -20,6 +20,10 @@
     wechat_refresh_timeout:"24 小时内未完成刷新。请刷新微信主页后点击单次采集。",
     latest_unconfirmed:"原站没有可核实的最新发布时间。",exact_handle_required:"请输入准确的 X 用户名或主页地址。",
     platform_disabled:"平台采集已关闭，可仅保存关注。", login_required:"本地会话需要登录。",
+    no_new_visible_cards:"主页未显示可核对的作品。请粘贴具体作品链接。", profile_redirected:"主页发生跳转，请确认作者。",
+    TimeoutError:"原站页面读取超时，请核对链接后再决定是否重新获取。",
+    douyin_manual_only:"抖音只支持手动获取。", publication_time_missing:"原站未提供可核对的发布时间。",
+    missing_profile_note_link:"小红书主页未提供可读取的笔记链接。",
     background_only:"微信只允许后台采集，请先配置后台采集器。", manual_only:"仅在你点击时获取一次。",
     background_check_required:"需由本机微信后台核验最新文章。", list_unavailable:"暂时无法读取作品列表。",
     author_identity_unverified:"原站没有提供足够的作者身份证明。", author_mismatch:"链接作者与账号不符。",
@@ -30,10 +34,16 @@
     candidate_expired:"候选资料已过期，请重新搜索。", candidate_not_found:"候选已失效，请重新搜索。",
     archived:"来源已归档。", paused:"来源已暂停。", cancelled:"任务已停止。", policy_blocked:"现有留存规则禁止保存。",
     storage_consent_required:"请先确认内容留存期限。", source_inactive:"来源当前不可采集。",
+    browser_lookup_pending:"正在用本机浏览器核验作者…", browser_unavailable:"无法启动本机只读浏览器。",
+    reader_busy:"本机查询较多，稍后再试。", session_busy:"请等待本机登录窗口关闭。",
+    author_or_work_mismatch:"该作品不属于所选博主，未入库。", douyin_work_required:"请粘贴抖音视频或图文作品链接。",
+    browser_reader_not_configured:"本机浏览器未授权。",video_unavailable:"原站未提供可读取的视频。",
     network_error:"暂时无法连接原站。", access_denied:"原站拒绝了访问。"
   };
   const jobs = {queued:"等待工作进程",running:"采集中",retrying:"等待重试",failed:"采集失败",succeeded:"本次任务完成"};
-  const reason = code => tips[code] || code || "";
+  const reason = code => code==="login_required" && platform==="xiaohongshu"
+    ? "请在本机专用登录窗口扫码，完成后重新搜索。无需提供密码、验证码或 Cookie。"
+    : tips[code] || code || "";
   const stamp = s => s ? new Date(s).toLocaleString("zh-CN",{hour12:false}) : "";
   const operation = () => ({operation_id:crypto.randomUUID()});
   const meta = (...items) => element("p",items.filter(Boolean).join(" · "),"meta");
@@ -71,7 +81,7 @@
     input.placeholder = hints[p];
     $("entry-help").textContent = p==="wechat"?"输入公众号全名查询已授权的本机索引，或粘贴文章链接。只使用后台模式。":"昵称仅搜索本地。查找新博主请" +
       (p==="x" ? "输入准确用户名或原站链接。" : "粘贴官方链接。") +
-      (p==="douyin" ? "抖音仅按次获取。" : "");
+      (p==="douyin" ? "抖音仅按次获取，可直接粘贴作品链接。" : "");
   }
   for (const p of Object.keys(hints)) {
     const btn = button(platforms[p],()=>selectNetwork(p));
@@ -103,9 +113,10 @@
       : await service("follows?state="+view+"&limit=10"+(cursor?"&cursor="+cursor:""));
     if (rev!==revision) return;
     const state = data.external_status;
-    if (state==="wechat_lookup_pending") {
-      if (polls>=16) {
-        message.textContent="微信索引未及时响应，请检查后台读取进程。";
+    const waiting = ["wechat_lookup_pending","browser_lookup_pending"].includes(state);
+    if (waiting) {
+      if (polls>=(state==="browser_lookup_pending"?32:16)) {
+        message.textContent="本机查询未及时响应，请检查后台读取进程。";
       } else {
         message.textContent=reason(state);
         timer=setTimeout(async()=>{
@@ -118,7 +129,7 @@
     if (!cursor) results.replaceChildren();
     results.querySelector(".more")?.remove();
     for (const item of data.items) results.append(row(item));
-    if (state!=="wechat_lookup_pending") message.textContent = [state && !["ok","not_requested"].includes(state) ? reason(state) : "",
+    if (!waiting) message.textContent = [state && !["ok","not_requested"].includes(state) ? reason(state) : "",
       results.childElementCount ? "" : view==="search"?"未找到匹配账号。":"暂无记录。"].filter(Boolean).join(" ");
     if (data.next_cursor) {
       const more = button("加载更多",()=>list(data.next_cursor));
@@ -183,16 +194,16 @@
     if (p.can_request || p.can_wait_for_refresh) {
       const once = p.platform==="douyin";
       if (p.can_wait_for_refresh) panel.append(meta("等待 24 小时。请在确认后手动刷新微信主页，过期的资料不会入库。"));
-      panel.append(meta("只取最新一条。缺少留存规则时，按以下天数保存正文和媒体"+
+      panel.append(meta((p.work_url?"只取指定作品 "+p.work_url+"。":"只取最新一条。")+"缺少留存规则时，按以下天数保存正文和媒体"+
         (p.platform!=="x"?"及原始数据":"")+"。保留已有规则。"));
       const label = element("label","留存天数"), days = element("input"), freq = frequency();
       days.type="number"; days.min="1"; days.max="36500"; days.value="1"; days.required=true;
       label.append(days);
       controls.append(label);
       if (!once) controls.append(freq);
-      controls.append(button(p.can_wait_for_refresh?"关注，等微信刷新":once?"关注并获取一次":"关注并获取最新",async()=>{
+      controls.append(button(p.can_wait_for_refresh?"关注，等微信刷新":p.work_url?"关注并获取此作品":once?"关注并获取一次":"关注并获取最新",async()=>{
         if (!days.reportValidity()) return;
-        await submit({initial_fetch:p.can_wait_for_refresh?"when_fresh":"latest_one",storage_days:days.valueAsNumber,interval_seconds:Number(freq.value)||null});
+        await submit({initial_fetch:p.can_wait_for_refresh?"when_fresh":p.work_url?"specified":"latest_one",storage_days:days.valueAsNumber,interval_seconds:Number(freq.value)||null});
       },true));
     } else panel.append(meta(reason(p.reason_code)));
     controls.append(button("仅保存关注",()=>submit({initial_fetch:"none"})));
@@ -235,7 +246,7 @@
     panel.hidden = false;
     panel.replaceChildren(element("h3",s.display_name+" · "+(s.subscribed?"已关注":"未关注")),
       meta(platforms[s.platform],states[s.business_status],!s.platform_enabled?"平台未开启":"",
-        s.platform==="douyin"?"仅手动":"",status,reason(s.reason_code),
+        s.platform==="douyin"?"仅手动":"",s.purpose==="specified"?"指定作品":"",status,reason(s.reason_code),
         s.next_run_at?"下次采集 "+stamp(s.next_run_at):""),actions);
     const refreshStatus = ()=>manage(sid,++revision);
     const mutate = async (request,label)=>{
@@ -251,7 +262,18 @@
           label.append(days);
           actions.append(label);
         }
-        actions.append(button("获取最新一条",()=>{
+        if(s.platform==="douyin"){
+          const link=element("input");
+          link.placeholder="抖音作品或分享链接";
+          link.setAttribute("aria-label",link.placeholder);
+          link.required=true;link.maxLength=2048;
+          actions.append(link,button("获取指定作品",()=>{
+            if(!link.reportValidity() || (s.storage_pending && !days.reportValidity())) return;
+            return mutate(service(path+"works","POST",{...operation(),input:link.value,
+              ...(s.storage_pending?{storage_days:days.valueAsNumber}:{})}),"已提交指定作品，核对作者后入库。");
+          },true));
+        }
+        actions.append(button(s.platform==="douyin"?"从主页获取最新一条":"获取最新一条",()=>{
           if (s.storage_pending && !days.reportValidity()) return;
           return mutate(api(old+"collection-jobs","POST",
             {...operation(),...(s.storage_pending?{storage_days:days.valueAsNumber}:{}),

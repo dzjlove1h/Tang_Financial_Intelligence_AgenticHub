@@ -3,3 +3,4 @@ services:
   api:
     environment:
       DP_WECHAT_LOOKUP_MEMBER: ${DP_WECHAT_LOOKUP_MEMBER:-}
+      DP_BROWSER_LOOKUP_MEMBER: ${DP_BROWSER_LOOKUP_MEMBER:-}

@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import re
+import sys
 from collections import Counter
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
@@ -405,6 +406,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--checkpoint", type=Path)
+    source.add_argument(
+        "--browser-note", action="store_true", help="Read one verified local note on stdin"
+    )
     source.add_argument("--url")
     source.add_argument("--account", help="exact name or handle of a followed Xiaohongshu account")
     parser.add_argument("--source-id", type=UUID, help="required outside account mode")
@@ -427,7 +431,24 @@ def main() -> int:
     cookie = os.getenv("DP_XHS_COOKIE", "").strip()
     basis = args.basis.strip() if args.enable_storage else None
     try:
-        if args.account is not None:
+        if args.browser_note:
+            report = json.loads(sys.stdin.buffer.read(8_000_001))
+            author, notes = read_notes(report)
+            if len(notes) != 1 or args.enable_storage:
+                raise ValueError("one_note_required")
+            key = next(iter(notes))
+            with database() as cursor:
+                source_for(cursor, args.source_id, author)
+            known = existing_notes(args.source_id, [key])
+            if key in known and known[key] != "stored":
+                raise ValueError("withdrawn_note")
+            result = (
+                {"new_versions": 0, "failures": []}
+                if key in known
+                else persist(report, args.source_id)
+            )
+            result["latest_note_id"] = key
+        elif args.account is not None:
             result = collect_account(
                 args.account.strip(),
                 args.source_id,

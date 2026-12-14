@@ -1,0 +1,184 @@
+"""Single-container, short-lived rendezvous with the explicitly enabled host browser reader."""
+
+import argparse
+import json
+import os
+import re
+import sqlite3
+import sys
+import time
+from contextlib import closing, contextmanager
+from hashlib import sha256
+from pathlib import Path
+from tempfile import gettempdir
+from uuid import UUID, uuid4
+
+from psycopg2.extras import Json
+
+from .auth import Actor
+from .db import database
+from .follow_adapters import SEC, Unavailable
+
+PENDING = "browser_lookup_pending"
+FAILURES = {
+    "login_required",
+    "verification_required",
+    "rate_limited",
+    "page_unavailable",
+    "access_denied",
+    "author_mismatch",
+    "author_identity_unverified",
+    "browser_unavailable",
+    "session_busy",
+    "network_error",
+}
+
+
+def authorized(actor: Actor) -> bool:
+    """Allow only the configured organization/member pair to request a browser lookup."""
+    return f"{actor.org_id}/{actor.user_id}" == os.getenv("DP_BROWSER_LOOKUP_MEMBER")
+
+
+def _scope():
+    org, user = os.environ["DP_BROWSER_LOOKUP_MEMBER"].split("/")
+    return str(UUID(org)), str(UUID(user))
+
+
+@contextmanager
+def _mailbox(scope):
+    # A transient IPC queue, never an account store. Only canonical public URLs and result IDs.
+    key = sha256("/".join(scope).encode()).hexdigest()
+    root = Path(gettempdir()) / ("dp-browser-" + key)
+    root.mkdir(mode=0o700, exist_ok=True)
+    if root.is_symlink() or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077:
+        raise ValueError("reader_directory_unsafe")
+    with closing(sqlite3.connect(root / "requests.sqlite")) as queue, queue:
+        queue.row_factory = sqlite3.Row
+        queue.execute("""CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY,platform TEXT,
+                 url TEXT UNIQUE,expires REAL,state TEXT,candidate TEXT)""")
+        queue.execute("DELETE FROM requests WHERE expires<=?", (time.time(),))
+        yield queue
+
+
+def request_profile(actor: Actor, platform: str, url: str) -> tuple[dict | None, str]:
+    """Poll one public locator. Only a verified PostgreSQL candidate may leave this function."""
+    if not authorized(actor):
+        return None, "browser_reader_not_configured"
+    scope = _scope()
+    with _mailbox(scope) as queue:
+        row = queue.execute(
+            "SELECT * FROM requests WHERE url=? AND platform=?", (url, platform)
+        ).fetchone()
+        if not row:
+            if queue.execute("SELECT count(*) FROM requests").fetchone()[0] >= 24:
+                return None, "reader_busy"
+            queue.execute(
+                "INSERT INTO requests VALUES(?,?,?,?,'pending',NULL)",
+                (str(uuid4()), platform, url, time.time() + 90),
+            )
+            return None, PENDING
+        if row["state"] in ("pending", "reading"):
+            return None, PENDING
+        if row["state"] != "ok":
+            return None, row["state"]
+    with database() as db:
+        db.execute(
+            """SELECT * FROM data.follow_candidates WHERE id=%s AND org_id=%s AND
+            user_id=%s AND platform=%s AND expires_at>clock_timestamp()""",
+            (row["candidate"], *scope, platform),
+        )
+        candidate = db.fetchone()
+        return candidate, "ok" if candidate else "candidate_expired"
+
+
+def _profile(request, reply):
+    uid = reply.get("uid") or ""
+    name = str(reply.get("name") or "").strip()
+    if not 0 < len(name) <= 250:
+        raise Unavailable("author_identity_unverified")
+    platform = request["platform"]
+    p = dict(
+        platform=platform,
+        external_account_id=uid,
+        display_name=name,
+        handle=str(reply.get("handle") or "")[:250] or None,
+        bio=str(reply.get("bio") or "")[:1000] or None,
+        followers_count=reply.get("followers") if type(reply.get("followers")) is int else None,
+        reader="local_browser",
+    )
+    if platform == "douyin" and re.fullmatch(SEC, uid):
+        home = "https://www.douyin.com/user/" + uid
+        if request["url"] == home:
+            return dict(**p, evidence_kind="profile", reason_code="manual_only", home_url=home)
+        if re.fullmatch(r"https://www\.douyin\.com/(?:note|video)/[0-9]{15,20}", request["url"]):
+            return dict(
+                **p,
+                evidence_kind="work",
+                reason_code="manual_only",
+                home_url=home,
+                work_url=request["url"],
+            )
+    if platform == "xiaohongshu" and re.fullmatch("[a-f0-9]{24}", uid):
+        home = "https://www.xiaohongshu.com/user/profile/" + uid
+        if request["url"] == home:
+            reason = reply.get("reason")
+            return dict(
+                **p,
+                evidence_kind="profile",
+                home_url=home,
+                reason_code=reason
+                if reason in (None, "latest_unconfirmed")
+                else "list_unavailable",
+            )
+    raise Unavailable("author_mismatch")
+
+
+def _finish(queue, scope, reply):
+    req = queue.execute(
+        "SELECT * FROM requests WHERE id=? AND state='reading'", (reply["id"],)
+    ).fetchone()
+    if not req:
+        return
+    code = reply["state"]
+    candidate = None
+    if code == "ok":
+        try:
+            p = _profile(req, reply)
+        except Unavailable as exc:
+            code = str(exc)
+        else:
+            with database() as db:
+                db.execute("DELETE FROM data.follow_candidates WHERE expires_at<=now()")
+                db.execute(
+                    """INSERT INTO data.follow_candidates(org_id,user_id,platform,external_account_id,profile)
+                    VALUES(%s,%s,%s,%s,%s) RETURNING id""",
+                    (*scope, p["platform"], p["external_account_id"], Json(p)),
+                )
+                candidate = db.fetchone()["id"]
+    elif code not in FAILURES:
+        code = "page_unavailable"
+    queue.execute(
+        "UPDATE requests SET state=?,candidate=?,expires=? WHERE id=?",
+        (code, candidate, time.time() + (120 if candidate else 15), req["id"]),
+    )
+
+
+def main() -> None:
+    """Lease or finish a public lookup from inside the API container. Invalid configuration raises."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=("claim", "finish"))
+    action = parser.parse_args().action
+    scope = _scope()
+    reply = json.loads(sys.stdin.buffer.read(16384)) if action == "finish" else None
+    with _mailbox(scope) as queue:
+        if action == "claim":
+            row = queue.execute("""UPDATE requests SET state='reading' WHERE id=(
+                SELECT id FROM requests WHERE state='pending' ORDER BY expires LIMIT 1)
+                RETURNING id,platform,url""").fetchone()
+            print(json.dumps(dict(row, member="/".join(scope)) if row else None))
+        else:
+            _finish(queue, scope, reply)
+
+
+if __name__ == "__main__":
+    main()

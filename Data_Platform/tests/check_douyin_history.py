@@ -16,6 +16,7 @@ from scripts.douyin_public import (
     newest_visible,
     profile_pages,
     read_work,
+    work_author,
     work_url,
 )
 from scripts.douyin_sources import DouyinSource, resolve_accounts
@@ -56,6 +57,7 @@ class DouyinHistory(unittest.TestCase):
             <div data-e2e="player-container" class="video_unrelated"><video>
             <source src="https://v1.douyinvod.com/unrelated"></video></div>
             <footer>推荐作品和评论</footer>""")
+        self.assertEqual(work_author(page, URL)["uid"], PROFILE)
         work = read_work(page, URL, PROFILE)
         self.assertEqual(work["public_text"], "作品说明💡\n#标签")
         self.assertEqual(work["published_at"], "2025-10-10T20:52:00+08:00")
@@ -133,6 +135,27 @@ class DouyinHistory(unittest.TestCase):
 
 
 class DouyinFollowTests(unittest.TestCase):
+    def test_specified_skips_profile_history_and_seeds(self):
+        args = SimpleNamespace(specified=URL, post_url=[], resume=False, max_posts=1)
+        account = DouyinSource("s", "name", PROFILE, ("8888888888888888888",))
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("scripts.collect_douyin_history.profile_pages") as profile,
+            patch("scripts.collect_douyin_history.latest_page") as latest,
+            patch(
+                "scripts.collect_douyin_history.read_work",
+                return_value={"published_at": "2026-12-12T14:00:00Z", "assets": []},
+            ) as work,
+        ):
+            summary = collect(None, account, Path(tmp), args)
+            self.assertEqual(summary["discovered"], 1)
+            self.assertEqual(summary["indexes"]["douyin_profile"]["result"], "specified")
+            profile.assert_not_called()
+            latest.assert_not_called()
+            work.assert_called_once_with(None, URL, PROFILE)
+            with self.assertRaisesRegex(ValueError, "fresh_output_required"):
+                collect(None, account, Path(tmp), args)
+
     def test_latest_one_checks_every_visible_card_and_rejects_wrong_author(self):
         second = str(int(POST) + 1)
         links = [URL, f"{BASE}/video/{second}"]

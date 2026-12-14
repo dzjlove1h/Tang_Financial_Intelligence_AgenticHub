@@ -151,12 +151,10 @@ def read_work(page: Page, url: str, profile_id: str) -> dict:
                 detail = response.json().get("aweme_detail") or {}
             except (ValueError, BrowserError):
                 continue
-            if (
-                str(detail.get("aweme_id")) == post_id
-                and detail.get("author", {}).get("sec_uid") == profile_id
-            ):
+            if str(detail.get("aweme_id")) == post_id:
+                if (detail.get("author") or {}).get("sec_uid") != profile_id:
+                    raise ValueError("author_or_work_mismatch")
                 merge_media(work, detail)
-                break
         return work
     finally:
         page.remove_listener("response", observe)
@@ -192,9 +190,15 @@ def merge_media(work: dict, detail: dict) -> None:
             assets.append({"role": "video", "urls": urls})
 
 
-def read_page(page: Page, canonical: str, post_id: str, profile_id: str) -> dict:
+def _open_work(page: Page, canonical: str, post_id: str):
     # The player can render the work before unrelated resources finish loading.
-    page.goto(canonical, wait_until="commit")
+    response = page.goto(canonical, wait_until="commit")
+    if not response or response.status >= 400:
+        raise ValueError(
+            {401: "login_required", 403: "access_denied", 429: "rate_limited"}.get(
+                response.status if response else 0, "page_unavailable"
+            )
+        )
     info = page.locator(f'[data-e2e="detail-video-info"][data-e2e-aweme-id="{post_id}"]')
     heading = info.locator("h1")
     heading.wait_for(state="attached")
@@ -205,8 +209,56 @@ def read_page(page: Page, canonical: str, post_id: str, profile_id: str) -> dict
         href, name = item
         if name:
             by_author[href.split("?", 1)[0]] = name
-    profile_url = f"{BASE}/user/{profile_id}"
-    if set(by_author) != {profile_url} or work_url(page.url)[0] != post_id:
+    if len(by_author) != 1 or work_url(page.url)[0] != post_id:
+        raise ValueError("author_or_work_mismatch")
+    profile_url, name = next(iter(by_author.items()))
+    if not re.fullmatch(r"https://www\.douyin\.com/user/MS4w[A-Za-z0-9_-]{8,156}", profile_url):
+        raise ValueError("author_or_work_mismatch")
+    return info, heading, profile_url, name
+
+
+def work_author(page: Page, url: str) -> dict:
+    """Identify the displayed work owner. Raise ValueError on conflicting player metadata."""
+    post_id, canonical = work_url(url)
+    replies = []
+
+    def observe(response):
+        if (
+            response.status == 200
+            and response.url.split("?", 1)[0] == BASE + "/aweme/v1/web/aweme/detail/"
+        ):
+            replies.append(response)
+
+    page.on("response", observe)
+    try:
+        _, _, home, name = _open_work(page, canonical, post_id)
+        uid = home.rsplit("/", 1)[-1]
+        author = {}
+        for response in replies:
+            try:
+                detail = response.json().get("aweme_detail") or {}
+            except (ValueError, BrowserError):
+                continue
+            if str(detail.get("aweme_id")) != post_id:
+                continue
+            author = detail.get("author") or {}
+            if author.get("sec_uid") != uid:
+                raise ValueError("author_mismatch")
+        return dict(
+            uid=uid,
+            name=author.get("nickname") or name,
+            handle=author.get("unique_id"),
+            bio=author.get("signature"),
+            followers=author.get("follower_count"),
+        )
+    finally:
+        page.remove_listener("response", observe)
+
+
+def read_page(page: Page, canonical: str, post_id: str, profile_id: str) -> dict:
+    """Read a single exact work. Reject a different author before downloading any assets."""
+    info, heading, profile_url, author_name = _open_work(page, canonical, post_id)
+    if profile_url != f"{BASE}/user/{profile_id}":
         raise ValueError("author_or_work_mismatch")
     caption = heading.evaluate(
         """node => {
@@ -264,7 +316,7 @@ def read_page(page: Page, canonical: str, post_id: str, profile_id: str) -> dict
     return {
         "post_id": post_id,
         "post_url": canonical,
-        "author_name": by_author[profile_url],
+        "author_name": author_name,
         "author_url": profile_url,
         "public_text": caption,
         "published_at": published_at,

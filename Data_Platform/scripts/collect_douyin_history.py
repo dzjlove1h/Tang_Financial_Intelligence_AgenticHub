@@ -48,7 +48,8 @@ def collect(page, account: DouyinSource, folder: Path, args) -> dict:
         raise ValueError("invalid_profile_id")
     path = folder / f"{profile}.json"
     latest = getattr(args, "latest_one", False)
-    if latest and path.exists():
+    specified = getattr(args, "specified", None)
+    if (latest or specified) and path.exists():
         raise ValueError("fresh_output_required")
     state = (
         json.loads(path.read_text(encoding="utf-8"))
@@ -71,17 +72,22 @@ def collect(page, account: DouyinSource, folder: Path, args) -> dict:
         if source not in row["discovered_from"]:
             row["discovered_from"].append(source)
 
-    for post_id in () if latest else account.sample_ids:
+    for post_id in () if latest or specified else account.sample_ids:
         discover(f"{BASE}/video/{post_id}", "initial_list")
     for url in args.post_url:
         discover(url, "cli")
     profile_url = f"{BASE}/user/{profile}"
     index = state["indexes"].setdefault("douyin_profile", {})
     index.update(checked_at=datetime.now(UTC).isoformat(), index_url=profile_url)
+    if specified:
+        discover(specified, "specified")
+        index.update(result="specified", index_url=None)
     try:
         with measure_stage("discovery"):
             pages = (
-                latest_page(page, profile)
+                ()
+                if specified
+                else latest_page(page, profile)
                 if latest
                 else profile_pages(page, profile, args.max_pages)
             )
@@ -116,7 +122,7 @@ def collect(page, account: DouyinSource, folder: Path, args) -> dict:
         try:
             with measure_stage("detail"):
                 work = read_work(page, row["url"], profile)
-                if latest and not work.get("published_at"):
+                if (latest or specified) and not work.get("published_at"):
                     raise ValueError("publication_time_missing")
         except (ValueError, BrowserError) as error:
             row["result"] = str(error) if isinstance(error, ValueError) else type(error).__name__
@@ -157,6 +163,7 @@ def main() -> None:
         "--latest-one", action="store_true", help="one confirmed newest work, no historical seeds"
     )
     parser.add_argument("--post-url", action="append", default=[], help="extra official work URL")
+    parser.add_argument("--specified", help="one explicit official work, no profile or history")
     parser.add_argument("--resume", action="store_true", help="skip previously verified works")
     parser.add_argument(
         "--archive-only",
@@ -164,6 +171,20 @@ def main() -> None:
         help="persist existing checkpoints without opening a browser",
     )
     args = parser.parse_args()
+    if args.specified:
+        if (
+            args.latest_one
+            or args.resume
+            or args.archive_only
+            or args.post_url
+            or not args.source_id
+            or args.handle
+        ):
+            parser.error("--specified requires only a source ID and a fresh output")
+        try:
+            args.specified = work_url(args.specified)[1]
+        except ValueError:
+            parser.error("invalid_work_url")
     if args.latest_one and (
         args.resume or args.archive_only or args.post_url or not args.source_id
     ):
