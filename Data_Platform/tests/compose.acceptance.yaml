@@ -73,6 +73,14 @@ services:
       interval: 3s
       timeout: 4s
       retries: 15
+  manual:
+    <<: *api
+    image: tang-data-platform-api:manual-020-g-test
+    environment:
+      <<: *env
+      PGUSER: postgres
+      PYTHONPATH: /srv:/srv/tests
+      DP_VIDEO_TEST_ISOLATED: "1"
   speech-worker:
     <<: *api
     command: ["python", "-m", "app.speech_worker"]

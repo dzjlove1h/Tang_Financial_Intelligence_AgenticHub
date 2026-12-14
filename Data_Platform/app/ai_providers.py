@@ -77,6 +77,15 @@ class Route:
     spec: ModelSpec
 
     @property
+    def modalities(self) -> tuple[str, ...]:
+        """Only validated wire formats are advertised, never inferred from provider names."""
+        if self.spec.id == DEFAULT_MODEL and self.provider == DEEPSEEK:
+            return ("text", "image")
+        if self.spec.id == self.spec.model == GLM_ALIAS and self.provider.id == "glm":
+            return ("text", "video")
+        return ("text",)
+
+    @property
     def thinking(self) -> bool:
         return self.provider == DEEPSEEK
 

@@ -64,7 +64,7 @@ class ModelInfo(BaseModel):
     name: str
     max_tokens: int
     thinking: bool
-    input_modalities: tuple[Literal["text"]] = ("text",)
+    input_modalities: tuple[Literal["text", "image", "video"], ...] = ("text",)
 
 
 class Catalog(BaseModel):
@@ -99,6 +99,11 @@ def authorize_article(
         )
         if not db.fetchone():
             raise HTTPException(403, "Summary material is not authorized")
+    charge_member(actor)
+
+
+def charge_member(actor: Actor) -> None:
+    """Consume the shared manual request allowance. Raise 429 on exhaustion."""
     with database(identity=True) as db:
         db.execute(
             """INSERT INTO identity.auth_limits(bucket,attempts,reset_at)
@@ -118,7 +123,7 @@ def default_model() -> str:
 
 @router.get("/models")
 def list_models() -> Catalog:
-    """Return locally configured text models without exposing keys or contacting any provider."""
+    """Return locally configured models without exposing keys or contacting any provider."""
     items = [
         ModelInfo(
             id=alias,
@@ -126,6 +131,7 @@ def list_models() -> Catalog:
             name=route.spec.name,
             max_tokens=route.spec.max_tokens,
             thinking=route.thinking,
+            input_modalities=route.modalities,
         )
         for alias, route in routes().items()
         if route.provider.configured
