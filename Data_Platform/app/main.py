@@ -6,6 +6,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .accounts import router as accounts_router
 from .agent_tools import router as agent_tools_router
+from .ai_gateway import router as ai_router
 from .anchors import router as anchors_router
 from .article_detail import router as article_detail_router
 from .collectors import router as collectors_router
@@ -50,6 +51,7 @@ app.include_router(history_router)
 app.include_router(monitoring_router)
 app.include_router(storage_router)
 app.include_router(enrichment_router)
+app.include_router(ai_router)
 app.include_router(deepseek_router)
 app.include_router(offline_imports_router)
 app.include_router(media_router)

@@ -45,6 +45,9 @@ services:
   api:
     <<: *app
     build: .
+    env_file:
+      - path: ./.local/ai-providers.env
+        required: false
     environment:
       <<: *objects
       PGHOST: db
@@ -57,6 +60,11 @@ services:
       DP_LEGACY_MEMBERS: ${DP_LEGACY_MEMBERS:-}
       DP_MEMBER_SUMMARIES_PER_HOUR: ${DP_MEMBER_SUMMARIES_PER_HOUR:-30}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DP_AI_DEFAULT_MODEL: ${DP_AI_DEFAULT_MODEL:-deepseek-flash}
+      DP_GLM_ENABLED: ${DP_GLM_ENABLED:-false}
+      DP_GLM_MODEL: ${DP_GLM_MODEL:-glm-5.3-flash}
+      DP_GLM_BASE_URL: ${DP_GLM_BASE_URL:-}
+      GLM_API_KEY: ${GLM_API_KEY:-}
       DP_VIDEO_ASR_MODEL: ${DP_VIDEO_ASR_MODEL:-vosk}
       DP_TTS_BASE_URL: ${DP_TTS_BASE_URL:-http://host.docker.internal:8008}
     ports:

@@ -24,7 +24,7 @@ class DeepSeekTests(unittest.TestCase):
     @patch.dict("os.environ", {"DEEPSEEK_API_KEY": "test-only-provider-key"})
     def test_models_match_upstream_access_and_filter_unknown_ids(self):
         with patch(
-            "app.deepseek.urlopen",
+            "app.ai_providers._client.open",
             return_value=io.BytesIO(b'{"data":[{"id":"unknown"},{"id":"deepseek-v4-pro"}]}'),
         ):
             models = list_models()
@@ -51,7 +51,7 @@ class DeepSeekTests(unittest.TestCase):
             model="deepseek-v4-pro", messages=[{"role": "user", "content": "Test"}], thinking=True
         )
         with patch(
-            "app.deepseek.urlopen", return_value=io.BytesIO(json.dumps(upstream).encode())
+            "app.ai_providers._client.open", return_value=io.BytesIO(json.dumps(upstream).encode())
         ) as forward:
             response = chat_completion(request)
         forwarded = forward.call_args.args[0]
@@ -70,7 +70,7 @@ class DeepSeekTests(unittest.TestCase):
         headers["Retry-After"] = "8"
         error = HTTPError("https://api.deepseek.com/models", 429, "provider error", headers, None)
         with (
-            patch("app.deepseek.urlopen", side_effect=error),
+            patch("app.ai_providers._client.open", side_effect=error),
             self.assertRaises(HTTPException) as failed,
         ):
             list_models()

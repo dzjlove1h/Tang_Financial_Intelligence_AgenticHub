@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 $casesByFeature = @{
     '003'='schema'; '008'='article-detail'; '010'='foundation'; '011'=@('budget','export','billing')
     '012'=@('sources','identity'); '013'='management'; '014'='ingestion'; '015'='schedule'
-    '016'=@('recovery','collectors'); '017'='ingestion'; '018'='storage'; '020'=@('summary','media','summary-deepseek')
+    '016'=@('recovery','collectors'); '017'='ingestion'; '018'='storage'; '020'=@('summary','media','summary-deepseek','ai-gateway')
     '021'='anchors'; '022'=@('speech','qwen-speech','listen-narration','listen-media'); '023'='references'; '025'='tools'
 }
 if (!$Feature) { throw 'Select the changed milestone with -Feature, e.g. -Feature 020 -Case media.' }
@@ -74,6 +74,10 @@ try {
                 $test = if ($name -eq 'summary') { 'check_enrichment.py' } else { 'check_recovery.py' }
                 Get-Content -Raw -Encoding utf8 "tests/$test" | docker compose run --rm --no-deps -T migrate python -
                 if ($LASTEXITCODE) { throw "Failed $name check" }
+            }
+            'ai-gateway' {
+                docker compose run --rm --no-deps -T -e DP_AI_TEST_ISOLATED=1 -e SUMMARY_TEST_LIVE=0 -v "$root/tests:/srv/tests:ro" migrate python -m unittest -v tests.check_ai_gateway tests.check_deepseek
+                if ($LASTEXITCODE) { throw 'AI gateway check failed' }
             }
             'summary-deepseek' {
                 docker compose run --rm --no-deps -T -e PYTHONPATH=/srv -v "$root/tests:/srv/tests:ro" migrate python /srv/tests/check_deepseek_summary.py
