@@ -32,7 +32,7 @@ async function readJson(request, limit) {
   throw Object.assign(new Error("bad json"), { status: 400, code: "invalid_json" });
 }
 
-export function createBridges({ readProcessing, ttsOrigin, allowGlobalInterrupt = false }) {
+export function createBridges({ readProcessing, ttsOrigin, allowGlobalInterrupt = false, fusion = false }) {
   async function summary(request, response) {
     const input = await readJson(request, 2048);
     const { content_id: id, version } = input;
@@ -45,6 +45,17 @@ export function createBridges({ readProcessing, ttsOrigin, allowGlobalInterrupt 
     const send = (event) => response.write(JSON.stringify(event) + "\n");
     try {
       send({ type: "stage", stage: "reading" });
+      if (input.target === "summary") {
+        if (!fusion) return void send({type:"error",code:"summary_blocked"});
+        const data = await readProcessing(`/v2/contents/${id}/versions/${version}/analysis?target=summary`,signal,request);
+        if (!data.ok) return void send({type:"error",code:ERRORS[data.status] || "platform_unavailable"});
+        const state = await data.json(), r = state.published;
+        if (state.version !== version || state.origin !== "simulation") return void send({type:"error",code:"version_mismatch"});
+        if (r?.origin !== "simulation" || !UUID.test(r.revision_id) || !r.summary) return void send({type:"error",code:"summary_missing"});
+        send({type:"material",version,origin:r.origin,revision_id:r.revision_id,coverage_detail:r.coverage_detail});
+        send({type:"delta",text:r.summary});
+        return void send({type:"done",version,origin:r.origin,revision_id:r.revision_id,summary_sha256:createHash("sha256").update(r.summary).digest("hex")});
+      }
       const reply = await readProcessing(`/v1/contents/${id}/versions/${version}/processing`, signal, request);
       if (!reply.ok) {
         send({ type: "error", code: ERRORS[reply.status] || "platform_unavailable" });

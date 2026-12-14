@@ -1,6 +1,6 @@
 # PowerShell 7, Docker. Fixtures only. Never load the live Compose stack.
 param(
-    [Parameter(Mandatory)][ValidateSet('D1','D2','D3','D4')][string]$Stage,
+    [Parameter(Mandatory)][ValidateSet('D1','D2','D3','D4','E1','E4')][string]$Stage,
     [string]$Image='tang-data-platform-media:020c-test',
     [switch]$ExportSchema
 )
@@ -10,7 +10,7 @@ $test='tests.check_fusion_'+$Stage.ToLowerInvariant()
 $flags=@('run','--rm','--pull','never','--entrypoint','python','-w','/srv',
     '-e','PYTHONDONTWRITEBYTECODE=1','-e','DP_ENV=local','-e','DP_MM_FUSION=simulation',
     '-v',"$root/app:/srv/app:ro",'-v',"$root/tests:/srv/tests:ro")
-if ($Stage -in 'D3','D4') {
+if ($Stage -in 'D3','D4','E1','E4') {
     $oldFile=$env:COMPOSE_FILE
     $oldProject=$env:COMPOSE_PROJECT_NAME
     $group='dp-fusion-test-'+[guid]::NewGuid().ToString('N')

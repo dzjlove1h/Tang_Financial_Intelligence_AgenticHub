@@ -1,5 +1,6 @@
 // 中台与私人知识各有独立回环入口。预览令牌、全库代理和调试热重载不进入此进程。
 import { createServer } from "node:http";
+import { analysisBody, analysisRoute, fusionAllowed, markAnalysis } from "./analysis-routes.mjs";
 import { timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { Readable } from "node:stream";
@@ -21,6 +22,7 @@ if (!origin || (!local && !/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(origin)) ||
       .some(key => process.env[key])) throw new Error("请使用独立成员入口，检查正式域名、预览配置和上游端口。");
 
 const root = new URL("../web/mobile/", import.meta.url);
+const fusion = local && fusionAllowed(process.env.READER_FUSION === "simulation", upstream);
 const routes = [
   ["PUT", /^\/v1\/sources\/[a-f\d-]{36}\/quote-permission$/],
   ["GET", /^\/v1\/references\/[a-f\d-]{36}\/status$/],
@@ -104,7 +106,7 @@ async function bridge(req, res, path, headers) {
     if (!response.ok || !(await response.json()).enabled) return reject(res,403,"speech_unavailable");
   }
   monitor(res,headers);
-  const handle = createBridges({readProcessing, ttsOrigin:"http://127.0.0.1:8008"});
+  const handle = createBridges({readProcessing, fusion, ttsOrigin:"http://127.0.0.1:8008"});
   handle(req,res,path,true);
 }
 
@@ -128,6 +130,7 @@ async function proxy(req,res,url,headers,destination=upstream) {
       chunks.push(chunk);
     }
     body = Buffer.concat(chunks);
+    if (url.pathname.includes("/analysis") && !analysisBody(url.pathname, body)) return reject(res,422,"invalid_analysis");
   }
   const retrieve = () => fetch(destination.origin+url.pathname+url.search, {
     method:req.method, headers, body, redirect:"error", cache:"no-store",
@@ -170,6 +173,13 @@ async function handle(req,res) {
   const path = url.pathname;
   if (url.origin !== origin) return reject(res,403,"origin_denied");
   const headers = credentials(req);
+  if (path.includes("/analysis")) {
+    const code = fusion ? analysisRoute(url,req.method) : 404;
+    if (code !== 200) return reject(res,code,"analysis_unavailable");
+    if (!headers.Cookie || !headers["x-session-id"]) return reject(res,401,"platform_auth_required");
+    if (req.method === "POST" && (!headers["x-csrf-token"] || !/^application\/json(?:;|$)/i.test(req.headers["content-type"] || ""))) return reject(res,403,"csrf");
+    return proxy(req,res,url,headers);
+  }
   if (privateRoutes.some(([verb,pattern]) => verb === req.method && pattern.test(path))) return proxy(req,res,url,headers,knowledge);
   if (routes.some(([verb,pattern]) => verb === req.method && pattern.test(path))) return proxy(req,res,url,headers);
   if (["/bridge/summary/stream","/bridge/tts/stream"].includes(path)) return bridge(req,res,path,headers);
@@ -186,6 +196,7 @@ async function handle(req,res) {
   let content = await readFile(asset,"utf8");
   if (path === "/") content = content.replace('src="/mobile/app.mjs"', 'src="/mobile/member-session.mjs"')
     .replaceAll("企业广场","观点广场").replace('class="demo-tag">演示数据','class="demo-tag">企业内部');
+  if (path === "/" && fusion) content = markAnalysis(content);
   const types = {html:"text/html",mjs:"text/javascript",css:"text/css",svg:"image/svg+xml"};
   res.writeHead(200,{"Content-Type":types[asset.pathname.split(".").pop()]+"; charset=utf-8"});
   res.end(content);

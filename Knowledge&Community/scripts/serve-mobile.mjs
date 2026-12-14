@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createBridges } from "./mobile-bridges.mjs";
+import { analysisBody, analysisRoute, fusionAllowed, markAnalysis } from "./analysis-routes.mjs";
 import { watchMobileSources } from "./mobile-live-reload.mjs";
 
 const appRoot = new URL("../web/mobile/", import.meta.url);
@@ -67,6 +68,7 @@ async function proxyContents(request, response, upstreamUrl, authorization) {
         chunks.push(chunk);
       }
       body = Buffer.concat(chunks, length);
+      if (upstreamUrl.pathname.includes("/analysis") && !analysisBody(upstreamUrl.pathname, body)) return answer(response, 422, "invalid_analysis");
       headers["Content-Type"] = "application/json";
     }
     timeout = setTimeout(() => signal.abort(), audio ? 60000 : 15000);
@@ -108,7 +110,7 @@ const listeningPath = /^\/v1\/contents\/[0-9a-f-]{36}\/versions\/[1-9]\d*(?:\/pr
 const audioPromptPath = /^\/v1\/speech\/prompts\/media-summary\/(?:Vivian|Serena|Uncle_Fu|Dylan)$/;
 
 export function createMobileServer({ upstream = "http://127.0.0.1:18761", previewToken,
-  localFeedUrl, localListenUrl, localFeedKey, watchFrontend = false,
+  localFeedUrl, localListenUrl, localFeedKey, watchFrontend = false, fusion = process.env.READER_FUSION === "simulation",
   ttsUrl = "http://127.0.0.1:8008" } = {}) {
   const upstreamOrigin = new URL(upstream).origin;
   const localFeed = localFeedUrl ? new URL(localFeedUrl) : null;
@@ -142,6 +144,14 @@ export function createMobileServer({ upstream = "http://127.0.0.1:18761", previe
     if (shared && (!localRequest || forwarded || request.headers["sec-fetch-site"] === "cross-site" ||
         (request.headers.origin && request.headers.origin !== "http://" + request.headers.host))) {
       return answer(response,403,"local_preview_only");
+    }
+    const analysis = !shared && localRequest && !forwarded && fusionAllowed(fusion,upstreamOrigin);
+    if (path.includes("/analysis")) {
+      const code = analysis ? analysisRoute(url, request.method) : 404;
+      if (code !== 200) return answer(response, code, "analysis_unavailable");
+      if (request.headers["sec-fetch-site"] === "cross-site" || (request.method !== "GET" && request.headers.origin !== "http://" + request.headers.host)) return answer(response,403,"origin_denied");
+      if (!/^Bearer .+/.test(request.headers.authorization || "")) return answer(response,401,"platform_auth_required");
+      return proxyContents(request,response,new URL(path+url.search,upstreamOrigin),request.headers.authorization);
     }
     if (bridges(request, response, path, localRequest)) return;
     if (path === "/__mobile_reload" && reload && localRequest && request.method === "GET") {

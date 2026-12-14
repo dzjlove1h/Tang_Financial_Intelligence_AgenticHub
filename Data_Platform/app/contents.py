@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 from .auth import CurrentActor
 from .db import database
+from .fusion_feed import add_preview_labels
 from .qwen_tts import MODEL, VOICES
 from .reading import enrich_page
 
@@ -86,6 +87,7 @@ def search(
         )
         rows = db.fetchall()
         enrich_page(db, rows[:limit])
+        add_preview_labels(db, actor, rows[:limit])
     return {
         "items": rows[:limit],
         "next_cursor": rows[limit - 1]["id"] if len(rows) > limit else None,
