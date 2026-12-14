@@ -4,10 +4,33 @@ x-scope: &scope
   DP_MM_ALLOWLIST: ${DP_MM_ALLOWLIST:-}
   DP_MM_LOCAL_VIDEO: ${DP_MM_LOCAL_VIDEO:-false}
   DP_MM_VIDEO_REVISION: ${DP_MM_VIDEO_REVISION:-local-1}
+  DP_MM_FUSION: ${DP_MM_FUSION:-off}
+  DP_MM_SIM_ORG: ${DP_MM_SIM_ORG:-1000}
+  DP_MM_SIM_SOURCE: ${DP_MM_SIM_SOURCE:-1000}
+  DP_MM_SIM_ARTICLE: ${DP_MM_SIM_ARTICLE:-1000}
 services:
   api:
     environment:
       <<: *scope
+  fusion-worker:
+    profiles: ["fusion-preview"]
+    image: ${DP_API_IMAGE:-tang-data-platform-api:dev}
+    build:
+      context: .
+      target: api
+    command: ["python", "-m", "app.fusion_worker"]
+    cpus: 1
+    mem_limit: 1g
+    environment:
+      <<: *scope
+      DP_ENV: ${DP_ENV:-production}
+      PGHOST: db
+      PGDATABASE: platform
+      PGUSER: dp_app
+      PGPASSWORD: ${APP_DB_PASSWORD}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
   evidence-worker:
     profiles: ["local-evidence"]
     image: ${DP_EVIDENCE_IMAGE:-tang-data-platform-media:dev}

@@ -91,7 +91,7 @@
 <text x="75" y="1212" font-size="24" fill="#b4e8d6" text-anchor="start" font-weight="700">已核验</text>
 <text x="75" y="1254" font-size="19" fill="#fff" text-anchor="start" font-weight="500">小红书两次读取 271 字旧稿，X 保持拒绝生成。20 页图集缺第 9 页不移位，公众号 15 张图保留原位置。</text>
 <text x="75" y="1284" font-size="19" fill="#fff" text-anchor="start" font-weight="500">合成样本验证重复图片复用、替换单页、失败重试、断点恢复、成员隔离和撤权清理。</text>
-<text x="620" y="1363" font-size="22" fill="#9a4f0f" text-anchor="middle" font-weight="700">独立视频任务与后续综合</text>
-<text x="620" y="1402" font-size="21" fill="#3f5a63" text-anchor="middle" font-weight="500">C 已单独验证视频、音轨与字幕分析     /     D 的综合摘要与发布尚未实施</text>
+<text x="620" y="1363" font-size="22" fill="#9a4f0f" text-anchor="middle" font-weight="700">独立视频任务与模拟综合</text>
+<text x="620" y="1402" font-size="21" fill="#3f5a63" text-anchor="middle" font-weight="500">C 已验证视频、音轨与字幕     /     D 仅生成模拟修订，不接入正式阅读和语音</text>
 <text x="620" y="1442" font-size="19" fill="#096a5e" text-anchor="middle" font-weight="600">无自动回填     ·     无付费模型调用     ·     全量回归留到全部阶段完成后</text>
 </svg>

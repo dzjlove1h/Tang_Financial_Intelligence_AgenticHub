@@ -114,6 +114,17 @@ def fuse(source: Material, call: Callable[[str, dict], dict], allow_partial: boo
             if len(accepted) > 50000:
                 raise FusionError("output_limit")
     claims = consolidate(accepted)
+    return synthesize(source, call, allow_partial, claims, dropped)
+
+
+def synthesize(
+    source: Material,
+    call: Callable[[str, dict], dict],
+    allow_partial: bool,
+    claims: list[dict],
+    dropped: int,
+) -> dict:
+    """Rank previously verified claims of this exact plan or raise FusionError."""
     if not claims:
         raise FusionError("no_supported_claims")
     if len(claims) > MAX_CLAIMS:

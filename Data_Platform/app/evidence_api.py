@@ -7,12 +7,14 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from psycopg2.extras import Json
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import video_cache
+from . import fusion_jobs as fusion
+from . import fusion_store, video_cache
 from .analysis_manifest import Manifest, coverage, digest
 from .auth import CurrentActor
 from .db import database
 from .evidence_ocr import RECIPE
 from .evidence_store import bind, cached, load_manifest, save_manifest
+from .fusion_inputs import material
 
 
 def _private(response: Response) -> None:
@@ -26,6 +28,7 @@ router = APIRouter(
 )
 Version = Annotated[int, Path(ge=1, le=2147483647)]
 Target = Literal["images", "video"]
+AnalysisTarget = Literal["images", "video", "summary"]
 
 
 class EvidenceRequest(BaseModel):
@@ -106,19 +109,31 @@ def _public(row: dict) -> dict:
 
 @router.get("/estimate")
 def estimate(
-    content_id: UUID, version: Version, actor: CurrentActor, target: Target = "images"
+    content_id: UUID,
+    version: Version,
+    actor: CurrentActor,
+    target: AnalysisTarget = "images",
+    profile: Literal["balanced"] | None = None,
+    allow_partial: bool = True,
+    action: fusion.Action = "generate",
 ) -> dict:
     """Describe selected local work only. Return 403 outside scope or 404 if invisible."""
     with database() as db:
+        if target == "summary" or profile is not None:
+            if target == "video":
+                raise HTTPException(422, "inconsistent_target")
+            return fusion.estimate(db, actor, content_id, version, allow_partial, action)
         return _describe(db, load_manifest(db, actor, content_id, version, video=target == "video"))
 
 
 @router.get("")
 def status(
-    content_id: UUID, version: Version, actor: CurrentActor, target: Target = "images"
+    content_id: UUID, version: Version, actor: CurrentActor, target: AnalysisTarget = "images"
 ) -> dict:
     """Return the current evidence plan and job, never imply a new summary was published."""
     with database() as db:
+        if target == "summary":
+            return fusion.status(db, actor, content_id, version)
         manifest = load_manifest(db, actor, content_id, version, video=target == "video")
         result = _describe(db, manifest)
         db.execute(
@@ -133,12 +148,14 @@ def status(
 def submit(
     content_id: UUID,
     version: Version,
-    request: EvidenceRequest,
+    request: EvidenceRequest | fusion.FusionRequest,
     actor: CurrentActor,
     response: Response,
 ) -> dict:
     """Queue an exact, approved plan. Changed inputs or conflicting operation IDs raise 409."""
     with database() as db:
+        if isinstance(request, fusion.FusionRequest):
+            return fusion.submit(db, actor, content_id, version, request, response)
         video = request.target == "video"
         recipe = video_cache.video_recipe() if video else RECIPE
         manifest = load_manifest(db, actor, content_id, version, write=True, video=video)
@@ -229,6 +246,10 @@ def submit(
 def job_status(content_id: UUID, version: Version, job_id: UUID, actor: CurrentActor) -> dict:
     """Read a matching job. A changed version or withdrawn binding hides the job."""
     with database() as db:
+        if fusion.enabled():
+            db.execute("SELECT 1 FROM data.summary_generations WHERE task_id=%s", (str(job_id),))
+            if db.fetchone():
+                return fusion.job_status(db, actor, content_id, version, job_id)
         db.execute("SELECT recipe_sha256 FROM data.analysis_tasks WHERE id=%s", (str(job_id),))
         task = db.fetchone()
         video = bool(task and task["recipe_sha256"] != RECIPE)
@@ -241,6 +262,37 @@ def job_status(content_id: UUID, version: Version, job_id: UUID, actor: CurrentA
         if not row:
             raise HTTPException(404, "job_unavailable")
         return _public(row)
+
+
+@router.post("/jobs/{job_id}/cancel", response_model=fusion.JobView)
+def cancel(
+    content_id: UUID,
+    version: Version,
+    job_id: UUID,
+    request: fusion.CancelRequest,
+    actor: CurrentActor,
+) -> dict:
+    """Cancel the caller's subscription. Unknown or inaccessible operations return 404."""
+    with database() as db:
+        return fusion.cancel(db, actor, content_id, version, job_id, request)
+
+
+@router.get("/revisions/{revision_id}/evidence", response_model=fusion.EvidencePage)
+def citations(
+    content_id: UUID,
+    version: Version,
+    revision_id: UUID,
+    actor: CurrentActor,
+    claim_id: Annotated[str, Query(pattern="^[0-9a-f]{64}$")],
+    after: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> dict:
+    """Resolve only citations of an authorized, retained revision. Otherwise raise 404."""
+    fusion.require_preview()
+    with database() as db:
+        return fusion_store.citations(
+            db, material(db, actor, content_id, version), str(revision_id), claim_id, after, limit
+        )
 
 
 @router.get("/evidence/{ordinal}")

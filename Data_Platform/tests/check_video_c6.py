@@ -378,7 +378,7 @@ class VideoJobs(TestCase):
         app = FastAPI()
         app.include_router(api.router)
         routes = app.openapi()["paths"]
-        self.assertEqual(len(routes), 5)
+        self.assertEqual(len(routes), 7)
         estimate = next(v for k, v in routes.items() if k.endswith("/estimate"))
         self.assertTrue(any(p["name"] == "target" for p in estimate["get"]["parameters"]))
         for invalid in ({"execution": "cloud"}, {"max_cost_cny": "1.00"}, {"target": "all"}):

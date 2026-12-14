@@ -121,7 +121,7 @@ class LayoutChecks(TestCase):
         self.assertEqual(
             set(paths["/v1/contents/{content_id}/versions/{version}/processing"]), {"get", "post"}
         )
-        self.assertEqual(len([p for p in paths if "/analysis" in p]), 5)
+        self.assertEqual(len([p for p in paths if "/analysis" in p]), 7)
         for field in [{"max_cost_cny": "0.01"}, {"execution": "cloud"}, {"model": "glm-5.3-flash"}]:
             with self.assertRaises(ValidationError):
                 evidence_api.EvidenceRequest(

@@ -31,7 +31,19 @@ if ($Stage -in 'D3','D4') {
             & "$root/scripts/export-schema.ps1"
             & "$root/scripts/export-schema.ps1" -Check
         }
-        docker @flags $Image -m unittest -v $test
+        $cases=@($test)
+        if ($Stage -eq 'D4') {
+            $flags+=@('-e','DP_VIDEO_TEST_ISOLATED=1')
+            $cases+=@('tests.check_fusion_d2.FusionCheck.test_tail_synthesis_and_six_sections',
+                'tests.check_fusion_d2.FusionCheck.test_selection_must_reference_supported_ids',
+                'tests.check_fusion_d3.Ledger.test_zero_budget_never_sends',
+                'tests.check_fusion_d3.Ledger.test_settlement_cached_tokens_and_replay',
+                'tests.check_local_evidence.LayoutChecks.test_routes_and_local_only',
+                'tests.check_local_evidence.EvidenceChecks.test_no_writes_on_estimate_and_concurrent_reuse',
+                'tests.check_video_c6.VideoJobs.test_contract_rejects_external_execution',
+                'tests.check_video_c6.VideoJobs.test_http_authenticated_video_target_and_local_budget')
+        }
+        docker @flags $Image -m unittest -v @cases
         if ($LASTEXITCODE) {throw "020 $Stage verification failed"}
     } finally {
         docker @compose down --timeout 10

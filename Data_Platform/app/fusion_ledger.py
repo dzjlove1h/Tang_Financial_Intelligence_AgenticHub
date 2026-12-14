@@ -6,7 +6,7 @@ from decimal import Decimal
 from fastapi import HTTPException
 from psycopg2.extras import Json, execute_values
 
-from .fusion_engine import CALL_LIMIT
+from .fusion_engine import CALL_LIMIT, MODEL
 from .fusion_inputs import Material, chunks
 
 TARIFF = "synthetic-byte-v1"
@@ -30,10 +30,22 @@ def limits() -> tuple[Decimal, Decimal, Decimal]:
     raise HTTPException(503, "invalid_simulation_budget")
 
 
-def quote(source: Material) -> dict:
+def pending(source: Material, steps: dict) -> dict[int, str]:
+    """Return uncompleted calls in stable order, reusing exact-plan validated claims."""
+    calls = 0 if "from_revision" in steps else len(chunks(source.units))
+    if not source.units:
+        return {}
+    return {
+        i: "extract" if i <= calls else "synthesize"
+        for i in range(1, calls + 2)
+        if str(i) not in steps
+    }
+
+
+def quote(source: Material, steps: dict | None = None) -> dict:
     """Bound each extract and final synthesis, keeping the real cloud ceiling at zero."""
-    calls = len(chunks(source.units))
-    count = calls + 1 if calls else 0
+    calls = list(pending(source, steps or {}).values())
+    count = len(calls)
     return {
         "calls_estimate": count,
         "cost_ceiling_cny": "0.00",
@@ -44,21 +56,20 @@ def quote(source: Material) -> dict:
             {
                 "stage": s,
                 "provider": "simulation",
+                "model": MODEL,
                 "input_kinds": ["text", "evidence_ids"],
-                "max_calls": v,
+                "max_calls": calls.count(s),
                 "external": False,
             }
-            for s, v in [("extract", calls), ("synthesize", int(bool(calls)))]
+            for s in dict.fromkeys(calls)
         ],
     }
 
 
-def reserve(db, job: dict, stages: dict[int, str]) -> None:
-    """Reserve only missing calls, serializing per organization. Raise 429 before dispatch."""
-    if not stages:
-        return
-    org = job["org_id"]
-    db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,731041))", (org,))
+def budget_block(db, org: str, source: str, content: str, count: int) -> str | None:
+    """Report which cap would block a reservation without changing the balance."""
+    if not count:
+        return None
     db.execute(
         """WITH amounts AS (
          SELECT source_id,content_id,coalesce(actual_cny,reserved_cny) AS cost
@@ -68,12 +79,24 @@ def reserve(db, job: dict, stages: dict[int, str]) -> None:
          SELECT coalesce(sum(cost),0) AS org,
             coalesce(sum(cost) FILTER(WHERE source_id=%s),0) AS source,
             coalesce(sum(cost) FILTER(WHERE content_id=%s),0) AS article FROM amounts""",
-        (org, job["source_id"], job["content_id"]),
+        (org, source, content),
     )
     totals = db.fetchone()
     for name, cap in zip(("org", "source", "article"), limits(), strict=True):
-        if totals[name] + HOLD * len(stages) > cap:
-            raise HTTPException(429, "simulation_budget_" + name)
+        if totals[name] + HOLD * count > cap:
+            return "simulation_budget_" + name
+    return None
+
+
+def reserve(db, job: dict, stages: dict[int, str]) -> None:
+    """Reserve only missing calls, serializing per organization. Raise 429 before dispatch."""
+    if not stages:
+        return
+    org = job["org_id"]
+    db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,731041))", (org,))
+    blocked = budget_block(db, org, job["source_id"], job["content_id"], len(stages))
+    if blocked:
+        raise HTTPException(429, blocked)
     execute_values(
         db,
         """INSERT INTO data.analysis_usage(task_id,org_id,source_id,content_id,version,
