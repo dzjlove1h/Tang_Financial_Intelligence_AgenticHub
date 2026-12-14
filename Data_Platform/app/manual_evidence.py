@@ -44,6 +44,11 @@ class Scope:
 def capture(db, actor: Actor, content: UUID, version: int, *, write: bool = False) -> Scope:
     """Authorize only the fixed summary purpose. A DeepSeek-only grant never authorizes GLM."""
     m = load_manifest(db, actor, content, version, write=write, video=True)
+    return authorized_scope(db, m)
+
+
+def authorized_scope(db, m: Manifest) -> Scope:
+    """Check summary and per-media export rights on an already authorized manifest."""
     db.execute(
         """SELECT kind,export_allowed,deepseek_summary_allowed FROM data.retention_policies
         WHERE source_id=%s AND storage_allowed""",

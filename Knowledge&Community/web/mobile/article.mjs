@@ -364,7 +364,15 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
   function summaryEntry(item) {
     const entry = button("ai-entry", [el("i", "spark", icon("spark")), el("span", null, el("b", null, "AI 摘要"), el("small", null, "查看当前版本已发布的摘要")), icon("chevronRight")],
       () => onSummary(current || item));
-    if (document.querySelector('meta[name="reader-fusion"]')) {
+    const fusion = document.querySelector('meta[name="reader-fusion"]')?.content;
+    if (document.querySelector('meta[name="reader-summary"]')?.content === "live") {
+      const video = item.blocks?.some(block => block.type === "video") || item.videoCount > 0;
+      entry.querySelector("small").textContent = video
+        ? "点击实时生成 · 复用转写，必要时分析授权画面"
+        : "点击实时生成 · 仅本页可见，不保存";
+    } else if (fusion === "manual") {
+      entry.querySelector("small").textContent = "第 " + item.version + " 版 · 手动分析或查看正式摘要";
+    } else if (fusion === "simulation") {
       const tag=item.analysisPreview;
       entry.querySelector("small").textContent="第 "+item.version+" 版 · "+(tag?"模拟摘要 · "+tag.coverage_label:"查看模拟预览或正式摘要");
     }

@@ -1,0 +1,8 @@
+# Offline build with the same Python dependencies, FFmpeg and codecs as 020 G8.
+ARG LIVE_BASE=tang-data-platform-api:020-g8-manual-ff860bcb77
+FROM ${LIVE_BASE}
+WORKDIR /srv
+COPY app/ app/
+USER 65534:65534
+RUN python -c "from app.live_reader import app; assert len(app.routes)==2"
+CMD ["python", "-m", "uvicorn", "app.live_reader:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

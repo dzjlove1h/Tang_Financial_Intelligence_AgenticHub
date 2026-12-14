@@ -1,5 +1,6 @@
 """Read and persist source-authorized evidence without modifying original content."""
 
+import os
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -13,7 +14,14 @@ from .sources import visible_source
 
 
 def load_manifest(
-    db, actor: Actor, content_id: UUID, version: int, *, write: bool = False, video: bool = False
+    db,
+    actor: Actor,
+    content_id: UUID,
+    version: int,
+    *,
+    write: bool = False,
+    video: bool = False,
+    realtime: bool = False,
 ) -> Manifest:
     """Recheck original source, version, policy and object lifetimes. Raise 404/403 when unavailable."""
     db.execute(
@@ -35,7 +43,18 @@ def load_manifest(
     source = row["source_id"]
     if write:
         visible_source(db, actor, UUID(str(source)), write=True)
-    if not AnalysisSettings.from_env().permits(source, content_id, version):
+    if realtime:
+        # The live reader can only inspect the selected version. It cannot grant a G job.
+        if write or not video or os.getenv("DP_LIVE_SUMMARY") != "manual":
+            raise HTTPException(403, "live_disabled")
+        db.execute(
+            """SELECT 1 FROM identity.memberships
+               WHERE org_id=%s AND user_id=%s AND status='active'""",
+            (actor.org_id, actor.user_id),
+        )
+        if not db.fetchone():
+            raise HTTPException(403, "member_login_required")
+    elif not AnalysisSettings.from_env().permits(source, content_id, version):
         raise HTTPException(403, "outside_manual_scope")
     db.execute(
         """SELECT kind,storage_allowed,changed_at,retention_days,

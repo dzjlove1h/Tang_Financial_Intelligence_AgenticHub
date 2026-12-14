@@ -1,10 +1,10 @@
 // 听：从文章里点「听」触发。完整播放器是底部抽屉，收起后变成常驻迷你播放条。
 // 原文：中台语音接口（text_source=article）流式朗读。
-// AI 摘要和原文共用中台版本朗读、任务与音频资产接口。
+// 实时摘要用本次已核验文本在内存朗读，正式摘要仍走版本朗读。
 // 两种来源都走 audio-engine.mjs，支持保持音调的倍速。
 import { createAudioEngine } from "./audio-engine.mjs";
 import { listenApi } from "./data.mjs";
-import { summaryRun } from "./summary-live.mjs";
+import { liveEnabled, speakLive, summaryRun } from "./summary-live.mjs";
 import { failedView, materialLine, renderSections, waitingView } from "./summary-view.mjs";
 import { button, contentItem, displayTitle, el, errorText, icon, platformBadge, platforms, sheet, toast } from "./ui.mjs";
 
@@ -51,7 +51,7 @@ export function createPlayer({ dialog, mini, queue, onChange, onOpenArticle, onB
   if (!RATES.includes(rate)) rate = 1;
 
   const engine = createAudioEngine({
-    onEnded: () => { phase = "finished"; render(); void step(1, true); },
+    onEnded: () => { phase = "finished"; render(); if (!liveSummary()) void step(1, true); },
     onUnderrun: (waiting) => {
       if (waiting && phase === "playing") { phase = "buffering"; render(); }
       else if (!waiting && phase === "buffering") { phase = "playing"; render(); }
@@ -114,7 +114,7 @@ export function createPlayer({ dialog, mini, queue, onChange, onOpenArticle, onB
       closingTo = null;
       render();
       // 从摘要卡片进来的，收起后回到摘要卡片，而不是直接落回原文。
-      if (!target && origin === "summary" && item) onBackToSummary?.(item);
+      if (!target && origin === "summary" && item) onBackToSummary?.(item, summaryState);
     },
   });
   seek.addEventListener("input", () => { engine.seek(Number(seek.value)); renderTime(); });
@@ -135,6 +135,7 @@ export function createPlayer({ dialog, mini, queue, onChange, onOpenArticle, onB
   const miniClose = button("ctl", icon("close"), stop, { "aria-label": "停止并关闭" });
   mini.append(miniBar, miniOpen, miniPlay, miniNext, miniClose);
 
+  const liveSummary = () => mode === "summary" && liveEnabled() && summaryState?.live !== false;
   const keepGoing = () => ["playing", "buffering", "preparing", "summarizing"].includes(phase);
   const pool = () => {
     const list = queue().filter((entry) => entry.version);
@@ -241,11 +242,12 @@ export function createPlayer({ dialog, mini, queue, onChange, onOpenArticle, onB
     if (result === "partial") engine.complete();
   }
 
-  async function speakSummary(target, signal, interruptJobId) {
+  async function speakSummary(target, signal, interruptJobId, explicit = false) {
     phase = "summarizing";
     message = "";
     unsubscribe?.();
-    const run = summaryRun(target);
+    const run = summaryRun(target, { explicit, previous: summaryState,
+      live: summaryState?.live ?? liveEnabled() });
     summaryState = run;
     unsubscribe = run.subscribe(() => { if (!signal.aborted) renderPanel(); });
     signal.addEventListener("abort", () => run.cancel(), { once: true });
@@ -258,10 +260,16 @@ export function createPlayer({ dialog, mini, queue, onChange, onOpenArticle, onB
     phase = "preparing";
     message = "正在准备摘要语音";
     render();
-    await speakVersion(target, signal, interruptJobId, run.meta.summary_sha256);
+    if (run.live) {
+      const response = await speakLive(run, voice, signal);
+      const state = await streamInto(response.body, signal);
+      if (!signal.aborted && (state !== "completed" || !engine.timing().duration)) {
+        throw Object.assign(new Error("incomplete speech"), { status: 503 });
+      }
+    } else await speakVersion(target, signal, interruptJobId, run.meta.summary_sha256);
   }
 
-  async function begin({ interruptJobId, interrupt = false } = {}) {
+  async function begin({ interruptJobId, explicit = false } = {}) {
     const target = item;
     const controller = new AbortController();
     session = controller;
@@ -270,9 +278,10 @@ export function createPlayer({ dialog, mini, queue, onChange, onOpenArticle, onB
       await loadCatalog();
       if (signal.aborted || target !== item) return;
       if (!voice) return fail("暂无可用音色");
-      if (mode === "summary") return await speakSummary(target, signal, interruptJobId);
+      if (mode === "summary") return await speakSummary(target, signal, interruptJobId, explicit);
       // 没有可读正文（只有视频或图片）时，原文朗读改为朗读已有摘要。
       if (typeof target.bodyText === "string" && !target.bodyText.trim()) {
+        if (liveEnabled()) return fail("暂无可朗读的正文，请点 AI 摘要后再听");
         toast("这篇没有可朗读的正文，改为读取已发布的 AI 摘要");
         mode = "summary";
         return await speakSummary(target, signal, interruptJobId);
@@ -284,22 +293,25 @@ export function createPlayer({ dialog, mini, queue, onChange, onOpenArticle, onB
     } catch (error) {
       if (signal.aborted || target !== item) return;
       if ([404, 409].includes(error.status) && mode === "article") {
+        if (liveEnabled()) return fail("原文暂不可朗读，请手动选择 AI 摘要");
         toast("这篇没有可朗读的正文，改为读取已发布的 AI 摘要");
         mode = "summary";
         cancelSpeech();
         return void begin();
       }
+      if (liveSummary() && error.status === 403) return fail("此版本未获朗读授权");
+      if (liveSummary() && error.status === 503) return fail("实时朗读暂不可用，已保留本次摘要");
       if (mode === "summary" && error.status === 409) return fail("摘要已更新，请重新读取");
       if (mode === "summary" && error.status === 404) return fail("此版本暂不可朗读");
       fail(error.status === 499 ? "语音生成已打断，可重新朗读" : error.kind === "timeout" ? "网络超时，请重试" : "语音准备失败，请重试");
     }
   }
 
-  function restartSpeech({ interrupt = false } = {}) {
+  function restartSpeech({ interrupt = false, explicit = false } = {}) {
     unsubscribe?.();
     unsubscribe = null;
     const interruptJobId = cancelSpeech();
-    void begin({ interrupt, interruptJobId: interrupt ? interruptJobId : undefined });
+    void begin({ explicit, interruptJobId: interrupt ? interruptJobId : undefined });
   }
 
   function changeVoice(id) {
@@ -307,6 +319,7 @@ export function createPlayer({ dialog, mini, queue, onChange, onOpenArticle, onB
     voice = id;
     renderVoices();
     toast(`已切换为 ${id.replace("_", " ")}`);
+    if (liveSummary() && phase === "summarizing") return;
     if (item && phase !== "idle") restartSpeech({ interrupt: true });
   }
 
@@ -314,7 +327,7 @@ export function createPlayer({ dialog, mini, queue, onChange, onOpenArticle, onB
     if (nextMode === mode || !item) return;
     mode = nextMode;
     engine.unlock();
-    restartSpeech({ interrupt: true });   // 切换朗读内容时打断旧合成，新任务不用排队
+    restartSpeech({ interrupt: true, explicit: nextMode === "summary" });
   }
 
   function toggle() {
@@ -323,7 +336,7 @@ export function createPlayer({ dialog, mini, queue, onChange, onOpenArticle, onB
     else if (phase === "paused") {
       engine.unlock();
       if (engine.timing().duration) { engine.play(); phase = "playing"; message = ""; render(); }
-    } else if (["failed", "idle", "finished"].includes(phase)) { engine.unlock(); restartSpeech(); }
+    } else if (["failed", "idle", "finished"].includes(phase)) { engine.unlock(); restartSpeech({ explicit: liveSummary() }); }
   }
 
   function nudge(seconds) {
@@ -347,7 +360,7 @@ export function createPlayer({ dialog, mini, queue, onChange, onOpenArticle, onB
     summaryState = null;
     phase = "idle";
     render();
-    if (keepPlaying) void begin();
+    if (keepPlaying && !liveSummary()) void begin();
   }
 
   function stop() {
@@ -361,12 +374,13 @@ export function createPlayer({ dialog, mini, queue, onChange, onOpenArticle, onB
 
   // ── 渲染 ──
   function statusInfo() {
+    if (phase === "summarizing" && liveSummary()) return { text: "正在准备实时摘要", sub: "生成完成后朗读", busy: true };
     if (phase === "summarizing") return { text: "正在读取 AI 摘要", sub: "读取完成后朗读", busy: true };
     if (phase === "preparing") return { text: message || "正在准备语音", sub: "首段语音到了就开始播放", busy: true };
     if (phase === "buffering") return { text: "正在继续合成", sub: "马上接着播放", busy: true };
     if (phase === "failed") return { text: message || "语音准备失败", sub: "点播放键重试", error: true };
     if (phase === "paused" && message) return { text: message, sub: "" };
-    if (phase === "finished") return { text: "这篇已经听完", sub: "自动切到下一篇" };
+    if (phase === "finished") return { text: "这篇已经听完", sub: liveSummary() ? "再次播放复用本次摘要" : "自动切到下一篇" };
     return null;
   }
 
@@ -374,11 +388,12 @@ export function createPlayer({ dialog, mini, queue, onChange, onOpenArticle, onB
     panel.hidden = mode !== "summary";
     if (mode !== "summary") return;
     const run = summaryState;
+    if (!run && liveSummary()) { panel.replaceChildren(el("p", "sum-note", "点击播放，实时生成本篇摘要并朗读")); return; }
     if (!run || (!run.text && run.status === "running")) { panel.replaceChildren(waitingView(run?.stage)); return; }
-    if (!run.text && run.status === "failed") { panel.replaceChildren(failedView(run.error)); return; }
+    if (!run.text && run.status === "failed") { panel.replaceChildren(failedView(run.error, null, run)); return; }
     const follow = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 60;
     panel.replaceChildren(...renderSections(run.text, run.status === "running"));
-    if (run.material?.legacy) panel.append(materialLine(run.material));
+    if (run.material?.legacy || run.live && run.material) panel.append(materialLine(run.material));
     if (follow && run.status === "running") panel.scrollTop = panel.scrollHeight;
   }
 
@@ -440,8 +455,9 @@ export function createPlayer({ dialog, mini, queue, onChange, onOpenArticle, onB
       cancelSpeech();
       item = entry;
       summaryState = null;
+      phase = "idle";
       render();
-      void begin();
+      if (!liveSummary()) void begin();
     }, { compact: true })));
     if (!upNext.childElementCount) upNext.append(el("p", "p-src", "列表里没有更多文章"));
 
@@ -462,7 +478,9 @@ export function createPlayer({ dialog, mini, queue, onChange, onOpenArticle, onB
     listen(target, nextMode = "article", options = {}) {
       origin = options.origin || "article";
       engine.unlock();
-      if (item?.id === target.id && mode === nextMode && !["failed", "idle"].includes(phase)) {
+      if (item?.id === target.id && item.version === target.version && mode === nextMode &&
+          (!options.previous?.live || options.previous.meta?.receipt === summaryState?.meta?.receipt) &&
+          !["failed", "idle"].includes(phase)) {
         drawer.open();
         render();
         return;
@@ -471,11 +489,11 @@ export function createPlayer({ dialog, mini, queue, onChange, onOpenArticle, onB
       cancelSpeech();
       item = target;
       mode = nextMode;
-      summaryState = null;
+      summaryState = options.previous || null;
       phase = "idle";
       drawer.open();
       render();
-      void begin();
+      void begin({ explicit: nextMode === "summary" && !options.previous });
     },
     current: () => item,
   };

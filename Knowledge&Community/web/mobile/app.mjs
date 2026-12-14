@@ -52,7 +52,7 @@ const plaza = createPlaza({ tabs: $("#plaza-tabs"), root: $("#plaza"), onOpenSto
 const me = createMe($("#me"));
 const summary = createSummary($("#summary-sheet"), {
   // 从摘要卡片进入播放器：收起播放器时回到摘要卡片。
-  onListenSummary: (item) => player.listen(item, "summary", { origin: "summary" }),
+  onListenSummary: (item, previous) => player.listen(item, "summary", { origin: "summary", previous }),
   onReadOriginal: () => window.scrollTo({ top: 0, behavior: "smooth" }),
 });
 const reader = createReader(pages.article, {
@@ -67,7 +67,7 @@ const player = createPlayer({
   dialog: $("#player-sheet"), mini: $("#mini"),
   queue: () => feed.items(),
   onOpenArticle: (item) => { if (reader.current()?.id !== item.id) go(`#/a/${item.id}`, item); },
-  onBackToSummary: (item) => summary.reopen(item),
+  onBackToSummary: (item, previous) => summary.reopen(item, previous),
   onChange: ({ item, phase }) => {
     feed.markPlaying(item?.id, phase !== "playing");
     reader.setListening(Boolean(item && reader.current()?.id === item.id));

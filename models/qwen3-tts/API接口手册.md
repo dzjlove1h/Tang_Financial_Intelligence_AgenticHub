@@ -2,7 +2,7 @@
 
 本文描述 `models/qwen3-tts` 的本机语音服务，默认地址为 `http://127.0.0.1:8008`，交互文档为 [Swagger UI](http://127.0.0.1:8008/docs)。这是独立的本地模型接口，不是数据中台的 `/v1/speech` 接口：本服务默认仅监听本机、不使用成员令牌。
 
-服务通过单个后台工作线程串行生成，提交后返回任务 ID；文本、状态和生成的音频保存在本机。除音频下载和流式响应外，请求及响应均为 JSON。接口当前不自动清理任务。
+服务使用单个后台工作线程。普通任务返回任务 ID，文本、任务状态和音频保存在本机。实时朗读只在内存中处理。除音频下载和流式响应外，请求及响应均为 JSON。普通任务当前不会自动清理。
 
 ## 接口一览
 
@@ -10,6 +10,7 @@
 | --- | --- |
 | `GET /health` | 查询模型加载状态。 |
 | `POST /tts/tasks` | 创建普通语音任务，完成后下载 WAV。 |
+| `POST /tts/live` | 单次内存朗读，没有任务和音频文件。 |
 | `POST /tts/stream` | 创建模型级流式任务。 |
 | `GET /tts/tasks` | 分页列出任务，可按状态筛选。 |
 | `GET /tts/tasks/{task_id}` | 查询任务状态和结果。 |
@@ -20,6 +21,14 @@
 ## 健康检查
 
 `GET /health` 返回 `status`（`loading`、`ready` 或 `error`）、`error` 和本机模型目录 `model`。HTTP 200 只表示接口可访问；`status=ready` 才表示模型已加载并完成预热。
+
+## 实时朗读
+
+`POST /tts/live` 用于单次内存朗读。请求 JSON 含 `text`、`language` 和 `speaker`，音色及语言规则与普通任务相同。去除首尾空白后正文限 1–6,000 字符，禁止 `interrupt_current=true`。在已有模型工作线程内与普通队列交替处理，最多 4 个实时请求等待。
+
+- 返回 `application/x-ndjson` 和 `Cache-Control: private, no-store`。先发 `start`，再发带 `sequence`、`sample_rate`、`channels=1`、`encoding=pcm_s16le` 和 `audio_base64` 的 `audio`。用 `completed` 与 `next_sequence` 确认成功。
+- 输入无效返回 422，队列满返回 429，模型未就绪返回 503。首行之后的失败使用 `error` 事件。断开连接会取消本次输出，不中断其他普通任务。
+- 不分配任务 ID，不写 SQLite、PCM 文件或 WAV。不能查询、重放或下载。无需该特性的原文朗读仍可用普通任务接口。服务监听本机回环地址，不验证平台成员。阅读端通过[实时摘要网关](../../Data_Platform/docs/020-实时摘要与朗读.md)核权后再调用，不要向公网暴露此端口。
 
 ## 创建任务
 

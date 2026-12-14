@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createBridges } from "./mobile-bridges.mjs";
+import { createLiveBridge, liveConfig, markLive } from "./live-summary-bridge.mjs";
 import { analysisBody, analysisRoute, fusionAllowed, markAnalysis } from "./analysis-routes.mjs";
 import { watchMobileSources } from "./mobile-live-reload.mjs";
 
@@ -110,7 +111,7 @@ const listeningPath = /^\/v1\/contents\/[0-9a-f-]{36}\/versions\/[1-9]\d*(?:\/pr
 const audioPromptPath = /^\/v1\/speech\/prompts\/media-summary\/(?:Vivian|Serena|Uncle_Fu|Dylan)$/;
 
 export function createMobileServer({ upstream = "http://127.0.0.1:18761", previewToken,
-  localFeedUrl, localListenUrl, localFeedKey, watchFrontend = false, manual = process.env.READER_FUSION === "manual", fusion = process.env.READER_FUSION === "simulation",
+  localFeedUrl, localListenUrl, localFeedKey, live = null, watchFrontend = false, manual = process.env.READER_FUSION === "manual", fusion = process.env.READER_FUSION === "simulation",
   ttsUrl = "http://127.0.0.1:8008" } = {}) {
   const upstreamOrigin = new URL(upstream).origin;
   const localFeed = localFeedUrl ? new URL(localFeedUrl) : null;
@@ -118,6 +119,8 @@ export function createMobileServer({ upstream = "http://127.0.0.1:18761", previe
   if ([localFeed, localListen].some((url) => url && (!loopbackHost.test(url.host) || !localFeedKey))) {
     throw new Error("本机信息广场联调需要本机上游地址和开发密钥。");
   }
+  if (live && (!localFeed || !localListen || !localFeedKey || previewToken)) throw new Error("实时摘要需要专用本机入口");
+  const realtime = createLiveBridge(live, "local");
   const reload = watchFrontend ? watchMobileSources(appRoot, previewRoot) : null;
   const bridges = createBridges({
     allowGlobalInterrupt: !localFeed && !localListen && !previewToken,
@@ -152,6 +155,9 @@ export function createMobileServer({ upstream = "http://127.0.0.1:18761", previe
       if (request.headers["sec-fetch-site"] === "cross-site" || (request.method !== "GET" && request.headers.origin !== "http://" + request.headers.host)) return answer(response,403,"origin_denied");
       if (!/^Bearer .+/.test(request.headers.authorization || "")) return answer(response,401,"platform_auth_required");
       return proxyContents(request,response,new URL(path+url.search,upstreamOrigin),request.headers.authorization);
+    }
+    if (path === "/bridge/summary/live" && realtime) {
+      return realtime(request,response,"http://"+request.headers.host);
     }
     if (bridges(request, response, path, localRequest)) return;
     if (path === "/__mobile_reload" && reload && localRequest && request.method === "GET") {
@@ -189,6 +195,7 @@ export function createMobileServer({ upstream = "http://127.0.0.1:18761", previe
     try {
       let content = await readFile(file);
       if (path === "/" && analysis && manual && /^Bearer .+/.test(request.headers.authorization || "")) content = Buffer.from(markAnalysis(content.toString(),true));
+      if (path === "/" && realtime && localRequest) content = Buffer.from(markLive(content.toString()));
       if (path === "/" && reload && localRequest) {
         content = Buffer.from(content.toString().replace("<html ", "<html data-mobile-live-reload "));
       }
@@ -219,8 +226,8 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   }
   const watchFrontend = ["127.0.0.1", "::1", "localhost"].includes(host) && process.env.MOBILE_LIVE_RELOAD !== "0";
   createMobileServer({ upstream: process.env.DATA_PLATFORM_URL, previewToken, localFeedUrl, localListenUrl,
-    localFeedKey: process.env.DP_MOBILE_FEED_KEY?.trim(), watchFrontend,
+    localFeedKey: process.env.DP_MOBILE_FEED_KEY?.trim(), live:liveConfig(), watchFrontend,
     ttsUrl: process.env.MOBILE_TTS_URL }).listen(port, host, () => {
-    console.log(`信息广场 http://${host}:${port}${watchFrontend ? " · 热更新已启用" : ""} · AI 摘要只读指定版本`);
+    console.log(`信息广场 http://${host}:${port}${watchFrontend ? " · 热更新已启用" : ""} · AI 摘要${process.env.READER_SUMMARY === "live" ? "实时生成" : "只读指定版本"}`);
   });
 }

@@ -1,5 +1,6 @@
 #requires -Version 7.4
-param([ValidateRange(1, 65535)][int]$Port = 4173)
+param([ValidateRange(1, 65535)][int]$Port = 4173,
+      [ValidateSet('Detect','Live','Published')][string]$SummaryMode = 'Detect')
 
 $ErrorActionPreference = 'Stop'
 $community = Split-Path -Parent $PSScriptRoot
@@ -33,7 +34,7 @@ try {
     $env:MOBILE_LOCAL_FEED_URL = 'http://127.0.0.1:18762'
     $env:MOBILE_LOCAL_LISTEN_URL = 'http://127.0.0.1:18763'
     Set-Location -LiteralPath $community
-    node scripts/serve-mobile.mjs
+    & ./scripts/run-reader-server.ps1 -Mode $SummaryMode
     exit $LASTEXITCODE
 } finally {
     Pop-Location
