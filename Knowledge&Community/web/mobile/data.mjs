@@ -1,7 +1,7 @@
 // 数据层：复用 contents-api.mjs 与 listen-api.mjs。
-import { ApiError, createContentsClient } from "./contents-api.mjs";
+import { ApiError, createContentsClient, originalUrl } from "./contents-api.mjs";
 import { createListenApi } from "./listen-api.mjs";
-import { CONTENT_STATUS, LAYOUTS, blockOf, count, coverOf, paragraphsFromBody, readable, safeHref } from "./reader-model.mjs";
+import { CONTENT_STATUS, LAYOUTS, blockOf, count, coverOf, paragraphsFromBody, readable } from "./reader-model.mjs";
 
 export const client = createContentsClient({ onUnauthorized: () => {} });
 export const listenApi = createListenApi(client);
@@ -42,7 +42,7 @@ function mapItem(raw) {
     author: text(raw.author_name),
     ...timeOf(raw),
     preview: text(raw.body_preview),
-    sourceUrl: safeHref(raw.source_url) || "",
+    sourceUrl: originalUrl(raw.source_url) || "",
     ...factsOf(raw),
     canReference: raw.can_reference === true,
     referenceSourceId: text(raw.reference_source_id) || null,
@@ -69,7 +69,7 @@ function fromV2(raw) {
   if (fallback) blocks = paragraphsFromBody(raw.body_text);
   return {
     via: "v2", id: raw.id, version: raw.version, platform: text(raw.platform), title: text(raw.title),
-    author: text(raw.author_name), sourceUrl: safeHref(raw.source_url) || "", bodyText: text(raw.body_text),
+    author: text(raw.author_name), sourceUrl: originalUrl(raw.source_url) || "", bodyText: text(raw.body_text),
     layout: fallback ? "text" : layout, ...timeOf(raw), ...factsOf(raw), blocks,
   };
 }
