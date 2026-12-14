@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 816" width="1440" height="816" role="img" aria-labelledby="title description">
   <title id="title">财经快讯数据管道</title>
-  <desc id="description">六平台由 PC 统一管理。财联社和金十数据分别常驻采集，共用 PostgreSQL、事件和同步接口。手机、PC 和未来的 Bot 读取五个业务字段。金十菜单补链仍待实现。</desc>
+  <desc id="description">PC 统一管理六个平台的配置、状态、任务与异常。财联社和金十数据分别常驻采集，共用 PostgreSQL 和事件接口。客户端在底部导航的财经电报页展示五个业务字段。金十菜单补链仍待实现。</desc>
   <defs>
     <style>
       text { font: 20px "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif; fill: #173b40 }
@@ -25,8 +25,8 @@
   <rect width="1440" height="816" fill="#f6f6ef"/>
   <rect width="1440" height="144" fill="#123e3d"/>
   <text x="48" y="64" class="title">财经快讯数据管道</text>
-  <text x="50" y="109" class="sub">财联社与金十分别采集，手机、PC 和未来的 Bot 共用一份快讯。</text>
-  <text x="1390" y="59" class="label" text-anchor="end">数据中台　/　015.4</text>
+  <text x="50" y="109" class="sub">客户端在底部导航打开「财经电报」，PC 运营台统一管理六个平台的采集。</text>
+  <text x="1390" y="59" class="label" text-anchor="end">数据中台　/　015.7</text>
   <text x="1390" y="106" class="sub" text-anchor="end">2026.12.14</text>
 
   <rect x="48" y="168" width="1344" height="99" rx="16" fill="#e4efea"/>
@@ -62,7 +62,7 @@
 
   <path d="M687 472h45" class="flow"/>
   <rect x="740" y="297" width="286" height="350" rx="16" class="tile"/>
-  <text x="762" y="343" class="step"><tspan class="strong">03</tspan>　多端同步</text>
+  <text x="762" y="343" class="step"><tspan class="strong">03</tspan>　客户端同步</text>
   <text x="762" y="398" class="heading">REST 与 SSE</text>
   <text x="762" y="434" class="muted">列表读取首屏和历史</text>
   <text x="762" y="468" class="muted">订阅接收新增与修订</text>
@@ -73,7 +73,7 @@
 
   <path d="M1033 472h45" class="flow"/>
   <rect x="1086" y="297" width="306" height="350" rx="16" fill="#edf3fa" stroke="#b7cce3" stroke-width="1.5"/>
-  <text x="1108" y="343" class="step"><tspan class="blue">04</tspan>　五字段阅读</text>
+  <text x="1108" y="343" class="step"><tspan class="blue">04</tspan>　客户端阅读</text>
   <g class="heading">
     <text x="1108" y="401">发布时间</text>
     <text x="1108" y="439">正文</text>
@@ -89,7 +89,7 @@
     <text x="1368" y="553" class="muted">platform</text>
   </g>
   <path d="M1108 575h260" stroke="#c2d5e8" stroke-width="1.5"/>
-  <text x="1108" y="617" class="blue">模型已验证，终端待接入</text>
+  <text x="1108" y="617" class="blue">底栏第二项 · 财经电报</text>
 
   <rect x="48" y="680" width="1344" height="100" rx="16" fill="#fff3e4" stroke="#c47b40" stroke-width="1.5" stroke-dasharray="7 5"/>
   <text x="74" y="722" class="amber">金十菜单补链</text>
