@@ -1,5 +1,5 @@
 #requires -Version 7.4
-param([switch]$Check, [switch]$Knowledge)
+param([switch]$Check, [switch]$Knowledge, [switch]$Community)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $target = Join-Path $root 'database/表字段索引.md'
@@ -23,6 +23,11 @@ SELECT json_agg(t ORDER BY schema_name,table_name) FROM (
     WHERE c.relkind='r' AND n.nspname IN ('data','dp_meta','identity','audit')
 ) t;
 '@
+if ($Community -and $Knowledge) { throw 'Choose one schema' }
+if ($Community) {
+    $target = Join-Path $root 'database/knowledge/社区表字段索引.md'
+    $query = $query.Replace("('data','dp_meta','identity','audit')", "('community')")
+}
 if ($Knowledge) {
     $target = Join-Path $root 'database/knowledge/表字段索引.md'
     $query = $query.Replace("('data','dp_meta','identity','audit')", "('knowledge')")

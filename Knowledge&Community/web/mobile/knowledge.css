@@ -14,13 +14,13 @@
 .k-ink[data-overlap] { box-shadow:inset 0 -2px var(--k-main),0 2px var(--paper),0 4px var(--k-color) }
 a .k-ink { cursor:pointer }
 .k-ink.k-flash { background:color-mix(in srgb,var(--k-main) 42%,transparent); outline:2px solid var(--k-main); border-radius:2px }
-.k-panel, .k-picker { color:var(--ink); font:15px/1.55 var(--sans); background:var(--raised); box-shadow:var(--shadow); }
-.k-panel {
+.k-panel, .c-panel, .k-picker { color:var(--ink); font:15px/1.55 var(--sans); background:var(--raised); box-shadow:var(--shadow); }
+.k-panel, .c-panel {
   position:fixed; inset:auto 0 0; width:min(100%,var(--frame)); max-width:100vw;
   max-height:82dvh; margin:0 auto; padding:0 0 env(safe-area-inset-bottom); border:0;
   border-radius:20px 20px 0 0; overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere;
 }
-.k-panel::backdrop { background:rgba(20,19,17,.3) }
+.k-panel::backdrop, .c-panel::backdrop { background:rgba(20,19,17,.3) }
 .k-head { display:flex; align-items:center; justify-content:space-between; min-height:62px; gap:12px;
   position:sticky; top:0; background:var(--raised); padding:5px 10px 5px 21px; border-bottom:1px solid var(--line); z-index:1; }
 .k-head h2 { font:700 20px/1.45 var(--title-face); margin:0 }
@@ -67,7 +67,7 @@ a .k-ink { cursor:pointer }
   .k-picker .icon-btn { width:32px }
 }
 @media (min-width:880px) {
-  .k-panel { inset:0 0 0 auto; border-radius:0; height:100dvh; max-height:100dvh; width:min(420px,44vw); margin:0 }
+  .k-panel, .c-panel { inset:0 0 0 auto; border-radius:0; height:100dvh; max-height:100dvh; width:min(420px,44vw); margin:0 }
   .k-body { padding:24px }
   .k-picker { bottom:42px }
 }

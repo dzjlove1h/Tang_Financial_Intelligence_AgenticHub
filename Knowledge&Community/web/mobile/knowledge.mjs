@@ -87,12 +87,13 @@ export function createKnowledge() {
   function tools(ctx) {
     if (reading!==ctx) return;
     saved.hidden=!ctx.state || !!ctx.failure;
+    saved.disabled=!!ctx.saving;
     marks.hidden=false;
     saved.classList.toggle("selected",!!ctx.state?.bookmark);
     saved.textContent=ctx.state?.bookmark ? "★ 已收藏":"☆ 收藏";
     saved.setAttribute("aria-pressed",String(!!ctx.state?.bookmark));
     marks.textContent=ctx.failure ? "重试划线" : ctx.state ? "划线 "+ctx.state.highlights.length : "划线";
-    marks.disabled=!ctx.state && !ctx.failure;
+    marks.disabled=!!ctx.saving || (!ctx.state && !ctx.failure);
     marks.classList.toggle("needs",!!ctx.state?.highlights.some(h=>h.status!=="resolved"));
   }
   function goToMark(h) {
@@ -150,7 +151,13 @@ export function createKnowledge() {
     picker.hidden=true;
     reselect=null;
     window.getSelection()?.removeAllRanges();
-    if(ctx) await refresh(ctx);
+    if(ctx) {
+      // 保存已提交时暂缓打开旧列表，等新快照绘制完成。
+      ctx.saving=true;
+      tools(ctx);
+      try { await refresh(ctx); }
+      finally { ctx.saving=false; tools(ctx); }
+    }
     if (ctx!==reading) return;
     if(ctx?.failure) return toast("修改已提交，点击划线重新同步");
     toast(message);
@@ -239,7 +246,11 @@ export function createKnowledge() {
       action("预览关联",()=>confirmSelection(ctx,segments,false),"primary") : meta("请在本篇重新选中文字"),cancel);
     else picker.append(paletteSelect(paletteChoice,key=>{paletteChoice=key;}),
       action("划线",()=>confirmSelection(ctx,segments,false),"primary"),
-      action("写笔记",()=>confirmSelection(ctx,segments,true)),cancel);
+      action("写笔记",()=>confirmSelection(ctx,segments,true)),
+      ...(globalThis.community ? [action("写见解",()=>{
+        clearSelection();
+        community.selection(ctx.article,segments);
+      })] : []),cancel);
     picker.hidden=false;
     const rect=segments.length ? window.getSelection().getRangeAt(0).getBoundingClientRect():null;
     picker.classList.toggle("above",!!rect && rect.bottom>window.innerHeight-120 && rect.top>175);
@@ -305,6 +316,11 @@ export function createKnowledge() {
           close();location.hash=articleRoute(ctx.article.id)+"/v/"+h.version;
         }),
         ctx.state.can_select && action(h.status==="resolved"?"调整范围":"重新关联",start,"selected")),
+      globalThis.community && h.status==="resolved" && action("分享到观点广场",()=>{
+        close();
+        panel.replaceChildren();
+        community.share(ctx.article,{id:h.id,revision:h.revision,version:h.version});
+      },"selected"),
       el("h3",null,"划线颜色"),
       box(paletteSelect(color,c=>{color=c;}),action("保存颜色",async()=>{
         await api("highlights/"+h.id,"PATCH",{color},h.revision);

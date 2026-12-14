@@ -22,6 +22,9 @@ if (!origin || (!local && !/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(origin)) ||
 
 const root = new URL("../web/mobile/", import.meta.url);
 const routes = [
+  ["PUT", /^\/v1\/sources\/[a-f\d-]{36}\/quote-permission$/],
+  ["GET", /^\/v1\/references\/[a-f\d-]{36}\/status$/],
+  ["DELETE", /^\/v1\/references\/[a-f\d-]{36}$/],
   ["GET", /^\/v1\/flash-news(?:\/(?:changes|stream|stats|[a-f\d-]{36}(?:\/versions)?))?$/],
   ["POST", /^\/v1\/contents\/[a-f\d-]{36}\/anchors\/resolve$/],
   ["GET", /^\/ui\/(?:index\.html|account\.(?:css|html|js)|sources\.js|styles\.css)?$/],
@@ -37,6 +40,9 @@ const routes = [
 ];
 
 const privateRoutes = [
+  ["GET", /^\/v1\/community\/(?:articles\/[a-f\d-]{36}\/(?:permissions|comments|related-posts)|posts(?:\/[a-f\d-]{36}(?:\/(?:comments|image))?)?|comments(?:\/[a-f\d-]{36}(?:\/replies)?)?)$/],
+  ["POST", /^\/v1\/community\/(?:publication-previews|posts|(?:articles|posts)\/[a-f\d-]{36}\/comments|comments\/[a-f\d-]{36}\/replies|(?:posts|comments)\/[a-f\d-]{36}\/(?:withdraw|hide))$/],
+  ["DELETE", /^\/v1\/community\/(?:posts|comments)\/[a-f\d-]{36}(?:\/citation)?$/],
   ["GET", /^\/v1\/knowledge\/(?:articles\/[a-f\d-]{36}\/state|folders|bookmarks|notes(?:\/[a-f\d-]{36})?|highlights(?:\/[a-f\d-]{36}(?:\/anchors)?)?)$/],
   ["POST", /^\/v1\/knowledge\/(?:articles\/[a-f\d-]{36}\/highlights|highlights\/[a-f\d-]{36}\/anchors|folders|notes)$/],
   ["POST", /^\/v2\/contents\/[a-f\d-]{36}\/anchors\/resolve-batch$/],
@@ -105,7 +111,7 @@ async function proxy(req,res,url,headers,destination=upstream) {
   let body;
   if (req.method !== "GET") {
     headers.Origin = local ? destination.origin : origin;
-    const limit = destination === knowledge ? 524288 : url.pathname === "/v1/me/avatar" ? 2097152 : url.pathname.startsWith("/v1/source-imports/") ? 3100000 : 65536;
+    const limit = url.pathname.startsWith("/v1/community/") ? 1800000 : destination === knowledge ? 524288 : url.pathname === "/v1/me/avatar" ? 2097152 : url.pathname.startsWith("/v1/source-imports/") ? 3100000 : 65536;
     const chunks = [];
     let total = 0;
     for await (const chunk of req) {
@@ -115,10 +121,24 @@ async function proxy(req,res,url,headers,destination=upstream) {
     }
     body = Buffer.concat(chunks);
   }
-  const reply = await fetch(destination.origin+url.pathname+url.search, {
+  const retrieve = () => fetch(destination.origin+url.pathname+url.search, {
     method:req.method, headers, body, redirect:"error", cache:"no-store",
     signal:flashStream ? controller.signal : AbortSignal.any([controller.signal, AbortSignal.timeout(300000)])
   });
+  // 只在版本媒体首次取响应前重试一次。不得重放写请求或已开始的音视频流。
+  const mediaRead = req.method==="GET" && url.pathname.startsWith("/v2/contents/") && url.pathname.includes("/media/");
+  let reply;
+  try {
+    reply = await retrieve();
+  } catch(error) {
+    if (!mediaRead || controller.signal.aborted ||
+        !["UND_ERR_SOCKET","ECONNRESET","EPIPE"].includes(error.cause?.code)) throw error;
+  }
+  if (mediaRead && (!reply || reply.status===503) && !controller.signal.aborted) {
+    await reply?.body?.cancel();
+    reply = await retrieve();
+  }
+  if (!reply || controller.signal.aborted) return;
   for (const key of ["content-type","etag","content-range","accept-ranges","x-request-id","retry-after","set-cookie","x-accel-buffering"]) {
     const value = reply.headers.get(key);
     if (value) res.setHeader(key,value);
@@ -156,7 +176,8 @@ async function handle(req,res) {
   else if (/^\/mobile\/[a-z-]+\.(mjs|css)$/.test(path)) asset = new URL(path.slice(8),root);
   if (!asset) return reject(res,404,"not_found");
   let content = await readFile(asset,"utf8");
-  if (path === "/") content = content.replace('src="/mobile/app.mjs"', 'src="/mobile/member-session.mjs"');
+  if (path === "/") content = content.replace('src="/mobile/app.mjs"', 'src="/mobile/member-session.mjs"')
+    .replaceAll("企业广场","观点广场").replace('class="demo-tag">演示数据','class="demo-tag">企业内部');
   const types = {html:"text/html",mjs:"text/javascript",css:"text/css",svg:"image/svg+xml"};
   res.writeHead(200,{"Content-Type":types[asset.pathname.split(".").pop()]+"; charset=utf-8"});
   res.end(content);

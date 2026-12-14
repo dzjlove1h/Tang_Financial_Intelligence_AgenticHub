@@ -63,7 +63,9 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
   const body = el("div");
   const listen = button("fab", "听", () => current && onListen(current), { "aria-label": "听这篇文章" });
   const unavailable = button("fab", "原", null, { "aria-label": "暂无原文链接", disabled: "" });
-  const comment = button("fab", "评", () => toast("评论暂未开放"), { "aria-label": "评论（暂未开放）", "aria-disabled": "true" });
+  const comment = globalThis.community
+    ? button("fab", "评", () => current?.version && community.article(current), { "aria-label": "文章评论与转发" })
+    : button("fab", "评", () => toast("评论暂未开放"), { "aria-label": "评论（暂未开放）", "aria-disabled": "true" });
   const fabs = el("div", "fab-bar", listen, unavailable, comment);
   fabs.setAttribute("role", "group");
   fabs.setAttribute("aria-label", "文章操作");

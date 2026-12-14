@@ -1,11 +1,12 @@
-// 企业广场：继续使用演示数据（复用现有 loadSamples）。
+// 成员站只读写企业真实数据。无身份的独立开发预览保留演示页面。
 import { loadSamples } from "./demo-plaza.mjs";
 import { button, el, stateBlock } from "./ui.mjs";
 
 export function createPlaza({ tabs, root, onOpenStory }) {
   if (globalThis.tangMember) {
+    if (globalThis.community) return globalThis.community.plaza(tabs,root);
     return { start() {
-      root.replaceChildren(el("p", "me-note", "企业讨论将在后续阶段开放。请前往信息广场阅读团队共享的文章。"));
+      root.replaceChildren(el("p", "me-note", "暂时无法加载观点广场，请刷新重试。"));
     } };
   }
   let data;

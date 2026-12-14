@@ -52,6 +52,16 @@ async function start() {
     // 知识服务故障时仍允许阅读、查看摘要与朗读。
     console.warn("个人知识模块暂时无法加载");
   }
+  try {
+    const { createCommunity } = await import("./community.mjs");
+    const style = document.createElement("link");
+    style.rel = "stylesheet";
+    style.href = "/mobile/community.css";
+    document.head.append(style);
+    globalThis.community = createCommunity(globalThis.tangMember);
+  } catch {
+    console.warn("观点广场暂时无法加载");
+  }
   await import("./app.mjs");
 }
 

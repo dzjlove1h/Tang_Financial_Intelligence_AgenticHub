@@ -26,6 +26,7 @@ def upgrade() -> None:
         db.execute("GRANT USAGE ON SCHEMA identity TO kn_owner")
         db.execute("GRANT REFERENCES(org_id,user_id) ON identity.memberships TO kn_owner")
         db.execute("CREATE SCHEMA IF NOT EXISTS knowledge AUTHORIZATION kn_owner")
+        db.execute("CREATE SCHEMA IF NOT EXISTS community AUTHORIZATION kn_owner")
         db.execute("SET LOCAL ROLE kn_owner")
         db.execute("""CREATE TABLE IF NOT EXISTS knowledge.migrations(
             name text PRIMARY KEY,sha256 text NOT NULL,applied_at timestamptz NOT NULL DEFAULT now())""")

@@ -1,6 +1,6 @@
 ARG PLATFORM
 FROM ${PLATFORM}
-COPY app/anchors.py app/knowledge_access.py app/session_store.py /srv/app/
+COPY app/anchors.py app/knowledge_access.py app/session_store.py app/references.py /srv/app/
 COPY --from=community knowledge/ /srv/knowledge/
 COPY --from=ddl migrations/ /srv/knowledge_sql/
 USER 65534:65534

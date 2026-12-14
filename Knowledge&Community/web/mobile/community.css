@@ -1,0 +1,66 @@
+/* 观点正文沿用阅读页的纸面和字色，引用卡与新写的文字分层展示。 */
+.c-panel { overscroll-behavior:contain; }
+.c-body { gap:16px; }
+.c-body h3 { font:650 16px/1.5 var(--sans); margin:0; }
+.c-body .k-input { margin:0; }
+.c-body label .k-input { margin-top:8px; }
+.c-panel .c-post { padding:0 0 18px; }
+.c-timeline { padding-inline:var(--left) var(--right); min-width:0; }
+.c-timeline,.c-body { overflow-wrap:anywhere; text-align:left; color:var(--ink); }
+.c-post,.c-comment { display:grid; grid-template-columns:minmax(0,1fr); gap:11px; padding:22px 0 17px; border-bottom:1px solid var(--line); }
+.c-comment { padding:15px 0 12px; gap:8px; }
+.c-comment:last-child { border-bottom:0; }
+.c-reply { margin-left:20px; padding-left:14px; border-left:2px solid var(--line); }
+.c-by,.c-actions,.c-toggle { display:flex; align-items:center; gap:9px; }
+.c-by b { font:650 15px/1.4 var(--sans); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.c-by small,.c-address,.c-source { color:var(--accent); font:550 12px/1.5 var(--sans); }
+.c-by small,.c-by time { flex:none; }
+.c-by time { margin-left:auto; color:var(--muted); font-size:12px; }
+.c-initial { display:grid; place-items:center; width:32px; height:32px; flex:none; border-radius:50%; font:650 16px/1 var(--title-face); color:var(--accent); background:var(--accent-soft); }
+.c-comment .c-initial { width:25px; height:25px; font-size:14px; }
+.c-text,.c-parent,.c-cite blockquote { white-space:pre-wrap; margin:0; line-height:1.78; font-size:16px; }
+.c-cite,.c-context,.c-unavailable { border-radius:10px; padding:13px 15px; background:var(--sunk); display:grid; gap:5px; min-width:0; }
+.c-cite strong,.c-context strong { font:650 16px/1.5 var(--title-face); }
+.c-cite blockquote,.c-parent { border-left:2px solid var(--accent); margin:5px 0; padding:0 0 0 11px; color:var(--body); font-size:15px; }
+.c-cite blockquote,.c-parent,.c-timeline .c-text { max-height:17em; overflow:auto; }
+.c-parent { max-height:7em; }
+.c-hint,.c-unavailable,.c-file-label { font-size:13px; line-height:1.65; color:var(--muted); margin:0; }
+.c-audience { padding:9px 13px; font-size:14px; background:var(--accent-soft); color:var(--accent); border-radius:9px; }
+.c-file { margin-top:8px; display:block; width:100%; }
+.c-toggle input { width:19px; height:19px; accent-color:var(--accent); }
+.c-error { color:var(--danger); font-size:14px; }
+.c-error:empty { display:none; }
+.c-actions { flex-wrap:wrap; gap:6px 18px; }
+.c-actions h3,.c-actions .c-more { margin-right:auto; }
+.c-actions .c-more { margin:0 0 0 auto; font-size:13px; color:var(--muted); }
+.c-more summary { line-height:36px; cursor:pointer; }
+.c-more[open] { display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
+.c-btn { color:var(--accent); min-height:36px; padding:6px 0; font:600 14px/1.35 var(--sans); cursor:pointer; }
+.c-btn:disabled { opacity:.55; }
+.c-btn.primary,.c-btn.outline { padding:9px 16px; border-radius:10px; background:var(--accent); color:var(--accent-ink); }
+.c-btn.outline { color:var(--accent); background:var(--accent-soft); }
+.c-btn.danger { color:var(--danger); }
+.c-btn.c-compose { flex:none; padding:6px 13px; margin:auto 0 auto auto; min-height:32px; }
+.c-cite .c-btn { justify-self:start; min-height:30px; font-size:13px; }
+.c-image { display:block; max-width:100%; max-height:350px; border-radius:10px; margin:auto; }
+.c-empty { min-height:47dvh; max-width:300px; margin:auto; display:grid; place-content:center; justify-items:center; text-align:center; gap:12px; }
+.c-empty h2 { margin:0; font:650 23px/1.3 var(--title-face); }
+.c-symbol { height:42px; color:var(--accent); font:700 74px/1 Georgia,serif; }
+.c-options { display:grid; gap:12px; justify-items:start; padding-bottom:16px; border-bottom:1px solid var(--line); }
+@media (max-width:450px) {
+  .k-picker { gap:2px; flex-wrap:wrap; justify-content:center; padding:5px; }
+  .k-picker .k-action { padding-inline:7px; font-size:13px; }
+  .k-picker .k-dot { width:30px; }
+  .k-picker .icon-btn { width:30px; }
+  .c-actions { gap:6px 12px; }
+  #plaza-tabs .channel { padding-inline:7px; font-size:14px; }
+  #plaza-tabs .channel[aria-pressed="true"] { font-size:15px; }
+  .c-btn.c-compose { padding-inline:10px; }
+}
+@media (max-width:360px) {
+  .k-picker .k-colors { width:100%; justify-content:space-evenly; }
+  .c-reply { margin-left:8px; padding-left:8px; }
+  .c-actions { gap:6px 9px; }
+  .c-btn.outline,.c-btn.primary { padding-inline:10px; }
+}
+@media (hover:hover) { .c-btn:not(.primary):hover { text-decoration:underline; text-underline-offset:4px; } }

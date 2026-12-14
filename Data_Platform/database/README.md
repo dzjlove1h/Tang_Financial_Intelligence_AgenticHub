@@ -8,7 +8,9 @@
 
 [020 多模态证据与摘要数据设计](020-多模态证据与摘要数据设计.md) 区分 B 阶段已实现的 7 张证据表与后续模型、发布、费用设计。[A、B 当前流程](../docs/020-版本摘要与本地证据流程.svg)和[完整目标](../docs/020-多模态摘要处理流程.svg)分开维护。034–036 已在隔离库验证，实际部署前核对运行库迁移号。
 
-021 已部署 [个人知识 ER 图与约束](knowledge/README.md) 和 [七表字段索引](knowledge/表字段索引.md)。独立迁移 [001_private_reading.sql](knowledge/migrations/001_private_reading.sql) 依赖中台 033，单独登记并通过 `./scripts/export-schema.ps1 -Knowledge -Check` 校验。后续互动见[跨阶段设计](021-身份与知识社区数据设计.md)。
+021 已部署 [个人知识 ER 图与约束](knowledge/README.md) 和 [七表字段索引](knowledge/表字段索引.md)。独立迁移 [001_private_reading.sql](knowledge/migrations/001_private_reading.sql) 依赖中台 033，单独登记并通过 `./scripts/export-schema.ps1 -Knowledge -Check` 校验。
+
+023 已部署独立的 [002_community.sql](knowledge/migrations/002_community.sql)。[公开讨论 ER 图与约束](knowledge/023-企业讨论数据字典.md) · [社区七表字段索引](knowledge/社区表字段索引.md) · [部署与回退](../docs/023-观点广场实施手册.md#部署与回退)。使用 `./scripts/export-schema.ps1 -Community -Check` 单独校验。编号与下方中台迁移独立。
 
 公众号入库沿用现有表。按 `platform='wechat'` 在 `data.contents` 查文章，按内容 ID 和版本关联 `data.content_versions` 与 `data.content_objects`。快照、图片和视频的 RustFS 对象键、校验与复核命令见[018 分层存储](../docs/018-分层存储验收.md)。
 

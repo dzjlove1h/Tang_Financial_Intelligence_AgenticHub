@@ -182,12 +182,12 @@ def require_replica() -> None:
             raise RuntimeError("Expected the disposable 021 stack on both replica ports")
 
 
-def ingest(admin, path, doc):
+def ingest(admin, path, doc, method="POST"):
     """Only submit staged versions to the explicitly isolated API port."""
     assert admin.port == 65123
     c = HTTPConnection("127.0.0.1", 65121, timeout=30)
     c.request(
-        "POST",
+        method,
         "/v1/" + path,
         json.dumps(doc),
         {**admin.headers, "Origin": "http://127.0.0.1:65121"},
