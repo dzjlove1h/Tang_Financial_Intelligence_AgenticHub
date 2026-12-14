@@ -8,6 +8,8 @@ from urllib.parse import urlsplit
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, model_validator
 
+from .routing import NativeCategory, route
+
 FlashPlatform = Literal["cls", "jin10"]
 PLATFORMS = get_args(FlashPlatform)
 SHANGHAI = timezone(timedelta(hours=8))
@@ -30,6 +32,8 @@ class Options(BaseModel):
     raw_days: int = Field(7, ge=0, le=3650)
     retention_days: int = Field(365, ge=1, le=3650)
     delay_alert_ms: int = Field(5000, ge=100, le=3600000)
+    jin10_categories: StrictBool = True
+    category_interval_seconds: int = Field(180, ge=120, le=3600)
 
     @model_validator(mode="after")
     def bounds(self) -> "Options":
@@ -49,6 +53,9 @@ class Entry(BaseModel):
     important_hint: StrictBool
     link: str | None = Field(None, max_length=300)
     category: str | None = Field(None, max_length=100)
+    native_categories: list[NativeCategory] = Field(default_factory=list, max_length=64)
+    card_id: str | None = Field(None, pattern=r"^[0-9]{1,32}$")
+    display_day: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     status: Literal["active", "withdrawn"] = "active"
     published_at: AwareDatetime | None = None
     source_updated_at: AwareDatetime | None = None
@@ -77,12 +84,24 @@ def normalize(platform: FlashPlatform, row: Entry, observed: datetime) -> dict:
         if not ADAPTERS[platform].permalink.fullmatch(row.link):
             raise ValueError("invalid_permalink")
         external = urlsplit(row.link).path.rstrip("/").split("/")[-1].removesuffix(".html")
+    if row.card_id:
+        if platform != "jin10" or (external and row.card_id != external):
+            raise ValueError("invalid_card_id")
+        external = row.card_id
     date = observed.astimezone(SHANGHAI)
-    inferred = datetime.fromisoformat(f"{date.date()}T{row.clock}+08:00")
-    if inferred > date + timedelta(hours=6):
+    inferred = datetime.fromisoformat(f"{row.display_day or date.date()}T{row.clock}+08:00")
+    if not row.display_day and inferred > date + timedelta(hours=6):
         inferred -= timedelta(days=1)
+    elif not row.display_day and timedelta(seconds=0) <= (
+        inferred + timedelta(days=1) - date
+    ) <= timedelta(seconds=2):
+        # The first midnight card can render just before local midnight.
+        inferred += timedelta(days=1)
     stamp = (row.published_at or inferred).astimezone(UTC)
-    fields = row.model_dump(mode="json", exclude={"published_at", "clock"})
+    fields = row.model_dump(
+        mode="json",
+        exclude={"published_at", "clock", "display_day", "card_id", "native_categories"},
+    )
     digest = sha256(
         dumps(
             [fields, row.clock, row.published_at and stamp.isoformat()],
@@ -91,11 +110,29 @@ def normalize(platform: FlashPlatform, row: Entry, observed: datetime) -> dict:
         ).encode()
     ).hexdigest()
     key = external or sha256(f"{stamp.isoformat()}|{digest}".encode()).hexdigest()
+    native = sorted(set(row.native_categories), key=lambda t: (t.id or "", t.name))
+    if native and (not external or any((t.id is not None) != (platform == "cls") for t in native)):
+        raise ValueError("invalid_native_category")
+    categories = route(platform, native) if native else ([row.category] if row.category else [])
+    if native or row.card_id:
+        fields["base_hash"] = digest
+        fields["native_categories"] = [t.model_dump() for t in native]
+        fields["categories"] = categories
+        fields["category"] = categories[0] if categories else None
+        digest = sha256(
+            dumps(
+                [digest, external, fields["native_categories"], categories], ensure_ascii=False
+            ).encode()
+        ).hexdigest()
     return dict(
         platform=platform,
         message_key=("id:" if external else "hash:") + key,
         external_id=external,
-        key_basis="visible_link" if external else "estimated_time_hash",
+        key_basis="visible_link"
+        if row.link
+        else "visible_card"
+        if external
+        else "estimated_time_hash",
         published_at=stamp.isoformat(),
         time_precision="second",
         time_inferred=row.published_at is None,

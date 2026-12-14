@@ -6,11 +6,11 @@ config => {
     el.getClientRects().length && !el.closest('[hidden],[inert],[aria-hidden="true"]'));
   const text = el => visible(el) ? el.innerText.replace(/\s+/g, " ").trim() : "";
   const clockPattern = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/;
-  function permalink(box) {
+  function permalink(box, node) {
     for (const a of box.querySelectorAll("a[href]")) {
-      if (!visible(a)) continue;
+      if (!visible(a) || (cls && node.contains(a))) continue;
       try {
-        const url = new URL(a.getAttribute("href"), location.origin);
+        const url = new URL(a.href);
         if (url.username || url.password) continue;
         if (cls ? url.origin === "https://www.cls.cn" && /^\/detail\/\d+\/?$/.test(url.pathname)
                 : url.origin === "https://flash.jin10.com" && /^\/detail\/[a-zA-Z0-9_-]+(?:\.html)?$/.test(url.pathname))
@@ -18,6 +18,27 @@ config => {
       } catch {}
     }
     return null;
+  }
+
+  function subjects(box, node, link) {
+    const ids = new Set(), topics = new Map();
+    if (!link || box === node) return [];
+    for (const a of box.querySelectorAll("a[href]")) {
+      if (!visible(a) || node.contains(a) || a.closest(".p-t-20.p-b-20") !== box) continue;
+      let url;
+      try { url = new URL(a.href); } catch { continue; }
+      if (url.origin !== "https://www.cls.cn" || url.username || url.password) continue;
+      const detail = url.pathname.match(/^\/detail\/(\d+)\/?$/);
+      if (detail) ids.add(detail[1]);
+      const match = url.pathname.match(/^\/subject\/(\d{1,24})\/?$/);
+      if (!match) continue;
+      const id = match[1], name = text(a);
+      if (!name || name.length > 100) continue;
+      if (topics.has(id) && topics.get(id) !== name) return [];
+      topics.set(id, name);
+    }
+    if (ids.size !== 1 || !ids.has(link.replace(/\/$/, "").split("/").pop()) || topics.size > 64) return [];
+    return [...topics].map(([id, name]) => ({id, name}));
   }
 
   function parse(el) {
@@ -30,14 +51,31 @@ config => {
     for (let parent=node; parent && parent!==box; parent=parent.parentElement) {
       if (/(hidden|clip)/.test(getComputedStyle(parent).overflowY) && parent.scrollHeight > parent.clientHeight+2) return;
     }
-    const full = text(node);
+    const card = !cls && el.closest(".jin-flash-item-container.is-normal");
+    const locked = ".is-plus,.is-vip,.is-locked,.need-unlock,.unlock-flash-btn,.paywall";
+    if (card && (card.closest(locked) || card.querySelector(locked))) return;
+    let full = text(node);
+    // After midnight older CLS cards put a calendar heading before the clock.
+    const calendar = cls && full.match(/^(\d{4})\.(\d\d)\.(\d\d)\s+星期[一二三四五六日天]\s*(?=\d\d:\d\d:\d\d)/);
+    if (calendar) full = full.slice(calendar[0].length);
     const clock = cls ? full.slice(0,8) : text(el.querySelector(".item-time"));
     const body = cls ? full.slice(8).trim() : full;
-    if (!clockPattern.test(clock) || !body || /^(广告|推广|点击解锁)$/.test(body)) return;
+    if (!clockPattern.test(clock) || !body || /^(广告|推广|点击解锁|(?:PLUS\s*)*专享快讯[，,]解锁直达)$/.test(body)) return;
     const title = cls ? body.match(/^【([^】]{1,160})】/)?.[1] : text(el.querySelector(".right-common-title"));
-    const link = permalink(box);
-    return {clock, title:title || null, body, link,
-      important_hint:cls ? !!el.querySelector(".c-de0422") : el.matches(".is-important"),
+    const link = permalink(box, node);
+    const meta = {};
+    if (calendar) meta.display_day = calendar.slice(1).join("-");
+    if (cls) {
+      const tags = subjects(box, node, link);
+      if (tags.length) meta.native_categories = tags;
+    } else if (card) {
+      const id = card.id.match(/^flash(\d{1,32})$/)?.[1];
+      if (id && (!link || link.split("/").pop().replace(/\.html$/, "") === id)) meta.card_id = id;
+    }
+    return {clock, title:title || null, body, link, ...meta,
+      // The previous day's red date heading is separate from the news highlight.
+      important_hint:cls ? [...el.querySelectorAll(".c-de0422")].some(mark =>
+        visible(mark) && (!calendar || text(mark) !== calendar[0].trim())) : el.matches(".is-important"),
       status:link && /^(?:该条(?:消息|电报|快讯)已撤回|已撤回)$/.test(body) ? "withdrawn" : "active"};
   }
 
@@ -84,7 +122,7 @@ config => {
     if (!scheduled) { scheduled = true; setTimeout(scan,25); }
   });
   observer.observe(document.documentElement, {subtree:true, childList:true, characterData:true,
-    attributes:true, attributeFilter:["class","hidden","aria-hidden"]});
+    attributes:true, attributeFilter:["class","hidden","aria-hidden","href","id"]});
   scan();
   return {
     async read(snapshot, waitMs = 0) {

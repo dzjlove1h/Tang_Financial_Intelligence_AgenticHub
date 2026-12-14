@@ -46,7 +46,7 @@
     if (row.status !== "active") continue;
     const matches = nodes.filter(e => {
       if (cls) {
-        const body = text(e);
+        const body = text(e).replace(/^\d{4}\.\d\d\.\d\d\s+星期[一二三四五六日天]\s*(?=\d\d:\d\d:\d\d)/, "");
         return body.slice(0,8) === row.clock && body.slice(8).trim() === row.body;
       }
       return text(e.querySelector(".item-time")) === row.clock &&

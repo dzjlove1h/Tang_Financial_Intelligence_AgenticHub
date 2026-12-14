@@ -1,7 +1,6 @@
 """Read immutable versions and replay the same committed events over JSON or SSE."""
 
 import asyncio
-import json
 import time
 from collections.abc import AsyncIterator
 from typing import Annotated, Literal
@@ -10,13 +9,13 @@ from uuid import UUID
 import psycopg2
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
 from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
 from ..auth import CurrentActor, bearer, current_actor
 from ..db import database
 from .models import FlashPlatform, utc
+from .routing import NativeCategory
 from .statistics import statistics
 from .wakeup import wakeups
 
@@ -53,12 +52,21 @@ class News(BaseModel):
     title: str | None
     body: str
     category: str | None
+    categories: list[str] = Field(default_factory=list)
+    native_categories: list[NativeCategory] = Field(default_factory=list)
     important: bool
     important_hint: bool
     importance_basis: str
     link: str | None
     status: Literal["active", "withdrawn"]
     content_hash: str
+
+    @model_validator(mode="after")
+    def legacy_category(self) -> "News":
+        """Expose existing single-category snapshots without rewriting prior events."""
+        if self.category and not self.categories:
+            self.categories = [self.category]
+        return self
 
 
 class Page(BaseModel):
@@ -168,13 +176,15 @@ def latest(actor: CurrentActor, filters: Annotated[Filters, Query()]) -> dict:
             args.extend([anchor["published_at"], str(f.cursor)])
         for key, value in (
             ("n.platform=%s", f.platform),
-            ("n.category=%s", f.category),
             ("n.published_at>=%s", f.start_time),
             ("n.published_at<%s", f.end_time),
         ):
             if value is not None:
                 terms.append(key)
                 args.append(value)
+        if f.category is not None:
+            terms.append("(n.category=%s OR v.snapshot->'categories' ? %s)")
+            args.extend([f.category, f.category])
         if f.important_only:
             terms.append("n.important")
         if f.keyword:
@@ -198,24 +208,44 @@ def latest(actor: CurrentActor, filters: Annotated[Filters, Query()]) -> dict:
     }
 
 
-def _changes(org, platform, important, after, limit):
+def _changes(org, platform, important, after, limit, category=None):
     with database() as db:
         high = _bounds(db, org, platform, after)
         if after is None or high == after:
             return {"items": [], "has_more": False, "cursor": high}
+        previous = ""
+        predicate = " AND (NOT %s OR v.previous_important OR (v.snapshot->>'important')::boolean)"
+        params = [important]
+        if category is not None:
+            # Test the two versions separately. A former member needs a removal, but
+            # a label from one version cannot be combined with the other version's hot flag.
+            previous = (
+                " LEFT JOIN data.flash_versions p ON p.news_id=v.news_id AND p.version=v.version-1 "
+            )
+            predicate = """ AND (
+              ((v.snapshot->>'category'=%s OR v.snapshot->'categories' ? %s)
+                 AND (NOT %s OR (v.snapshot->>'important')::boolean))
+              OR ((p.snapshot->>'category'=%s OR p.snapshot->'categories' ? %s)
+                 AND (NOT %s OR v.previous_important) AND p.snapshot->>'status'='active'))"""
+            params = [category, category, important] * 2
         db.execute(
             """SELECT v.event_id,v.event_type AS type,n.id,v.version,n.platform,
                    v.written_at AS occurred_at,v.snapshot AS item"""
             + JOIN
-            + """
-                   WHERE n.org_id=%s AND v.event_id>%s AND (%s::text IS NULL OR n.platform=%s)
-                   AND (NOT %s OR v.previous_important OR (v.snapshot->>'important')::boolean)
-                   ORDER BY v.event_id LIMIT %s""",
-            (org, after, platform, platform, important, limit + 1),
+            + previous
+            + " WHERE n.org_id=%s AND v.event_id>%s AND (%s::text IS NULL OR n.platform=%s)"
+            + predicate
+            + " ORDER BY v.event_id LIMIT %s",
+            (org, after, platform, platform, *params, limit + 1),
         )
         rows = db.fetchall()
     for row in rows:
-        if important and not row["item"]["important"]:
+        item = row["item"]
+        if (important and not item["important"]) or (
+            category is not None
+            and category != item.get("category")
+            and category not in item.get("categories", [])
+        ):
             if row["type"] != "withdrawn":
                 row["type"] = "removed"
             row["item"] = None
@@ -234,9 +264,10 @@ def changes(
     platform: FlashPlatform | None = None,
     important_only: bool = False,
     limit: Limit = 50,
+    category: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
 ) -> dict:
     """Replay committed snapshots strictly after a cursor, including importance demotions."""
-    return _changes(actor.org_id, platform, important_only, after, limit)
+    return _changes(actor.org_id, platform, important_only, after, limit, category)
 
 
 def _mark_sent(events):
@@ -266,12 +297,15 @@ async def stream(
     last_event_id: Annotated[
         int | None, Header(alias="Last-Event-ID", ge=0, le=9223372036854775807)
     ] = None,
+    category: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
 ) -> StreamingResponse:
     """Resume by Last-Event-ID, then after. No cursor means tail only."""
     selected = last_event_id if last_event_id is not None else after
 
     async def read(cursor):
-        return await run_in_threadpool(_changes, actor.org_id, platform, important_only, cursor, 50)
+        return await run_in_threadpool(
+            _changes, actor.org_id, platform, important_only, cursor, 50, category
+        )
 
     first = await read(selected)
 
@@ -293,7 +327,7 @@ async def stream(
             for item in page["items"]:
                 if await request.is_disconnected():
                     return
-                data = json.dumps(jsonable_encoder(item), ensure_ascii=False, separators=(",", ":"))
+                data = Change.model_validate(item).model_dump_json()
                 yield f"id: {item['event_id']}\nevent: {item['type']}\ndata: {data}\n\n"
                 sent.append((item["event_id"], utc()))
             if sent:

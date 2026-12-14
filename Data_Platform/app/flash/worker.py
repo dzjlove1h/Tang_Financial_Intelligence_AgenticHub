@@ -175,6 +175,11 @@ class Worker:
             path.unlink()
 
     def _drain(self):
+        categories = self.reader.categories
+        if categories and categories.error:
+            with self.conn, self.conn.cursor() as db:
+                record_error(db, self.run_id, "category", categories.error)
+            categories.error = None
         captured = self.reader.receive(0.2)
         if captured:
             batch, path = captured
@@ -182,7 +187,7 @@ class Worker:
             recovering = bool(batch["baseline"] and self.checkpoint)
             keys, stamps = self._pages(batch, self.run_id, recovering)
             elapsed = (utc().timestamp() * 1000) - batch["seen_ms"]
-            if stamps and not batch["baseline"]:
+            if stamps and not batch["baseline"] and not batch.get("native_only"):
                 # An old row can reappear or be edited. The displayed second is not T0.
                 gap = batch["seen_ms"] - round(min(stamps).timestamp() * 1000)
                 if gap > self.options.delay_alert_ms:
@@ -328,6 +333,11 @@ class Worker:
             self.generation != row["generation"]
             or new.connect_seconds != self.options.connect_seconds
             or new.timeout_seconds != self.options.timeout_seconds
+            or self.platform == "jin10"
+            and (
+                new.jin10_categories != self.options.jin10_categories
+                or new.category_interval_seconds != self.options.category_interval_seconds
+            )
         ):
             self._end()
         self.options = new

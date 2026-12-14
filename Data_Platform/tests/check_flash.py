@@ -426,6 +426,124 @@ class FlashTests(unittest.TestCase):
         self.assertTrue(result["published_at"].startswith("2026-12-13T15:59:59"))
         self.assertIsNone(result["official_published_at"])
 
+    def test_native_category_routes_and_events(self):
+        self.settings("jin10", {"enabled": True})
+        name = "route-" + uuid4().hex
+        news = dict(clock="00:03:05", body=name, important_hint=True)
+        card = dict(news, card_id=str(uuid4().int)[:20])
+        labeled = dict(
+            card, native_categories=[{"name": "公司"}, {"name": "美股"}, {"name": "科技"}]
+        )
+        url = ROOT + "?" + urlencode({"platform": "jin10", "keyword": name})
+        market = urlencode({"category": "美股", "platform": "jin10", "important_only": "true"})
+        stamp = int(time.time() * 1000)
+        with closing(psycopg2.connect(cursor_factory=RealDictCursor)) as conn:
+            run = self.new_run(conn, "jin10")
+
+            def write(row, only=False, baseline=False):
+                nonlocal stamp
+                stamp += 1
+                return persist(
+                    conn,
+                    self.org,
+                    "jin10",
+                    run,
+                    dict(
+                        entries=[row],
+                        received_at=utc().isoformat(),
+                        seen_ms=stamp,
+                        baseline=baseline,
+                        native_only=only,
+                    ),
+                    Options(),
+                )
+
+            self.assertEqual(write(labeled, True)["inserted"], 0)
+            self.assertFalse(self.api(url)["items"])
+            self.assertEqual(write(news)["inserted"], 1)
+            old = self.api(url)["items"][0]
+            self.assertEqual(write(card, baseline=True)["updated"], 1)
+            plain = self.api(url)
+            self.assertEqual([r["id"] for r in plain["items"]], [old["id"]])
+            self.assertEqual(plain["items"][0]["external_id"], card["card_id"])
+            self.assertIsNone(plain["items"][0]["link"])
+            cursor = plain["event_cursor"]
+            before = self.settings("jin10")["checkpoint"]
+            self.assertEqual(write(labeled, True)["updated"], 1)
+            self.assertEqual(self.settings("jin10")["checkpoint"], before)
+            self.assertEqual(write(card)["duplicates"], 1)
+            self.assertEqual(write(labeled, True)["duplicates"], 1)
+            current = self.api(url)["items"][0]
+            self.assertEqual(current["categories"], ["美股", "行业公司"])
+            self.assertEqual(current["category"], "美股")
+            self.assertEqual(len(current["native_categories"]), 3)
+            self.assertEqual(
+                self.api(url + "&" + urlencode({"category": "行业公司"}))["items"], [current]
+            )
+            self.assertFalse(self.api(url + "&" + urlencode({"category": "A股"}))["items"])
+            path = ROOT + "/changes?after=" + str(cursor) + "&" + market
+            self.api(path, token="FLASH_OTHER", status=422)
+            self.assertFalse(
+                self.api(ROOT + "/changes?after=0&" + market, token="FLASH_OTHER")["items"]
+            )
+            actual = self.api(path)
+            self.assertEqual(actual["items"][0]["item"], current)
+            self.assertEqual(self.listen(cursor, query="&" + market), actual["items"])
+            self.assertEqual(write(dict(card, body=name + " edit"))["updated"], 1)
+            self.assertEqual(write(labeled, True)["duplicates"], 1)
+            self.assertEqual(write(card, baseline=True)["duplicates"], 1)
+            removed = self.api(path)["items"][-1]
+            self.assertEqual(
+                (removed["id"], removed["type"], removed["item"]), (old["id"], "removed", None)
+            )
+            self.assertEqual(self.api(url)["items"][0]["categories"], [])
+            self.assertEqual(self.api(url)["items"][0]["version"], 4)
+            self.assertEqual(
+                write(
+                    dict(
+                        card,
+                        body=name + " edit",
+                        important_hint=False,
+                        native_categories=[{"name": "美股"}],
+                    )
+                )["updated"],
+                1,
+            )
+            self.assertEqual(len(self.api(path)["items"]), 2)
+            history = self.api(ROOT + "/" + old["id"] + "/versions")["items"]
+            self.assertEqual(history[2]["snapshot"]["categories"], ["美股", "行业公司"])
+            self.assertEqual(history[-1]["snapshot"]["categories"], [])
+
+    def test_cls_topic_version(self):
+        self.settings("cls", {"enabled": True})
+        name = uuid4().hex
+        link = "https://www.cls.cn/detail/" + str(uuid4().int)
+        topic = {"id": "1555", "name": "A股公告速递"}
+        row = dict(clock="23:59:23", body=name, link=link, important_hint=False)
+        with closing(psycopg2.connect(cursor_factory=RealDictCursor)) as conn:
+            run = self.new_run(conn, "cls")
+            for labels in [[], [topic, topic], [topic], [], [{"id": "9999999", "name": "新话题"}]]:
+                persist(
+                    conn,
+                    self.org,
+                    "cls",
+                    run,
+                    dict(
+                        entries=[dict(row, native_categories=labels)],
+                        received_at=utc().isoformat(),
+                        seen_ms=int(time.time() * 1000),
+                        baseline=False,
+                    ),
+                    Options(),
+                )
+        current = self.api(ROOT + "?keyword=" + name)["items"]
+        self.assertEqual(len(current), 1)
+        self.assertEqual(current[0]["version"], 3)
+        self.assertEqual(current[0]["categories"], [])
+        self.assertEqual(current[0]["native_categories"][0]["name"], "新话题")
+        hist = self.api(ROOT + "/" + current[0]["id"] + "/versions")["items"]
+        self.assertEqual(hist[1]["snapshot"]["categories"], ["A股", "行业公司"])
+
     def test_abrupt_exit_and_disk_recovery(self):
         self.settings("jin10", {"enabled": True})
         label = "recover" + uuid4().hex
