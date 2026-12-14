@@ -1,4 +1,4 @@
-"""C4: real WebVTT and Tesseract paths plus deterministic coordinate cases."""
+"""C4: real WebVTT, no local pixel recognizer and legacy word geometry."""
 
 import io
 from pathlib import Path
@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image
 
 from app.video_frames import scan_window
 from app.video_probe import probe
@@ -26,7 +26,8 @@ class VideoTextCheck(TestCase):
             frames = scan_window(path, "video/mp4", info, 0, 3000)["frames"]
             images = [frame_png(path, "video/mp4", 0, f["at_ms"]) for f in frames]
             self.assertEqual(images[0], images[-1])
-            self.assertTrue(inspect_png(images[0])["no_text"])
+            with self.assertRaisesRegex(ValueError, "local_ocr_removed"):
+                inspect_png(images[0])
 
     def test_language_html_and_out_of_bounds(self):
         raw = "WEBVTT\n\n00:01.100 --> 00:02.000\n<b>-3.8%</b> &amp; USD"
@@ -50,7 +51,7 @@ class VideoTextCheck(TestCase):
                 "structured": {"line": [1, 1, 1]},
             }
         ]
-        with patch("app.video_text.recognize_png", return_value=words):
+        with patch("app.evidence_ocr.recognize_png", return_value=words):
             result = inspect_png(buffer.getvalue())
         (line,) = result["lines"]
         self.assertEqual(line["kind"], "burned_caption_candidate")
@@ -59,13 +60,8 @@ class VideoTextCheck(TestCase):
         self.assertTrue(result["chart_candidate"])
         self.assertFalse(result["verified_financial_data"])
 
-    def test_real_local_screen_ocr(self):
-        image = Image.new("RGB", (750, 360), "white")
-        draw = ImageDraw.Draw(image)
-        draw.text((70, 70), "EPS 12345", fill="black", font=ImageFont.load_default(size=68))
-        buf = io.BytesIO()
-        image.save(buf, "PNG")
-        result = inspect_png(buf.getvalue())
-        self.assertIn(
-            "12345", "".join(w["text"] for line in result["lines"] for w in line["words"])
-        )
+    def test_removed_engine_never_runs_even_when_on_path(self):
+        with patch("app.video_text.subprocess.run") as run:
+            with self.assertRaisesRegex(ValueError, "local_ocr_removed"):
+                inspect_png(b"not decoded")
+            run.assert_not_called()

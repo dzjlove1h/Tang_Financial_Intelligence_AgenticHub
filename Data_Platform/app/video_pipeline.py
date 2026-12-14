@@ -4,6 +4,7 @@ import hashlib
 import subprocess
 from pathlib import Path
 
+from . import evidence_ocr
 from .analysis_manifest import digest
 from .video_audio import speech_window
 from .video_cache import Checkpoints
@@ -70,6 +71,9 @@ def process_video(path: Path, mime: str, cache: Checkpoints) -> dict:
             add(cue, ["subtitle", index, i])
 
     def read_frame(at: int) -> dict:
+        # A retained frame can still be used. A cache miss must not decode or store a blank.
+        if evidence_ocr.recognize_png is None:
+            return {"quality": "ocr_disabled"}
         png = frame_png(path, mime, info["video"], at)
         sha = hashlib.sha256(png).hexdigest()
         result = cache.step("frame_ocr", sha, lambda: inspect_png(png))
@@ -105,6 +109,9 @@ def process_video(path: Path, mime: str, cache: Checkpoints) -> dict:
             except MEDIA_ERRORS as exc:
                 issues.append({"stage": "frame", "at_ms": at, "code": _error(exc)})
                 continue
+            if image.get("quality") == "ocr_disabled":
+                entry["ocr"] = "unavailable"
+                continue
             entry.update(
                 ocr="no_text" if image["no_text"] else "candidate",
                 chart_candidate=image["chart_candidate"],
@@ -118,7 +125,8 @@ def process_video(path: Path, mime: str, cache: Checkpoints) -> dict:
     groups = align(events, duration)
     frames = frame_coverage(duration, scans)
     frames.update(
-        ocr_frames=sum(p["ocr"] != "failed" for p in frame_times),
+        ocr_frames=sum(p["ocr"] in {"no_text", "candidate"} for p in frame_times),
+        ocr_unavailable_frames=sum(p["ocr"] == "unavailable" for p in frame_times),
         chart_candidates=sum(bool(p.get("chart_candidate")) for p in frame_times),
         visual_model_frames=0,
     )
@@ -143,7 +151,9 @@ def process_video(path: Path, mime: str, cache: Checkpoints) -> dict:
         "errors": len(issues),
         "new_units": cache.written,
         "reused_units": cache.reused,
-        "state": "partial" if issues or not frames["sampled_throughout"] else "succeeded",
+        "state": "partial"
+        if issues or not frames["sampled_throughout"] or not events
+        else "succeeded",
     }
     cache.publish(
         {

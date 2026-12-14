@@ -35,12 +35,18 @@ with database() as cursor:
         cursor.execute("""INSERT INTO data.content_objects(content_id,version,kind,object_key,status)
                         VALUES (%s,1,%s,%s,'ready')""", (id, kind, f"test/{id}/{object_name}"))
     queue_transcripts(cursor)
+    cursor.execute("""SELECT o.kind FROM data.content_transcripts t JOIN data.content_objects o
+                    ON t.object_id=o.id WHERE o.content_id=ANY(%s::uuid[])""", (list(contents.values()),))
+    assert [row["kind"] for row in cursor.fetchall()] == ["video"], "Expect video only"
+    # Earlier authorized image results must remain usable without a running OCR engine.
     cursor.execute(
-        """UPDATE data.content_transcripts t SET transcript='营业收入增长。',processing_status='succeeded'
-           FROM data.content_objects o WHERE o.id=t.object_id AND o.content_id=%s""",
+        """INSERT INTO data.content_transcripts
+            (object_id,model_name,input_content_version,transcript,processing_status)
+            SELECT id,'legacy-ocr-fixture',1,'营业收入增长。','succeeded'
+            FROM data.content_objects WHERE content_id=%s AND kind='image'""",
         (contents["image-only"],),
     )
-    assert cursor.rowcount == 1, "The authorized image must have a transcript job"
+    assert cursor.rowcount == 1
     # 034 requires an explicit version. Never select another fixture from the global queue.
     cursor.execute("SELECT digest FROM data.summary_candidate(%s,1)", (contents["image-only"],))
     digest = cursor.fetchone()["digest"]

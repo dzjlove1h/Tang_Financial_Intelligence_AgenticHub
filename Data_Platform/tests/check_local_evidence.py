@@ -131,6 +131,8 @@ class LayoutChecks(TestCase):
 
 class EvidenceChecks(TestCase):
     def setUp(self):
+        # Exercise legacy cache and lease behaviour with the fixture adapter only.
+        self.enterContext(patch("app.evidence_ocr.recognize_png", side_effect=AssertionError))
         self.doc = fixture.SummaryTest()
         self.doc.setUp()
         self.id, self.source, self.actor = self.doc.content, self.doc.source, self.doc.actor
@@ -191,6 +193,40 @@ class EvidenceChecks(TestCase):
     def run_job(self, job):
         self.assertTrue(evidence_worker.work_once(str(job["job_id"])))
         return evidence_api.job_status(self.id, 1, UUID(str(job["job_id"])), self.actor)
+
+    def test_cache_only_never_queues_or_reads_unrecognized_pages(self):
+        with (
+            patch("app.evidence_ocr.recognize_png", None),
+            patch("app.evidence_ocr.object_store.client") as storage,
+        ):
+            plan = self.estimate()
+            self.assertFalse(plan["local_ocr_available"])
+            self.assertEqual((plan["ocr_files"], plan["uncached_files"]), (0, 2))
+            result = self.submit(self.request())
+            self.assertEqual(result["state"], "partial")
+            self.assertEqual(result["checkpoint"]["pending"], [])
+            self.assertEqual(
+                result["checkpoint"]["failed"],
+                [{"page": i, "reason": "local_ocr_removed"} for i in (1, 2, 3)],
+            )
+            self.assertFalse(evidence_worker.work_once(str(result["job_id"])))
+            with self.assertRaises(HTTPException) as blocked:
+                self.submit(self.request(action="retry_failed"))
+            self.assertEqual(blocked.exception.detail, "local_ocr_removed")
+            with self.assertRaisesRegex(ValueError, "local_ocr_removed"):
+                local_ocr("unopened", "0" * 64)
+            storage.assert_not_called()
+
+    def test_previously_bound_images_remain_readable_without_engine(self):
+        with patch.object(evidence_worker, "local_ocr", side_effect=ocr_result):
+            self.run_job(self.submit(self.request()))
+        self.assets(2)
+        with patch("app.evidence_ocr.recognize_png", None):
+            self.assertEqual(self.estimate(2)["cached_files"], 2)
+            rebound = self.submit(self.request(2), 2)
+            self.assertEqual(rebound["state"], "succeeded")
+            page = evidence_api.evidence(self.id, 2, 2, self.actor, after=0, limit=10)
+            self.assertEqual(page["words"][0]["text"], "-3.8%")
 
     def test_physical_delete_removes_only_the_requested_occurrence(self):
         job = self.submit(self.request())

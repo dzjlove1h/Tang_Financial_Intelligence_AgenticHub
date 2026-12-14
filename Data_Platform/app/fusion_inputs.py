@@ -187,7 +187,9 @@ def assemble(manifest: Manifest, snapshot: dict, author: str | None, media: dict
         else:
             stats = source["result_meta"]["coverage"]
             record["coverage"] = stats
-            if stats["state"] != "succeeded":
+            if stats["state"] != "succeeded" or stats.get("frames", {}).get(
+                "ocr_unavailable_frames"
+            ):
                 gaps.append({"ordinal": ordinal, "reason": "video_partial"})
             for row in source["rows"]:
                 group = row["structured"]

@@ -13,6 +13,12 @@ foreach ($kind in 'image','video','transcript') {$null=Request PUT "sources/$sid
 function Recognize($kind,$type,$bytes) {
     $asset=Request POST "sources/$sid/objects" $actor @{content_id=$article;version=1;kind=$kind;media_type=$type;data=[Convert]::ToBase64String($bytes)}
     $path="sources/$sid/objects/$($asset.id)/transcript"
+    if ($kind -eq 'image') {
+        $denied=Request POST $path $actor $null 409
+        if ($denied.detail -ne 'local_ocr_removed') {throw 'Unexpected image transcript response'}
+        $null=Request GET $path $actor $null 404
+        return
+    }
     $null=Request POST $path $actor
     $until=[datetime]::UtcNow.AddSeconds(120)
     do {
@@ -32,9 +38,8 @@ try {
     $g.Clear([Drawing.Color]::White)
     $g.DrawString('MARKET REPORT',$font,[Drawing.Brushes]::Black,20,16)
     $bmp.Save($stream,[Drawing.Imaging.ImageFormat]::Png)
-    $ocr=Recognize 'image' 'image/png' $stream.ToArray()
+    Recognize 'image' 'image/png' $stream.ToArray()
 } finally {$font.Dispose();$g.Dispose();$bmp.Dispose();$stream.Dispose()}
-if ($ocr -notmatch 'MARKET') {throw "Unexpected OCR result: $ocr"}
 Add-Type -AssemblyName System.Speech
 $base=Join-Path $env:TEMP $org
 $voice=[System.Speech.Synthesis.SpeechSynthesizer]::new()
@@ -60,7 +65,7 @@ try {
     $policy.storage_allowed = $false
     $null = Request PUT "sources/$sid/retention/transcript" $actor $policy
     $null = Request GET $script:lastTranscript $actor $null 404
-    Write-Output "PASS versioned local image OCR and video ASR with scope and withdrawal: $ocr / $asr"
+    Write-Output "PASS no image OCR, video ASR with scope and withdrawal: $asr"
 } finally {
     docker compose exec -T media rm -f "/tmp/$org/sample.wav" "/tmp/$org/sample.mp4"
     docker compose exec -T media rmdir "/tmp/$org"

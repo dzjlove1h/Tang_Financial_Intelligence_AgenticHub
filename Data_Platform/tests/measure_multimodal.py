@@ -19,6 +19,8 @@ from tests.video_samples import render
 
 
 def _table():
+    if recognize_png is None:
+        return {"state": "local_ocr_removed"}
     # One observation includes the instrument, year, explicit sign, decimal value and unit.
     # Define the answer before rendering. Missing lines keep their slot in the denominator.
     labels = [
@@ -138,7 +140,9 @@ def _cuts():
 if __name__ == "__main__":
     scores = dict(ocr=_table(), alignment=_alignment(), scenes=_cuts(), asr=_asr())
     print("QUALITY", json.dumps(scores))
-    if scores["ocr"]["exact_row"] / scores["ocr"]["n"] < 0.95:
+    if scores["ocr"].get("state") == "local_ocr_removed":
+        print("SKIP: local table OCR removed. No recognition score.")
+    elif scores["ocr"]["exact_row"] / scores["ocr"]["n"] < 0.95:
         print("HOLD: exact synthetic financial row accuracy is below 95%.")
     if scores["asr"]["espeak"]["cer"] > 1:
         print("HOLD: speech edits exceed the length of the reference.")

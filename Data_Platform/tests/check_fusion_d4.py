@@ -506,6 +506,7 @@ class Jobs(base.FusionFixture):
         self.assertTrue(worker.work_once(jid))
         self.assertEqual(self.state()["published"]["coverage_detail"]["state"], "partial")
         with (
+            patch("app.evidence_ocr.recognize_png", return_value=[]),
             patch.object(evidence_worker, "local_ocr", side_effect=ocr_result) as ocr,
             patch("app.video_probe.object_store.client") as client,
         ):

@@ -163,14 +163,21 @@ class VideoJobs(TestCase):
         with ThreadPoolExecutor(max_workers=4) as pool:
             jobs = list(pool.map(lambda _: self.submit(request=req), range(4)))
         self.assertEqual(len({j["job_id"] for j in jobs}), 1)
-        with patch.object(video_pipeline, "inspect_png", wraps=video_pipeline.inspect_png) as ocr:
+        with (
+            patch.object(video_pipeline, "inspect_png", side_effect=AssertionError) as ocr,
+            patch.object(video_pipeline, "frame_png", side_effect=AssertionError) as decode,
+        ):
             done = self.run_job(jobs[0])
             self.assertEqual(done["state"], "succeeded", done)
-            self.assertEqual(ocr.call_count, 1)
+            ocr.assert_not_called()
+            decode.assert_not_called()
         first = self.evidence(limit=1)
         self.assertEqual(first["items"][0]["text"], "EPS 1.20")
         self.assertEqual(self.evidence(after=first["next_after"])["items"][0]["text"], "EPS 1.50")
         self.assertEqual(first["coverage"]["frames"]["sampled_windows"], 2)
+        self.assertEqual(first["coverage"]["frames"]["ocr_frames"], 0)
+        self.assertGreater(first["coverage"]["frames"]["ocr_unavailable_frames"], 0)
+        self.assertTrue(all(t["ocr"] == "unavailable" for t in first["frame_times"]))
         self.assertEqual(first["coverage"]["audio"]["silent_windows"], 2)
         self.assertEqual(first["coverage"]["frames"]["visual_model_frames"], 0)
         self.asset(2)
@@ -321,7 +328,10 @@ class VideoJobs(TestCase):
             )
             return {"lines": [], "no_text": True, "chart_candidate": False}
 
-        with patch.object(video_pipeline, "inspect_png", side_effect=withdraw):
+        with (
+            patch("app.evidence_ocr.recognize_png", return_value=[]),
+            patch.object(video_pipeline, "inspect_png", side_effect=withdraw),
+        ):
             self.assertTrue(worker.work_once(str(job["job_id"])))
         with database() as db:
             db.execute("SELECT 1 FROM data.media_analyses WHERE source_id=%s", (str(self.source),))

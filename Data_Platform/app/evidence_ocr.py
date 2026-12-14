@@ -1,9 +1,9 @@
-"""Bounded local image OCR with stable, page-independent word coordinates."""
+"""Legacy image evidence identity and geometry. No recognition engine ships with the service."""
 
 import hashlib
 import io
-import subprocess
 import unicodedata
+from collections.abc import Callable
 from contextlib import closing
 
 from . import object_store
@@ -55,23 +55,14 @@ def normalized_words(tsv: str, width: int, height: int) -> list[dict]:
     return words
 
 
-def recognize_png(png: bytes, width: int, height: int) -> list[dict]:
-    """Run the pinned CPU engine. Subprocess errors and timeouts are handled by the worker."""
-    version = subprocess.run(["tesseract", "--version"], capture_output=True, check=True, timeout=5)
-    if version.stdout.splitlines()[0].strip() != ENGINE.replace("-", " ").encode():
-        raise ValueError("engine_changed")
-    proc = subprocess.run(
-        ["tesseract", "stdin", "stdout", "-l", LANGUAGES, "tsv"],
-        input=png,
-        capture_output=True,
-        check=True,
-        timeout=90,
-    )
-    return normalized_words(proc.stdout.decode("utf-8"), width, height)
+# Preserve the recipe for authorized historical reads. No executable discovery or cloud fallback.
+recognize_png: Callable[[bytes, int, int], list[dict]] | None = None
 
 
 def local_ocr(key: str, expected_sha256: str) -> tuple[dict, list[dict]]:
     """Read only the authorized object, verify bytes and return OCR candidates, never inferred metrics."""
+    if recognize_png is None:
+        raise ValueError("local_ocr_removed")
     from PIL import Image
 
     reply = object_store.client().get_object(Bucket=object_store.BUCKET, Key=key)

@@ -97,6 +97,7 @@ class Bot(base.Enabled):
                     (str(self.cid), kind, str(uuid4()), sha, mime, kind),
                 )
         with (
+            patch("app.evidence_ocr.recognize_png", return_value=[]),
             patch.object(evidence_worker, "local_ocr", side_effect=ocr_result),
             patch("app.video_probe.object_store.client") as client,
             patch("app.video_audio._recognize", return_value="利润增长三成"),

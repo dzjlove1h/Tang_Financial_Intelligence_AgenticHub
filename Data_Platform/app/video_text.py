@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .evidence_ocr import recognize_png
+from . import evidence_ocr
 from .video_probe import local_input
 
 TEXT_REVISION = "vtt-multitrack-ocr-lines-region-v1"
@@ -127,11 +127,13 @@ def frame_png(path: Path, mime: str, index: int, at: int) -> bytes:
 
 def inspect_png(png: bytes) -> dict:
     """Keep OCR boxes and confidence per line. Flag possible charts without certifying numbers."""
+    if evidence_ocr.recognize_png is None:
+        raise ValueError("local_ocr_removed")
     from PIL import Image
 
     with Image.open(io.BytesIO(png), formats=("PNG",)) as image:
         width, height = image.size
-    words = recognize_png(png, width, height)
+    words = evidence_ocr.recognize_png(png, width, height)
     if len(words) > 1500:
         raise ValueError("frame_text_limit")
     grouped = {}

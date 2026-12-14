@@ -63,7 +63,7 @@ def _video(path, asset, segments, report):
     # Check a bounded representative per window, including the final sampled PTS.
     at = perf_counter()
     checked = 0
-    for scan in scans:
+    for scan in scans if evidence_ocr.recognize_png is not None else []:
         if not scan["frames"]:
             continue
         pts = scan["frames"][-1]["at_ms"]
@@ -72,6 +72,7 @@ def _video(path, asset, segments, report):
         for n, line in enumerate(image["lines"]):
             events.append(dict(line, start_ms=pts, end_ms=pts, ref=digest([pts, n])))
     report["ocr_frames"] = checked
+    report["local_ocr_available"] = evidence_ocr.recognize_png is not None
     report["ocr_s"] = round(perf_counter() - at, 2)
     valid = [
         e
@@ -131,7 +132,7 @@ def _review(data):
                         parsed = _video(path, asset, data["segments"], report)
                 except Exception as e:
                     code = str(e)
-                    if code not in {"unsupported_image", "image_too_large"}:
+                    if code not in {"unsupported_image", "image_too_large", "local_ocr_removed"}:
                         raise
                     errors.append(code)
                     continue

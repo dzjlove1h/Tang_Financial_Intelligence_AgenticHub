@@ -1,4 +1,4 @@
-"""Extract time-coded subtitles, speech and keyframe text from a local video."""
+"""Extract time-coded text subtitles or speech from a local video."""
 
 import hashlib
 import re
@@ -14,6 +14,10 @@ MAX_VIDEO_BYTES = 1024 * 1024 * 1024
 MAX_AUDIO_SECONDS = 4 * 60 * 60
 VIDEO_FORMATS = {"video/mp4": "mov", "video/webm": "matroska"}
 PCM_WINDOW = PCM_BYTES_PER_SECOND // 4
+
+
+class NoTranscribableContent(ValueError):
+    """No local text source is available. Retrying the same bytes cannot add one."""
 
 
 @dataclass(frozen=True)
@@ -110,37 +114,13 @@ def audio_segments(path: Path) -> Iterator[tuple[Segment, bytes]]:
             offset = boundary
 
 
-def keyframes(command: list[str], directory: Path) -> Iterator[tuple[Segment, bytes]]:
-    filters = "fps=2,scale='min(1280,iw)':-2,select='eq(n,0)+gt(scene,0.18)*gte(t-prev_selected_t,2)+gte(t-prev_selected_t,45)',showinfo"
-    result = subprocess.run(
-        [
-            *command,
-            "-an",
-            "-vf",
-            filters,
-            "-frames:v",
-            "12",
-            "-fps_mode",
-            "vfr",
-            str(directory / "frame-%02d.png"),
-        ],
-        capture_output=True,
-        timeout=180,
-        check=False,
-    )
-    stamps = re.findall(rb"\bn:\s*\d+.*?\bpts_time:([0-9.]+)", result.stderr)
-    for timestamp, path in zip(stamps, sorted(directory.glob("frame-*.png")), strict=False):
-        position = int(float(timestamp) * 1000)
-        yield Segment("frame", position, position), path.read_bytes()
-
-
 def transcribe_video(
     path: Path,
     mime: str,
     recognize: Callable[[Segment, bytes], str],
     subtitles: list[tuple[Segment, str]] | None = None,
 ) -> VideoTranscript:
-    """Prefer time-coded subtitles, then recognize audio and selected visual changes."""
+    """Prefer text subtitles, otherwise recognize audio. Raise NoTranscribableContent for empty media."""
     command = [
         "ffmpeg",
         "-nostdin",
@@ -186,19 +166,11 @@ def transcribe_video(
                     output.append((segment, recognize(segment, audio)))
                 except (RuntimeError, ValueError, subprocess.SubprocessError):
                     complete = False
-    seen_frames = set()
-    try:
-        for segment, image in keyframes(command, path.parent):
-            text = recognize(segment, image)
-            key = "".join(text.split())
-            if key and key not in seen_frames:
-                seen_frames.add(key)
-                output.append((segment, text))
-    except (RuntimeError, ValueError, subprocess.SubprocessError):
-        complete = False
     text = "\n".join(
         f"{segment.label()} {value}"
         for segment, value in sorted(output, key=lambda item: item[0].start_ms)
         if value
     )
+    if complete and not text:
+        raise NoTranscribableContent("no_speech_or_subtitles")
     return VideoTranscript(text, complete and bool(text))

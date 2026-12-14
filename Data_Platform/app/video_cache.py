@@ -194,7 +194,7 @@ class Checkpoints:
             self.reused += 1
             return row["result_meta"]
         payload = produce()
-        if payload.get("quality") in ("audio_gap", "frame_gap", "unrecognized"):
+        if payload.get("quality") in ("audio_gap", "frame_gap", "unrecognized", "ocr_disabled"):
             return payload
         with database() as db:
             self.verify(db, self.job)

@@ -7,8 +7,8 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from psycopg2.extras import Json
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import evidence_ocr, fusion_store, video_cache
 from . import fusion_jobs as fusion
-from . import fusion_store, video_cache
 from .analysis_manifest import Manifest, coverage, digest
 from .auth import CurrentActor
 from .db import database
@@ -76,7 +76,9 @@ def _describe(db, manifest: Manifest) -> dict:
         "pages": manifest.metadata["pages"],
         "ready_files": total,
         "cached_files": len(hits),
-        "ocr_files": total - len(hits),
+        "ocr_files": total - len(hits) if evidence_ocr.recognize_png is not None else 0,
+        "uncached_files": total - len(hits),
+        "local_ocr_available": evidence_ocr.recognize_png is not None,
         "cost_ceiling_cny": "0.00",
         "external_calls": 0,
         "stage": "local_evidence",
@@ -206,8 +208,13 @@ def submit(
                 hits = cached(db, manifest)
                 for sha, a in hits.items():
                     bind(db, mid, sha, a["id"])
-                checkpoint = coverage(manifest, hits, {})
-                pending = len(hits) < len(manifest.images)
+                missing = manifest.images.keys() - hits.keys()
+                disabled = evidence_ocr.recognize_png is None
+                if disabled and missing and request.action == "retry_failed":
+                    raise HTTPException(409, "local_ocr_removed")
+                errors = dict.fromkeys(missing, "local_ocr_removed") if disabled else {}
+                checkpoint = coverage(manifest, hits, errors)
+                pending = bool(missing) and not disabled
             state = "queued" if pending else checkpoint["coverage"]
             db.execute(
                 """INSERT INTO data.analysis_tasks

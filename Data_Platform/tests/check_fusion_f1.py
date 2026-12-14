@@ -68,7 +68,7 @@ class Timing(videos.VideoJobs):
 
             self.enterContext(patch.object(video_pipeline, name, measured))
 
-        for name in ("speech_window", "scan_window", "frame_png", "inspect_png"):
+        for name in ("speech_window", "scan_window"):
             instrument(name)
         start = perf_counter()
         status = self.run_job(self.submit())
@@ -91,10 +91,8 @@ class Timing(videos.VideoJobs):
                     "first_s": round(done - start, 3),
                     "audio_s": round(seconds["speech_window"], 3),
                     "audio_rtf": round(seconds["speech_window"] / self.seconds, 4),
-                    "frame_s_per_min": round(
-                        (seconds["scan_window"] + seconds["frame_png"]) * 60 / self.seconds, 3
-                    ),
-                    "ocr_s": round(seconds["inspect_png"], 3),
+                    "frame_s_per_min": round(seconds["scan_window"] * 60 / self.seconds, 3),
+                    "ocr_s": None,
                     "rebind_s": round(rebound - before, 3),
                     "read_s": round(end - rebound, 3),
                     "frames": coverage["frames"]["ocr_frames"],

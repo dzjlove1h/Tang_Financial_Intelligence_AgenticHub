@@ -1,4 +1,4 @@
-"""Read authorized local objects and perform CPU OCR or speech recognition."""
+"""Read authorized local objects and transcribe speech or embedded text subtitles."""
 
 import hashlib
 import json
@@ -17,13 +17,18 @@ from . import object_store
 from .auth import CurrentActor
 from .db import database
 from .sources import visible_source
-from .video_transcript import Segment, VideoTranscript, download, transcribe_video
+from .video_transcript import (
+    NoTranscribableContent,
+    Segment,
+    VideoTranscript,
+    download,
+    transcribe_video,
+)
 
 router = APIRouter(prefix="/v1/sources", tags=["media-processing"])
 PARAFORMER = "paraformer-zh-onnx-v2.0.4-segmented-v1"
 VIDEO_VOSK = "vosk-small-cn-0.22-segmented-v1"
 MODELS = {
-    "image": "tesseract-5-chi_sim+eng",
     "video": PARAFORMER if os.getenv("DP_VIDEO_ASR_MODEL") == "paraformer" else VIDEO_VOSK,
     "audio": "vosk-small-cn-0.22",
 }
@@ -45,6 +50,8 @@ def queue(source_id: UUID, object_id: UUID, actor: CurrentActor) -> dict:
             (str(object_id), str(source_id)),
         )
         item = cursor.fetchone()
+        if item and item["kind"] == "image":
+            raise HTTPException(409, "local_ocr_removed")
         if not item or item["kind"] not in MODELS:
             raise HTTPException(404, "No authorized media object")
         cursor.execute(
@@ -88,17 +95,8 @@ def speech_model():
 
 
 def transcribe(kind: str, mime: str, raw: bytes) -> str:
-    if kind == "image":
-        if not (raw.startswith(b"\x89PNG\r\n\x1a\n") or raw.startswith(b"\xff\xd8\xff")):
-            raise ValueError("Use a PNG or JPEG image")
-        proc = subprocess.run(
-            ["tesseract", "stdin", "stdout", "-l", "chi_sim+eng"],
-            input=raw,
-            capture_output=True,
-            check=True,
-            timeout=90,
-        )
-        return proc.stdout.decode().strip()
+    if kind not in {"audio", "video"}:
+        raise ValueError("Unsupported media kind")
     formats = {
         "video/mp4": "mov",
         "video/webm": "matroska",
@@ -208,7 +206,9 @@ def checkpoint_recognition(task: dict, lease: str, segment: Segment, data: bytes
     if cached:
         return cached["text"]
     recognize = recognize_paraformer if task["model_name"] == PARAFORMER else recognize_pcm
-    text = recognize(data) if segment.kind == "speech" else transcribe("image", "image/png", data)
+    if segment.kind != "speech":
+        raise ValueError("Only speech segments may be transcribed")
+    text = recognize(data)
     with database() as cursor:
         cursor.execute("SELECT 1 " + ACCESS + " FOR SHARE OF p,origin,o", (task["object_id"],))
         if not cursor.fetchone():
@@ -263,6 +263,8 @@ def work(only_id: str | None = None) -> bool:
     state = "revoked"
     if obj:
         try:
+            if obj["kind"] == "image":
+                raise NoTranscribableContent("local_ocr_removed")
             if obj["kind"] == "video":
                 video = process_video(task, obj, lease)
                 text = video.text or None
@@ -279,6 +281,8 @@ def work(only_id: str | None = None) -> bool:
                 state = "succeeded"
             if not text:
                 raise ValueError("No text recognized")
+        except NoTranscribableContent as exc:
+            state, error = "failed", str(exc)
         except Exception as exc:
             state, error = "failed", type(exc).__name__
     with database() as cursor:
@@ -287,7 +291,11 @@ def work(only_id: str | None = None) -> bool:
             state, text = "revoked", None
         retry_delay = (
             10 * (task["attempts"] + 1)
-            if obj and obj["kind"] == "video" and state == "failed" and task["attempts"] < 2
+            if obj
+            and obj["kind"] == "video"
+            and state == "failed"
+            and error != "no_speech_or_subtitles"
+            and task["attempts"] < 2
             else None
         )
         cursor.execute(

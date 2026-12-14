@@ -174,6 +174,7 @@ def work_once(job_id: str | None = None) -> bool:
                 meta, words = local_ocr(key, sha)
             except Exception as exc:
                 safe = {
+                    "local_ocr_removed",
                     "image_too_large",
                     "checksum_mismatch",
                     "engine_changed",
