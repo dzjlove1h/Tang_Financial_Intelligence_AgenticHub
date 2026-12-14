@@ -206,6 +206,9 @@ def persist(
                     changed += 1
         for key in bad:
             record_error(db, run, "validation", "invalid_entry", key=key)
+        if pending:
+            # PostgreSQL releases NOTIFY only on commit. The durable cursor remains authoritative.
+            db.execute("SELECT pg_notify('dp_flash_news','')")
         db.execute(
             """UPDATE data.flash_runs SET inserted=inserted+%s, updated=updated+%s,
             duplicates=duplicates+%s, compensated=compensated+%s, rejected=rejected+%s

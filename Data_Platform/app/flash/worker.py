@@ -16,6 +16,7 @@ import psycopg2
 from psycopg2.extras import RealDictCursor
 
 from .adapters import Reader, SourceError
+from .capture import Capture
 from .models import PLATFORMS, FlashPlatform, Options, utc
 from .storage import expire, persist, record_error
 
@@ -111,7 +112,10 @@ class Worker:
             self.run_id = db.fetchone()["id"]
             self._heartbeat(db, "connecting")
         self._replay()
-        self.reader = self.reader_type(self.platform, self.options)
+        self.checkpoint = self._control()["checkpoint"]
+        self.reader = Capture(
+            self.reader_type(self.platform, self.options), self._spool, lambda: self.options
+        )
         self.reader.open()
         with self.conn, self.conn.cursor() as db:
             db.execute(
@@ -171,14 +175,21 @@ class Worker:
             path.unlink()
 
     def _drain(self):
-        batches = self.reader.read()
-        received = utc().isoformat()
-        for batch in batches:
-            batch["received_at"] = received
-            path = self._spool(batch)
-            self.reader.ack(batch["seq"])
+        captured = self.reader.receive(0.2)
+        if captured:
+            batch, path = captured
+            queued = (utc().timestamp() * 1000) - batch["seen_ms"]
             recovering = bool(batch["baseline"] and self.checkpoint)
             keys, _ = self._pages(batch, self.run_id, recovering)
+            elapsed = (utc().timestamp() * 1000) - batch["seen_ms"]
+            if elapsed > self.options.delay_alert_ms:
+                LOG.warning(
+                    "platform=%s run=%s stage=ingest dom_to_writer_ms=%.1f writer_ms=%.1f",
+                    self.platform,
+                    self.run_id,
+                    queued,
+                    elapsed - queued,
+                )
             if recovering and self.checkpoint["message_key"] not in keys:
                 with self.conn, self.conn.cursor() as db:
                     record_error(
@@ -226,7 +237,7 @@ class Worker:
             window = (job["start_time"], job["end_time"])
         reason = None
         try:
-            batches = self.reader.read(snapshot=True)
+            batches = self.reader.snapshot()
             for batch in batches:
                 batch["received_at"] = utc().isoformat()
                 keys, stamps = self._pages(batch, job["id"], bool(window), window, advance=False)
@@ -369,7 +380,8 @@ class Worker:
                                 if not self.run_id or self.conn.closed:
                                     raise
                                 self._failed(error)
-                            self.stop.wait(self.options.poll_ms / 1000 if self.reader else 1)
+                            if not self.reader:
+                                self.stop.wait(1)
                     finally:
                         if self.conn.closed:
                             self.run_id = None

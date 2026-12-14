@@ -6,7 +6,9 @@ import math
 import os
 import time
 from datetime import UTC, datetime
+from http.client import IncompleteRead
 from statistics import mean
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 
@@ -14,9 +16,14 @@ def main() -> None:
     """Observe real subscribed messages and compare replay IDs. Fail on any divergence."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--seconds", type=int, default=1800)
+    parser.add_argument(
+        "--local", action="store_true", help="Use the configured loopback-only development identity"
+    )
     args = parser.parse_args()
     base = os.environ["TEST_BASE_URL"] + "/v1/flash-news"
-    headers = {"Authorization": "Bearer " + os.environ["FLASH_TEST_TOKEN"]}
+    if args.local and urlsplit(base).hostname not in ("127.0.0.1", "localhost", "::1"):
+        parser.error("--local requires the loopback API")
+    headers = {} if args.local else {"Authorization": "Bearer " + os.environ["FLASH_TEST_TOKEN"]}
 
     def request(path):
         return urlopen(Request(base + path, headers=headers), timeout=25)
@@ -73,7 +80,7 @@ def main() -> None:
                         ),
                         flush=True,
                     )
-        except (OSError, EOFError):
+        except (OSError, EOFError, IncompleteRead):
             reconnects += 1
             if reconnects > 10:
                 raise

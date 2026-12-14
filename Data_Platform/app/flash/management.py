@@ -78,6 +78,7 @@ def settings(db: RealDictCursor, actor: Actor, platform: FlashPlatform) -> dict:
         "uptime_seconds": max(0, int(uptime)) if uptime is not None else None,
         "restart_required": [
             "DP_FLASH_BROWSER",
+            "DP_FLASH_CA_FILE",
             "DP_FLASH_LOG_LEVEL",
             "DP_FLASH_SPOOL",
             "DP_FLASH_ORG_ID",

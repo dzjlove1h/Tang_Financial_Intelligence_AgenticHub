@@ -12,6 +12,9 @@ from .models import PLATFORMS, SHANGHAI, FlashPlatform, utc
 SUMMARY = """WITH samples AS (
  SELECT v.version,v.event_type,v.compensated,(v.snapshot->>'important')::boolean important,
     extract(epoch FROM v.committed_at-v.received_at)*1000 ingest,
+    extract(epoch FROM v.received_at-v.dom_seen_at)*1000 capture,
+    extract(epoch FROM v.committed_at-v.dom_seen_at)*1000 visible_ingest,
+    extract(epoch FROM v.first_sent_at-v.dom_seen_at)*1000 visible_delivery,
     extract(epoch FROM v.first_sent_at-v.received_at)*1000 delivery,
     extract(epoch FROM v.committed_at-(v.snapshot->>'official_published_at')::timestamptz)*1000 official
  FROM data.flash_versions v JOIN data.flash_news n ON n.id=v.news_id
@@ -25,6 +28,13 @@ SUMMARY = """WITH samples AS (
    percentile_cont(0.50) WITHIN GROUP (ORDER BY ingest) p50_ms,
    percentile_cont(0.95) WITHIN GROUP (ORDER BY ingest) p95_ms,
    percentile_cont(0.99) WITHIN GROUP (ORDER BY ingest) p99_ms,
+   percentile_cont(0.95) WITHIN GROUP (ORDER BY capture) p95_capture_ms,
+   max(capture) max_capture_ms,
+   percentile_cont(0.95) WITHIN GROUP (ORDER BY visible_ingest) p95_dom_ingest_ms,
+   max(visible_ingest) max_dom_ingest_ms,
+   percentile_cont(0.95) WITHIN GROUP (ORDER BY visible_delivery) p95_dom_delivery_ms,
+   max(visible_delivery) max_dom_delivery_ms,
+   count(*) FILTER(WHERE visible_ingest>%s) dom_delay_alerts,
    count(*) FILTER(WHERE ingest>%s) delay_alerts,avg(delivery) avg_delivery_ms,
    avg(official) avg_official_ms FROM samples"""
 
@@ -51,7 +61,7 @@ def statistics(
             channel = settings(db, actor, name)
             args = (actor.org_id, name, start, end)
             threshold = channel["options"]["delay_alert_ms"]
-            db.execute(SUMMARY, (*args, threshold))
+            db.execute(SUMMARY, (*args, threshold, threshold))
             stats = db.fetchone()
             stats.update(
                 platform=name,

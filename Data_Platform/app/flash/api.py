@@ -17,6 +17,7 @@ from ..auth import CurrentActor, bearer, current_actor
 from ..db import database
 from .models import FlashPlatform, utc
 from .statistics import statistics
+from .wakeup import wakeups
 
 router = APIRouter(prefix="/v1/flash-news", tags=["flash news"])
 Cursor = Annotated[int, Field(ge=0, le=9223372036854775807)]
@@ -274,6 +275,11 @@ async def stream(
     first = await read(selected)
 
     async def frames() -> AsyncIterator[str]:
+        async with wakeups.subscribe() as event:
+            async for frame in deliver(event):
+                yield frame
+
+    async def deliver(event: asyncio.Event) -> AsyncIterator[str]:
         page = first
         beat = time.monotonic()
         yield "retry: 3000\n: connected\n\n"
@@ -300,7 +306,11 @@ async def stream(
                 yield ": heartbeat\n\n"
                 beat = time.monotonic()
             if not page["has_more"]:
-                await asyncio.sleep(0.5)
+                try:
+                    await asyncio.wait_for(event.wait(), timeout=0.5)
+                except TimeoutError:
+                    pass
+                event.clear()
             if await request.is_disconnected():
                 return
             try:

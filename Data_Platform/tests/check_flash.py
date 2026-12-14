@@ -349,6 +349,9 @@ class FlashTests(unittest.TestCase):
             self.assertGreaterEqual(stats["added"], 3)
             self.assertGreaterEqual(stats["duplicates"], 2)
             self.assertIsNotNone(stats["p95_ms"])
+            self.assertIsNotNone(stats["p95_capture_ms"])
+            self.assertIsNotNone(stats["p95_dom_ingest_ms"])
+            self.assertGreaterEqual(stats["dom_delay_alerts"], 0)
             self.assertGreaterEqual(stats["failures"], 1)
             with conn, conn.cursor() as db:
                 db.execute(
@@ -462,6 +465,27 @@ os._exit(23)
                 first = await_state("running")
                 self.assertEqual(Local.hits - initial, 1)
                 self.assertTrue(first["heartbeat_at"])
+                # Stop only the writer. Two separate DOM changes must reach disk before release.
+                root = Path(directory) / self.org / "cls"
+                _wait(lambda: list(root.glob("*.json")), lambda files: not files)
+                with closing(psycopg2.connect()) as blocker, blocker, blocker.cursor() as db:
+                    db.execute("SELECT pg_advisory_xact_lock(731039)")
+                    for i in (1, 2):
+                        pending.put(
+                            _card("cls", stamp, "stall" + prefix + str(i), prefix + "7" + str(i))
+                        )
+                        _wait(lambda: list(root.glob("*.json")), lambda files: len(files) == i, 8)
+                    release = utc()
+                recovered = _wait(
+                    lambda: self.api(ROOT + "?keyword=stall" + prefix),
+                    lambda p: len(p["items"]) == 2,
+                )
+                for record in recovered["items"]:
+                    self.assertLess(datetime.fromisoformat(record["first_received_at"]), release)
+                    revision = self.api(ROOT + "/" + record["id"] + "/versions")["items"][0]
+                    self.assertGreaterEqual(
+                        datetime.fromisoformat(revision["committed_at"]), release
+                    )
                 self.settings(data={"enabled": True, "options": {"poll_ms": 150}})
                 self.assertEqual(self.settings()["options"]["page_size"], 1)
                 self.command("pause")

@@ -20,7 +20,11 @@ x-flash: &flash
       condition: service_completed_successfully
 
 services:
+  # The two workers need their backing database and read API after Docker restarts.
+  db:
+    restart: unless-stopped
   api:
+    restart: unless-stopped
     environment:
       DP_FLASH_ORG_ID: ${DP_FLASH_ORG_ID:?set operator organization UUID}
   flash-cls:
