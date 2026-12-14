@@ -211,6 +211,14 @@ def _wechat(value: str) -> dict:
 
 def browser_locator(platform: str, value: str) -> str | None:
     """Normalize an eligible public browser target. Raise Unavailable for invalid hosts."""
+    if platform == "xiaohongshu" and not LINK.search(value):
+        term = value.removeprefix("@").strip()
+        if re.fullmatch(red.NATIVE_ID, term):
+            return f"{red.ORIGIN}/user/profile/{term}"
+        # A search term goes only in the site's search box, never into a navigation URL.
+        if not term.isprintable() or not 1 <= len(term) <= 64 or re.search(r"[/\\?#=&:%]", term):
+            raise Unavailable("invalid_search_term")
+        return "xhs-search:" + term
     if not LINK.search(value) or platform not in {"douyin", "xiaohongshu"}:
         return None
     try:
@@ -225,8 +233,10 @@ def browser_locator(platform: str, value: str) -> str | None:
             return f"https://www.douyin.com/{work[1]}/{work[2]}"
         if re.fullmatch(rf"/user/{SEC}/?", path):
             return "https://www.douyin.com" + path.rstrip("/")
-    elif re.fullmatch(r"/user/profile/[a-f0-9]{24}/?", path):
+    elif re.fullmatch(r"/user/profile/[a-f0-9]{24}(?:/[a-f0-9]{24})?/?", path):
         return red.ORIGIN + path.rstrip("/")
+    elif note := re.fullmatch(r"/(?:explore|discovery/item)/([a-f0-9]{24})/?", path):
+        return f"{red.ORIGIN}/explore/{note[1]}"
     return None
 
 

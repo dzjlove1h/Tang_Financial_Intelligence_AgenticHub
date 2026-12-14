@@ -13,7 +13,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 import psycopg2
 from boto3.exceptions import S3UploadFailedError
 from botocore.exceptions import BotoCoreError, ClientError
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app import object_store
 from app.content_archive import content_asset_id
@@ -49,6 +49,7 @@ class Note(BaseModel):
     published_at: str | None = None
     images: list[str] = []
     videos: list[str] = []
+    video_id: str | None = Field(default=None, pattern=r"^[0-9]{1,30}$")
     has_video_player: bool = False
 
 
@@ -124,7 +125,9 @@ def stage_note(cursor, source: dict, key: str, note: Note, basis: str) -> tuple[
     metadata = {
         "xiaohongshu_media": {
             "images": media_ids(note.images),
-            "videos": media_ids(note.videos),
+            "videos": ["video:" + note.video_id]
+            if note.video_id and len(note.videos) == 1
+            else media_ids(note.videos),
             "has_video_player": note.has_video_player,
         }
     }
@@ -208,7 +211,10 @@ def persist(report: dict, source_id: UUID, storage_basis: str | None = None) -> 
         }
         groups = {
             "raw": [{"role": "raw", "document": raw}],
-            "image": [{"role": "image", "urls": [url]} for url in note.images],
+            "image": [
+                {"role": "image", "urls": [url], "poster": note.has_video_player and i == 0}
+                for i, url in enumerate(note.images)
+            ],
             "video": [{"role": "video", "urls": [url]} for url in note.videos],
         }
         for role, assets in groups.items():

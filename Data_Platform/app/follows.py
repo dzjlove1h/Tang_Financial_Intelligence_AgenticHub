@@ -83,13 +83,16 @@ def _settings(db, actor, platform):
 @router.get("/account-capabilities")
 def capabilities(platform: Platform, actor: CurrentActor) -> dict:
     """Return the actual platform policy without exposing credentials."""
+    xhs = platform == "xiaohongshu" and browser_lookups.authorized(actor)
     with database() as db:
         return {
             "platform": platform,
             **_settings(db, actor, platform),
             "supports_schedule": platform != "douyin",
-            "external_keyword_search": False,
-            "external_input": "handle_or_link"
+            "external_keyword_search": xhs,
+            "external_input": "keyword_handle_id_or_link"
+            if xhs
+            else "handle_or_link"
             if platform == "x"
             else "exact_cached_name_or_article"
             if platform == "wechat" and wechat_lookups.authorized(actor)
@@ -129,7 +132,9 @@ def _decorate(db, actor, row):
         "scope": "personal",
         "subscribed": bool(existing and existing["subscribed"]),
         "visible_sources": matches,
-        "identity_status": "verified",
+        "identity_status": "profile_required"
+        if p["evidence_kind"] == "user_search"
+        else "verified",
         "reason_code": reason,
         "can_request": can_request,
         "can_wait_for_refresh": reason == "wechat_cache_stale"
@@ -175,11 +180,11 @@ def _external(actor, platform, value):
             return [_decorate(db, actor, cached)], "ok"
     try:
         if browser_lookups.authorized(actor) and (url := browser_locator(platform, value)):
-            row, state = browser_lookups.request_profile(actor, platform, url)
-            if not row:
+            rows, state = browser_lookups.request_profiles(actor, platform, url)
+            if not rows:
                 return [], state
             with database() as db:
-                return [_decorate(db, actor, row)], "ok"
+                return [_decorate(db, actor, row) for row in rows], "ok"
         profile = lookup(platform, value)
     except Unavailable as error:
         return [], str(error)
@@ -206,6 +211,7 @@ def search(item: Search, actor: CurrentActor) -> dict:
     items, state = [], "not_requested"
     if not item.cursor and item.mode != "local":
         items, state = _external(actor, item.platform, item.query)
+        items = items[: item.limit]
     local = []
     if item.mode != "external":
         with database() as db:
@@ -298,6 +304,8 @@ def _apply(db, actor, item, action, source_id):
         if item.scope == "organization" and actor.role != "admin":
             raise HTTPException(403, "administrator_required")
         p = _get(db, actor, item.candidate_id)["profile"]
+        if p["evidence_kind"] == "user_search":
+            raise HTTPException(409, "profile_check_required")
         platform = p["platform"]
         if (
             platform == "xiaohongshu"
@@ -523,6 +531,7 @@ def _list(db, actor, *, platform=None, following=None, sid=None, after=None, lim
         CASE WHEN q.enabled AND v.subscribed AND v.business_status='active' AND p.enabled
              AND v.platform<>'douyin' THEN q.next_run_at END AS next_run_at,
         j.id AS job_id,j.status AS job_status,j.trigger,j.attempts,j.finished_at,
+        CASE WHEN NOT j.stop_requested THEN t.errors->0->>'stage' END AS failure_stage,
         CASE WHEN j.id IS NULL THEN NULL WHEN EXISTS(
           SELECT 1 FROM data.follow_operations f WHERE f.source_id=v.source_id
             AND f.response->>'initial_job_id'=j.id::text AND f.response ? 'requested_work')

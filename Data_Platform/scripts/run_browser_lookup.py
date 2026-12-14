@@ -21,7 +21,7 @@ def _command(action, payload=None):
         ["docker", "compose", "exec", "-T", "api", "python", "-m", "app.browser_lookups", action],
         cwd=ROOT,
         capture_output=True,
-        input=json.dumps(payload).encode() if payload else b"",
+        input=json.dumps(payload, ensure_ascii=False).encode() if payload else b"",
         timeout=20,
         check=False,
     )
@@ -84,7 +84,13 @@ def resolve(job: dict) -> dict:
     """Return public identity fields or a safe reason. Never open an interactive window."""
     try:
         if job["platform"] == "xiaohongshu":
-            from scripts.xiaohongshu_session import resolve_profile
+            from scripts.xiaohongshu_session import resolve_profile, search_accounts
+
+            if job["url"].startswith("xhs-search:"):
+                return dict(
+                    state="ok",
+                    items=search_accounts(job["member"], job["url"].removeprefix("xhs-search:")),
+                )
 
             return dict(state="ok", **resolve_profile(job["member"], job["url"]))
         if job["platform"] != "douyin":

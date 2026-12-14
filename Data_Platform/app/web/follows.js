@@ -3,7 +3,7 @@
   const panel = $("follow-panel"), message = $("follow-message"), results = $("matches");
   const form = $("discover"), input = $("locator");
   const service = (path, method, body) => api(path, method, body, "/v2/");
-  const hints = {wechat:"公众号名称或微信文章链接",xiaohongshu:"博主名称、个人主页或笔记分享链接",
+  const hints = {wechat:"公众号名称或微信文章链接",xiaohongshu:"关键词、昵称、小红书号、主页或笔记链接",
     x:"用户名、@账号、主页或推文链接",douyin:"博主名称、个人主页或作品分享链接"};
   const tips = {
     weixinmp_profile_cache_stale:"本机微信资料已过期，未取得最新文章。",
@@ -24,6 +24,10 @@
     TimeoutError:"原站页面读取超时，请核对链接后再决定是否重新获取。",
     douyin_manual_only:"抖音只支持手动获取。", publication_time_missing:"原站未提供可核对的发布时间。",
     missing_profile_note_link:"小红书主页未提供可读取的笔记链接。",
+    profile_check_required:"请选择账号，核对主页和最新发布时间。",
+    invalid_search_term:"请使用 1 至 64 个字的关键词、昵称、小红书号或官方链接。",
+    search_unconfirmed:"暂时无法核对原站搜索结果，请使用作者主页链接。",
+    no_matching_users:"原站没有匹配的用户。", publication_time_mismatch:"笔记与主页发布时间不一致，已停止采集。",
     background_only:"微信只允许后台采集，请先配置后台采集器。", manual_only:"仅在你点击时获取一次。",
     background_check_required:"需由本机微信后台核验最新文章。", list_unavailable:"暂时无法读取作品列表。",
     author_identity_unverified:"原站没有提供足够的作者身份证明。", author_mismatch:"链接作者与账号不符。",
@@ -38,9 +42,11 @@
     reader_busy:"本机查询较多，稍后再试。", session_busy:"请等待本机登录窗口关闭。",
     author_or_work_mismatch:"该作品不属于所选博主，未入库。", douyin_work_required:"请粘贴抖音视频或图文作品链接。",
     browser_reader_not_configured:"本机浏览器未授权。",video_unavailable:"原站未提供可读取的视频。",
-    network_error:"暂时无法连接原站。", access_denied:"原站拒绝了访问。"
+    network_error:"暂时无法连接原站。", access_denied:"原站拒绝了访问，请检查内容是否公开。",
+    URLError:"下载失败，请检查网络和本机证书。", subscription_cancelled:"订阅已取消。"
   };
   const jobs = {queued:"等待工作进程",running:"采集中",retrying:"等待重试",failed:"采集失败",succeeded:"本次任务完成"};
+  const failureStages = {launch:"启动采集",worker:"执行任务",discovery:"查找最新内容",detail:"读取详情",ingestion:"写入文章",archive:"保存媒体"};
   const reason = code => code==="login_required" && platform==="xiaohongshu"
     ? "请在本机专用登录窗口扫码，完成后重新搜索。无需提供密码、验证码或 Cookie。"
     : tips[code] || code || "";
@@ -79,7 +85,8 @@
     for (const b of $("networks").children) b.setAttribute("aria-pressed",b.value===p);
     input.value = "";
     input.placeholder = hints[p];
-    $("entry-help").textContent = p==="wechat"?"输入公众号全名查询已授权的本机索引，或粘贴文章链接。只使用后台模式。":"昵称仅搜索本地。查找新博主请" +
+    $("entry-help").textContent = p==="wechat"?"输入公众号全名查询已授权的本机索引，或粘贴文章链接。只使用后台模式。":
+      p==="xiaohongshu"?"本机已授权并登录后，可查找小红书用户。选中后会核对主页，请确认小红书号及简介。":"昵称仅搜索本地。查找新博主请" +
       (p==="x" ? "输入准确用户名或原站链接。" : "粘贴官方链接。") +
       (p==="douyin" ? "抖音仅按次获取，可直接粘贴作品链接。" : "");
   }
@@ -137,6 +144,26 @@
       results.append(more);
     }
   }
+  async function checkedProfile(item,rev) {
+    if (item.evidence_kind !== "user_search") return item;
+    message.textContent="正在核对所选账号的主页、资料和笔记作者…";
+    for (let i=0; i<32 && rev===revision; i++) {
+      const result=await service("accounts/resolve","POST",{platform:"xiaohongshu",input:item.home_url});
+      if (rev!==revision) return null;
+      if (result.external_status==="browser_lookup_pending") {
+        await new Promise(resolve=>setTimeout(resolve,2500));
+        continue;
+      }
+      if (result.external_status!=="ok") throw new Error(result.external_status);
+      const profile=result.items[0];
+      if (result.items.length!==1 || profile.evidence_kind!=="profile" ||
+          profile.external_account_id!==item.external_account_id) throw new Error("author_mismatch");
+      message.textContent="已核对主页。请确认博主身份和采集设置。";
+      return profile;
+    }
+    if (rev===revision) throw new Error("TimeoutError");
+    return null;
+  }
   function row(p) {
     const r = element("div",undefined,"follow-row"), info = element("div");
     const fallback = element("span",p.display_name.slice(0,1),"follow-avatar");
@@ -155,7 +182,7 @@
       home.href = p.home_url; home.target = "_blank"; home.rel = "noopener noreferrer";
       identity.append("　",home);
     }
-    info.append(identity,meta(p.evidence_kind==="wechat_profile_cache"?"微信本机资料":verified?"原站核验":"本地来源",p.scope==="organization"?"企业公共":"个人",
+    info.append(identity,meta(p.evidence_kind==="wechat_profile_cache"?"微信本机资料":p.evidence_kind==="user_search"?"原站用户搜索":verified?"原站核验":"本地来源",p.scope==="organization"?"企业公共":"个人",
       p.handle,p.external_account_id?"ID "+p.external_account_id:"身份待核实",p.subscribed?"已关注":"未关注"));
     if (p.bio) info.append(meta(p.bio));
     if (verified) info.append(meta(p.verification===true ? "已认证":"",
@@ -169,7 +196,9 @@
       clearTimeout(timer);
       panel.hidden = true;
       if (select) {
-        const candidate = await service("account-candidates/"+p.candidate_id+"/validate","POST");
+        const checked=await checkedProfile(p,rev);
+        if (rev!==revision || !checked) return;
+        const candidate = await service("account-candidates/"+checked.candidate_id+"/validate","POST");
         if (rev!==revision) return;
         if (!candidate.subscribed) confirm(candidate);
         else await manage(candidate.source_id,rev);
@@ -190,6 +219,11 @@
   function confirm(p) {
     panel.hidden = false;
     panel.replaceChildren(element("h3","关注 "+p.display_name),meta("个人关注",p.external_account_id));
+    if (p.platform==="xiaohongshu") {
+      panel.append(meta(p.handle?"小红书号 "+p.handle:"",p.followers_count!=null ? p.followers_count.toLocaleString("zh-CN")+" 位粉丝":"",
+        p.latest_published_at?"最近发布 "+stamp(p.latest_published_at):""));
+      if (p.bio) panel.append(meta(p.bio));
+    }
     const controls = element("div",undefined,"follow-actions");
     if (p.can_request || p.can_wait_for_refresh) {
       const once = p.platform==="douyin";
@@ -246,8 +280,11 @@
     panel.hidden = false;
     panel.replaceChildren(element("h3",s.display_name+" · "+(s.subscribed?"已关注":"未关注")),
       meta(platforms[s.platform],states[s.business_status],!s.platform_enabled?"平台未开启":"",
-        s.platform==="douyin"?"仅手动":"",s.purpose==="specified"?"指定作品":"",status,reason(s.reason_code),
+        s.platform==="douyin"?"仅手动":"",s.purpose==="specified"?"指定作品":"",s.reason_code==="cancelled"?"已停止":status,
+        failureStages[s.failure_stage],reason(s.reason_code),
         s.next_run_at?"下次采集 "+stamp(s.next_run_at):""),actions);
+    if (s.platform==="xiaohongshu" && s.job_status==="failed" && s.reason_code==="login_required")
+      panel.append(meta("请在本机专用登录窗口完成扫码，再点击“获取最新一条”。"));
     const refreshStatus = ()=>manage(sid,++revision);
     const mutate = async (request,label)=>{
       await request;

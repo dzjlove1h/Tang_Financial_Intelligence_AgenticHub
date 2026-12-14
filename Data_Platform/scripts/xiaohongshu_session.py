@@ -9,16 +9,19 @@ import subprocess
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 from uuid import UUID
 
 from playwright.sync_api import Error as BrowserError
+from playwright.sync_api import TimeoutError as BrowserTimeout
 from playwright.sync_api import sync_playwright
 
 from scripts import probe_xiaohongshu_http as red
 
 ROOT = Path(__file__).resolve().parents[1]
 USER_MENU = 'a[href*="/user/profile/"]'
+VERIFY = '[id*="captcha"]:visible,.verify-container:visible'
+LOGIN = ".login-container:visible,.login-modal:visible"
 
 
 def profile_path(member: str) -> Path:
@@ -33,9 +36,7 @@ def profile_path(member: str) -> Path:
 def _signed_in(page):
     if (urlsplit(page.url).scheme, urlsplit(page.url).netloc) != ("https", "www.xiaohongshu.com"):
         return False
-    if page.locator(
-        '.login-container:visible,.login-modal:visible,[id*="captcha"]:visible'
-    ).count():
+    if page.locator(LOGIN + "," + VERIFY).count():
         return False
     # Do not mistake an author's profile card or an anonymous session for the own-user menu.
     items = page.locator(USER_MENU).filter(has_text=re.compile(r"^\s*我\s*$"))
@@ -77,12 +78,98 @@ def _session(member: str, *, interactive: bool = False):
             while not _signed_in(page):
                 if page.is_closed() or time.monotonic() >= deadline:
                     raise ValueError("login_required")
-                if not interactive and page.locator('[id*="captcha"]:visible').count():
+                if not interactive and page.locator(VERIFY).count():
                     raise ValueError("verification_required")
                 page.wait_for_timeout(600)
             yield page
         finally:
             context.close()
+
+
+def _check_access(page):
+    if page.locator(VERIFY).count():
+        raise ValueError("verification_required")
+    if page.locator(LOGIN).count():
+        raise ValueError("login_required")
+    if page.get_by_text(re.compile(r"^(?:访问过于频繁|操作频繁|请求过于频繁)")).count():
+        raise ValueError("rate_limited")
+
+
+def _check_search(page, term):
+    _check_access(page)
+    dest = urlsplit(page.url)
+    query = parse_qs(dest.query).get("keyword", [])
+    if (
+        (dest.scheme, dest.netloc) != ("https", "www.xiaohongshu.com")
+        or dest.path not in ("/search_result", "/search_result_ai")
+        or len(query) != 1
+        or unquote(query[0]) != term
+    ):
+        raise ValueError("search_unconfirmed")
+    # The sidebar collapses on the results page. The visible own-avatar link remains.
+    if (
+        not _signed_in(page)
+        and not page.locator(
+            '.side-bar-component a.link-wrapper[href*="/user/profile/"]:visible'
+        ).count()
+    ):
+        raise ValueError("login_required")
+
+
+def _search_item(row):
+    match = re.fullmatch(
+        r"https://www\.xiaohongshu\.com/user/profile/([a-f0-9]{24})/?(?:\?.*)?", row["href"]
+    )
+    if not match or not row["name"].strip():
+        raise ValueError("author_identity_unverified")
+    account = re.search(r"小红书号[：:]\s*([^\s]+)", row["text"])
+    # Rounded counts such as 2.3万 are not exact. The profile supplies the integer on selection.
+    followers = re.search(r"粉丝[・·：:]\s*([0-9]{1,15})(?=\s|$)", row["text"])
+    return dict(
+        uid=match[1],
+        name=row["name"].strip()[:128],
+        handle=account[1][:80] if account else None,
+        followers=int(followers[1]) if followers else None,
+        avatar=row["avatar"].split("?")[0][:350],
+    )
+
+
+def search_accounts(member: str, term: str) -> list[dict]:
+    """Search the signed-in site's Users tab. Raise ValueError if the query or page is unclear."""
+    if not 1 <= len(term) <= 64 or not term.isprintable() or re.search(r"[/\\?#=&:%]", term):
+        raise ValueError("invalid_search_term")
+    with _session(member) as page:
+        page.set_viewport_size({"width": 1536, "height": 960})
+        try:
+            box = page.locator("#search-input-in-feeds:visible,#search-input:visible").first
+            box.click()
+            box.fill(term)
+            if box.input_value() != term:
+                raise ValueError("search_unconfirmed")
+            box.press("Enter")
+            tab = page.locator(".channel-content:visible").filter(
+                has_text=re.compile(r"^\s*用户\s*$")
+            )
+            tab.first.wait_for()
+            _check_search(page, term)
+            if tab.count() != 1:
+                raise ValueError("search_unconfirmed")
+            tab.click()
+            cards = page.locator(".user-list-item:visible")
+            cards.first.wait_for(timeout=10000)
+            _check_search(page, term)
+            rows = cards.evaluate_all("""nodes => nodes.slice(0,10).map(card=>({
+                href:card.querySelector('a[href*="/user/profile/"]')?.href || '',
+                name:card.querySelector('.user-name')?.innerText || '',
+                text:card.querySelector('.user-info')?.innerText || '',
+                avatar:card.querySelector('img.user-image, .user-image img, img')?.src || ''
+            }))""")
+            return [_search_item(row) for row in rows]
+        except BrowserTimeout:
+            _check_access(page)
+            if page.get_by_text(re.compile("没有找到相关用户|暂无相关用户")).count():
+                raise ValueError("no_matching_users") from None
+            raise ValueError("search_unconfirmed") from None
 
 
 def _state(page, url):
@@ -93,7 +180,10 @@ def _state(page, url):
                 response.status if response else 0, "access_denied"
             )
         )
-    if page.url.split("?")[0].rstrip("/") != url.split("?")[0] or not _signed_in(page):
+    _check_access(page)
+    if page.url.split("?")[0].rstrip("/") != url.split("?")[0]:
+        raise ValueError("page_unavailable")
+    if not _signed_in(page):
         raise ValueError("login_required")
     state = red.page_state(page.content())
     if not state or not ("user" in state or "note" in state):
@@ -101,55 +191,143 @@ def _state(page, url):
     return state
 
 
+def _checked_profile(state: dict, uid: str) -> dict:
+    """Verify a canonical profile against its header or the authors of all published cards."""
+    user = state.get("user") or {}
+    basic = (user.get("userPageData") or {}).get("basicInfo") or {}
+    if basic.get("userId") and basic["userId"] != uid:
+        raise ValueError("author_mismatch")
+    if not basic.get("nickname"):
+        raise ValueError("author_identity_unverified")
+    # Some profiles supply the ID only on their Notes tab. Never infer it from redId or a name.
+    keys = red.profile_notes(state)
+    confirmed = set()
+    for batch in user.get("notes") or []:
+        for row in batch if isinstance(batch, list) else [batch]:
+            if not isinstance(row, dict):
+                continue
+            card = row.get("noteCard") or {}
+            key = row.get("id") or row.get("noteId") or card.get("noteId") or card.get("id")
+            owner = (card.get("user") or {}).get("userId")
+            if owner and owner != uid:
+                raise ValueError("author_mismatch")
+            if key in keys and owner == uid:
+                confirmed.add(key)
+    if not basic.get("userId") and (not confirmed or confirmed != set(keys)):
+        raise ValueError("author_identity_unverified")
+    return basic
+
+
 def _profile(page, uid):
     if not re.fullmatch(red.NATIVE_ID, uid):
         raise ValueError("author_identity_unverified")
     state = _state(page, f"{red.ORIGIN}/user/profile/{uid}")
-    basic = ((state.get("user") or {}).get("userPageData") or {}).get("basicInfo") or {}
-    if basic.get("userId") != uid:
-        raise ValueError("author_identity_unverified")
-    return state, basic
+    return state, _checked_profile(state, uid)
+
+
+def _published(state, key):
+    for batch in state["user"]["notes"]:
+        for row in batch if isinstance(batch, list) else [batch]:
+            if not isinstance(row, dict):
+                continue
+            card = row.get("noteCard") or {}
+            if (row.get("id") or row.get("noteId") or card.get("noteId") or card.get("id")) == key:
+                return red.publication_time(card.get("time") or row.get("time"))
+    return None
 
 
 def resolve_profile(member: str, url: str) -> dict:
-    """Read one exact profile with a verified local session. Fail on an unresolved author."""
-    if not re.fullmatch(r"https://www\.xiaohongshu\.com/user/profile/[a-f0-9]{24}", url):
+    """Resolve an exact profile or checked note. Never use a shared note as proof of recency."""
+    profile = re.fullmatch(
+        r"https://www\.xiaohongshu\.com/user/profile/([a-f0-9]{24})(?:/([a-f0-9]{24}))?", url
+    )
+    shared = re.fullmatch(r"https://www\.xiaohongshu\.com/explore/([a-f0-9]{24})", url)
+    if not profile and not shared:
         raise ValueError("author_identity_unverified")
-    uid = url.rsplit("/", 1)[1]
     with _session(member) as page:
+        if shared:
+            key = shared[1]
+            note = _selected_note(_state(page, url), key)
+            uid = (note.get("user") or {}).get("userId") or ""
+        else:
+            uid, key = profile.groups()
         state, basic = _profile(page, uid)
+        if key and not shared:
+            _detail(page, state, uid, key)
         reason = None
+        published = None
         try:
-            red.latest_note(state, uid)
+            published = _published(state, red.latest_note(state, uid))
         except ValueError as exc:
             if str(exc) != "latest_unconfirmed":
                 raise
             reason = "latest_unconfirmed"
+        user = state["user"]["userPageData"]
+        followers = next(
+            (f.get("count") for f in user.get("interactions", []) if f.get("type") == "fans"), None
+        )
         return dict(
             uid=uid,
+            note_id=key,
             name=basic.get("nickname"),
             handle=basic.get("redId"),
             bio=basic.get("desc"),
+            avatar=basic.get("images"),
+            followers=int(followers) if str(followers).isdecimal() else None,
+            published=published,
             reason=reason,
         )
 
 
-def _latest(page, uid):
-    state, _ = _profile(page, uid)
-    note_id = red.latest_note(state, uid)
+def _selected_note(detail, note_id):
+    note = (((detail.get("note") or {}).get("noteDetailMap") or {}).get(note_id) or {}).get(
+        "note"
+    ) or {}
+    if not note:
+        raise ValueError("page_unavailable")
+    if note.get("noteId") != note_id:
+        raise ValueError("author_mismatch")
+    return note
+
+
+def _detail(page, state, uid, note_id):
     token = red.profile_notes(state).get(note_id)
     if not token:
         raise ValueError("missing_profile_note_link")
     query = urlencode({"xsec_token": token, "xsec_source": "pc_user"})
     detail = _state(page, f"{red.ORIGIN}/user/profile/{uid}/{note_id}?{query}")
-    note = (((detail.get("note") or {}).get("noteDetailMap") or {}).get(note_id) or {}).get(
-        "note"
-    ) or {}
-    if note.get("noteId") != note_id or (note.get("user") or {}).get("userId") != uid:
+    note = _selected_note(detail, note_id)
+    if (note.get("user") or {}).get("userId") != uid:
         raise ValueError("author_mismatch")
+    return note
+
+
+def _latest(page, uid):
+    state, _ = _profile(page, uid)
+    note_id = red.latest_note(state, uid)
+    note = _detail(page, state, uid, note_id)
     entry = red.note_observation(note, note_id)
     if not entry["published_at"]:
         raise ValueError("publication_time_missing")
+    if entry["published_at"] != _published(state, note_id):
+        raise ValueError("publication_time_mismatch")
+    # A single video may have several encodings. Pick one browser-compatible stream.
+    if entry["videos"]:
+        media = (note.get("video") or {}).get("media") or {}
+        streams = media.get("stream") or {}
+        compatible = [
+            v
+            for codec, group in streams.items()
+            for v in group or []
+            if str(v.get("videoCodec") or codec).lower() in ("h264", "h.264", "avc", "avc1")
+        ]
+        preferred = red.media_urls(
+            [v.get("masterUrl") for v in sorted(compatible, key=lambda s: s.get("height") or 0)]
+        )
+        entry["videos"] = (preferred or entry["videos"])[:1]
+        # The site varies filename and rendition between reads of the same video.
+        if re.fullmatch(r"[1-9][0-9]{0,29}", str(media.get("videoId"))):
+            entry["video_id"] = str(media["videoId"])
     if entry["has_video_player"] and not entry["videos"]:
         raise ValueError("video_unavailable")
     return red.checkpoint(uid, {note_id: entry})
