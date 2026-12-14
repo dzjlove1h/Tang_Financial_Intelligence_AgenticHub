@@ -383,6 +383,43 @@ class FlashTests(unittest.TestCase):
             self.api(ROOT + "/" + key, status=404)
             self.api(ROOT + "/changes?after=" + str(self.api(ROOT)["event_cursor"]))
 
+    def test_jin10_permalink_preserves_history(self):
+        self.settings("jin10", {"enabled": True})
+        label = uuid4().hex
+        link = f"https://flash.jin10.com/detail/{str(uuid4().int)[:20]}"
+        stamp = utc() - timedelta(seconds=1)
+        base = dict(clock="13:09:49", title=label, important_hint=False, link=link)
+        first = dict(base, body="初稿")
+        edit = dict(base, body="更新后的正文")
+        marked = dict(edit, important_hint=True)
+        with closing(psycopg2.connect(cursor_factory=RealDictCursor)) as conn:
+            run = self.new_run(conn, "jin10")
+            for i, row in enumerate([first, edit, marked, marked]):
+                batch = dict(
+                    entries=[row],
+                    seen_ms=int(stamp.timestamp() * 1000) + i,
+                    received_at=utc().isoformat(),
+                    baseline=False,
+                    batch_id=str(uuid4()),
+                )
+                result = persist(conn, self.org, "jin10", run, batch, Options())
+                self.assertEqual(result["rejected"], 0)
+            self.assertEqual(result["duplicates"], 1)
+
+        path = ROOT + "?platform=jin10&keyword=" + label
+        current = self.api(path)["items"]
+        self.assertEqual(len(current), 1)
+        self.assertEqual(self.api(path + "&important_only=true")["items"], current)
+        self.assertEqual(current[0]["link"], link)
+        versions = self.api(ROOT + "/" + current[0]["id"] + "/versions")["items"]
+        self.assertEqual(
+            [
+                (v["event_type"], v["snapshot"]["version"], v["snapshot"]["important"])
+                for v in versions
+            ],
+            [("updated", 3, True), ("updated", 2, False), ("created", 1, False)],
+        )
+
     def test_midnight(self):
         item = Entry(clock="23:59:59", body="midnight", important_hint=False)
         result = normalize("jin10", item, datetime(2026, 12, 13, 16, 0, 1, tzinfo=UTC))
