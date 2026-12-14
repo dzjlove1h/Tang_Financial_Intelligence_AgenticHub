@@ -120,6 +120,7 @@ def status(db, scope: evidence.Scope) -> dict:
                 "page_no": b["page_no"],
                 "ordinal": b["ordinal"],
                 "status": b["availability"],
+                "object_id": b["object_id"] if b["availability"] == "ready" else None,
                 "cached": b["media_sha256"] in cached,
             }
             for b in m.blocks

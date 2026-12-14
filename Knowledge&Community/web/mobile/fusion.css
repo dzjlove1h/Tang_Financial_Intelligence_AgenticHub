@@ -40,8 +40,11 @@
 .fx-manual label {display:flex; align-items:center; gap:8px; margin:0; min-height:42px; cursor:pointer}
 .fx-manual input {accent-color:var(--accent)}
 .fx-manual input[type="checkbox"] {width:17px; height:17px; margin:0}
-.fx-manual .fx-pages {display:grid; grid-template-columns:repeat(auto-fit,minmax(71px,1fr)); gap:6px}
+.fx-manual .fx-pages {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(120px,100%),1fr)); gap:6px}
 .fx-manual .fx-pages label {justify-content:center; color:var(--ink); font-size:13px; background:var(--sunk); border:1px solid transparent; border-radius:6px}
+.fx-manual .fx-pages .fx-page-preview {display:grid;grid-template-columns:auto minmax(0,1fr);align-content:start;gap:6px;padding:7px;line-height:1.4}
+.fx-manual .fx-page-preview img {grid-column:1 / -1;width:100%;height:68px;object-fit:contain;border-radius:3px}
+.fx-manual .fx-page-selection {font-size:13px;line-height:1.7;overflow-wrap:anywhere}
 .fx-manual .fx-pages label:has(:checked) {border-color:var(--ai); background:var(--ai-soft,var(--sunk))}
 .fx-manual .fx-check {font-size:13px; margin-top:12px}
 .fx-manual .fx-range input[type="number"] {width:96px; font:inherit; font-variant-numeric:tabular-nums; color:var(--ink); background:var(--sunk); border:1px solid var(--line); padding:4px 8px; border-radius:5px}

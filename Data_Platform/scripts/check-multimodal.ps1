@@ -1,5 +1,6 @@
 #requires -Version 7.4
-# 026. No production service, input, secret, model download or paid upstream.
+# 026. Temporary platform and model fixtures. Reader tests also exercise local read-only
+# flash-news and operations endpoints. No model downloads or paid inference.
 [CmdletBinding()]
 param([ValidateSet('All','Backend','Integration','Measurements')][string]$Suite='All')
 $ErrorActionPreference='Stop'

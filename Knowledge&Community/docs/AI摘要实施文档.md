@@ -4,11 +4,12 @@
 
 使用本机独立成员登录，手机与 PC 各起一个进程，保留原运营台和共享预览。两个入口都只允许本机使用。未登录时引导至成员登录页，重新登录或切换账号后重新获取当前版本。电脑页复用现有阅读器和手动分析面板。只读正式摘要独立显示，费用开关关闭时只可估算，不提交任务。
 
-在 Knowledge&Community 根目录、已安装 Node.js 的 PowerShell 中分别执行。保持已配置的中台回环地址，禁止将共享预览凭据带入成员进程。
+在 Knowledge&Community 根目录、已安装 Node.js 的 PowerShell 中分别执行。先按[中台启动说明](../../Data_Platform/docs/020-多模态手动分析与验收.md#本机隔离部署)检查 18766，清除共享预览身份。两个站点都需通过 localhost 访问。
 
 ```powershell
 # 手机阅读视图，http://localhost:4181/
 $env:MEMBER_LOCAL='1'
+$env:MEMBER_UPSTREAM='http://127.0.0.1:18766'
 $env:READER_FUSION='manual'
 $env:MEMBER_PORT='4181'
 $env:MEMBER_READER='mobile'
@@ -16,11 +17,14 @@ node scripts/serve-members.mjs
 
 # 另一个终端，电脑阅读视图，http://localhost:4182/
 $env:MEMBER_LOCAL='1'
+$env:MEMBER_UPSTREAM='http://127.0.0.1:18766'
 $env:READER_FUSION='manual'
 $env:MEMBER_PORT='4182'
 $env:MEMBER_READER='pc'
 node scripts/serve-members.mjs
 ```
+
+手动选图时点击“补充材料”或打开生成入口。图页来自原始媒体清单。旧文章的展示顺序可能不同，此时会同时显示阅读图号、解析图号和本机缩略图。以公众号解禁表为例，阅读图 4 对应解析图 9，勾选后预估页再次显示两个图号。双端用同一归档对象回查原图。缺少精确的段落位置时只标示图号。估算不会触发模型请求，关闭付费时没有“确认生成”按钮。
 
 G8 浏览器及网关验收在 G7 的两个测试文件基础上加入 `tests/mobile/manual-desktop.test.mjs`，23/23 通过。模拟上游不使用浏览器真实凭据。电脑成员页不开放采集工具、独立模型密钥或隐式开发身份。详见[发布流程和限制](../../Data_Platform/docs/020-多模态手动分析与验收.md)。
 

@@ -18,17 +18,22 @@ from app.auth import Actor
 from app.content_archive import content_asset_id
 from app.db import database
 from app.enrichment import result
+from app.reading import catalog
 
-# One CLI argument, v1 only. No iterator over the library and no wildcard source.
+# One CLI argument, one exact version. No iterator over the library and no wildcard source.
 SAMPLES = {
     "faf33966": ("wechat", 10387, 0),
+    "faf45c42": ("wechat", 18301, 3),
+    "d5d61ab4": ("x", 365, 0),
     "981a3072": ("wechat", 4693, 15),
     "7b8a193b": ("wechat", 4683, 11),
     "3ac75d9a": ("xiaohongshu", 0, 20),
     "ba0699a5": ("x", 413, 4),
     "d844a85f": ("douyin", 519, None),
 }
-TARGETS = {"7b8a193b": (4, "3623e507", 125495), "3ac75d9a": (9, "97590d36", 194161)}
+VERSIONS = {name: {"faf45c42": 3, "d5d61ab4": 2}.get(name, 1) for name in SAMPLES}
+APPROVED = {"7b8a193b": (4, "491f734dae27"), "3ac75d9a": (9, "c2bfe3cc84d0")}
+TARGETS = {"7b8a193b": (9, "3623e507", 125495), "3ac75d9a": (9, "97590d36", 194161)}
 
 
 def require(condition, code):
@@ -42,17 +47,22 @@ def identify(db, sample):
     db.execute("SHOW transaction_read_only")
     require(db.fetchone()["transaction_read_only"] == "on", "read_only_required")
     db.execute(
-        """SELECT c.id,c.source_id,s.org_id,m.user_id,m.role,c.platform,
+        """SELECT c.id,c.source_id,s.org_id,m.user_id,m.role,c.platform,v.version,
              length(v.snapshot->>'body_text') AS chars,
              v.snapshot->'reading_layout'->'blocks' AS layout
           FROM data.contents c JOIN data.sources s ON c.source_id=s.id
           JOIN data.content_versions v ON v.content_id=c.id
           JOIN identity.memberships m ON m.org_id=s.org_id AND m.user_id=coalesce(s.owner_id,s.created_by)
-          WHERE c.id BETWEEN %s::uuid AND %s::uuid AND v.version=1 AND m.status='active'
+          WHERE c.id BETWEEN %s::uuid AND %s::uuid AND v.version=%s AND m.status='active'
             AND s.business_status='active' AND c.status='active' AND v.body_erased_at IS NULL
-            AND (s.scope='personal' OR m.role='admin') AND data.body_visible(s.id,c.id,1)
+            AND (s.scope='personal' OR m.role='admin') AND data.body_visible(s.id,c.id,v.version)
             AND (m.org_id::text || '/' || m.user_id::text)=%s LIMIT 2""",
-        (sample + "0" * 24, sample + "f" * 24, os.environ.get("DP_G8_OPERATOR", "")),
+        (
+            sample + "0" * 24,
+            sample + "f" * 24,
+            VERSIONS[sample],
+            os.environ.get("DP_G8_OPERATOR", ""),
+        ),
     )
     rows = db.fetchall()
     require(len(rows) == 1, "snapshot_unavailable")
@@ -61,17 +71,17 @@ def identify(db, sample):
     return row, Actor(row["org_id"], row["user_id"], row["role"]), UUID(str(row["id"]))
 
 
-def counts(db, cid):
+def counts(db, cid, version):
     db.execute(
         """SELECT
-          (SELECT count(*) FROM data.content_processing_runs WHERE content_id=%(id)s AND input_content_version=1) runs,
-          (SELECT count(*) FROM data.speech_jobs WHERE content_id=%(id)s AND version=1) voices,
+          (SELECT count(*) FROM data.content_processing_runs WHERE content_id=%(id)s AND input_content_version=%(version)s) runs,
+          (SELECT count(*) FROM data.speech_jobs WHERE content_id=%(id)s AND version=%(version)s) voices,
           (SELECT count(*) FROM data.content_transcripts t JOIN data.content_objects o ON o.id=t.object_id
-            WHERE o.content_id=%(id)s AND o.version=1 AND t.input_content_version=1) transcripts,
-          (SELECT count(*) FROM data.analysis_manifests WHERE content_id=%(id)s AND version=1) manifests,
+            WHERE o.content_id=%(id)s AND o.version=%(version)s AND t.input_content_version=%(version)s) transcripts,
+          (SELECT count(*) FROM data.analysis_manifests WHERE content_id=%(id)s AND version=%(version)s) manifests,
           (SELECT count(*) FROM data.analysis_tasks t JOIN data.analysis_manifests a ON a.id=t.manifest_id
-            WHERE a.content_id=%(id)s AND a.version=1) jobs""",
-        {"id": str(cid)},
+            WHERE a.content_id=%(id)s AND a.version=%(version)s) jobs""",
+        {"id": str(cid), "version": version},
     )
     return dict(db.fetchone())
 
@@ -114,6 +124,8 @@ def verify_selectors(material, dispatch=offline):
     )
     return {
         "summary_chars": len(output["summary"]),
+        "dropped": output["coverage_detail"]["dropped_claims"],
+        "chunks": output["coverage_detail"]["chunks"],
         "claims": len(output["citations"]),
         "sources": len(anchors),
         "cited": dict(Counter(a["kind"] for a in anchors)),
@@ -121,14 +133,68 @@ def verify_selectors(material, dispatch=offline):
     }
 
 
+def verify_original(sample, original, display):
+    """Bind the approved file to its archive slot and its separate reader display index."""
+    _, oid, _ = TARGETS[sample]
+    position, fingerprint = APPROVED[sample]
+    require(len(original) == 1, "page_changed")
+    ref = original[0]
+    require(
+        str(ref.object_id).startswith(oid)
+        and ref.sha256.startswith(fingerprint)
+        and len(display) >= position
+        and display[position - 1] == str(ref.object_id),
+        "image_changed",
+    )
+    return ref
+
+
 def target(db, scope, sample):
-    page, oid, size = TARGETS[sample]
+    page, _, size = TARGETS[sample]
     require(scope.allow_images, "image_denied")
     refs = manual_image.ordered_images(scope.manifest, [page])
-    require(len(refs) == 1 and str(refs[0].object_id).startswith(oid), "image_changed")
-    asset = ai_media.get_asset(db, scope.manifest, refs[0])
+    m = scope.manifest
+    # Legacy grouped articles may sort by archive arrival or UUID, unlike the source array.
+    rows = catalog(db, [{"id": m.content_id, "version": m.version}])
+    display = [
+        str(o["id"])
+        for group in rows.values()
+        for o in group
+        if o["kind"] == "image"
+        and (o.get("presentation") or {}).get("role") not in {"cover", "poster"}
+    ]
+    ref = verify_original(sample, refs, display)
+    asset = ai_media.get_asset(db, m, ref)
     require(len(ai_media.read_image(asset)) == size, "image_size_changed")
-    return refs[0], asset
+    return ref, asset
+
+
+def verify_video(db, scope, stats):
+    """Distinguish archived rows from nonempty evidence without reopening the original video."""
+    m = scope.manifest
+    require(len(m.videos) == 1 and stats["origin"] == "legacy", "unexpected_video")
+    db.execute(
+        """SELECT s.kind,count(*) AS archived,
+           count(*) FILTER(WHERE btrim(s.text)<>'') AS nonempty,
+           min(s.start_ms) FILTER(WHERE btrim(s.text)='') AS first_blank_ms
+           FROM data.content_transcript_segments s
+           JOIN data.content_transcripts t ON t.id=s.transcript_id
+           WHERE t.object_id=%s AND t.input_content_version=%s
+             AND t.processing_status='succeeded' GROUP BY s.kind""",
+        (next(iter(m.videos.values())), m.version),
+    )
+    rows = {r["kind"]: dict(r) for r in db.fetchall()}
+    require(
+        rows["speech"]["archived"] == rows["speech"]["nonempty"] == stats["speech_segments"] == 12
+        and rows["frame"]["archived"] == 12
+        and rows["frame"]["nonempty"] == stats["visual_segments"] == 11
+        and rows["frame"]["first_blank_ms"] == 39000
+        and stats["last_speech_ms"] == 548617
+        and stats["last_visual_ms"] == 41000
+        and not stats["duration_known"],
+        "video_coverage_changed",
+    )
+    return rows
 
 
 def review(sample):
@@ -142,30 +208,36 @@ def review(sample):
     )
     with database() as db:
         row, actor, cid = identify(db, sample)
+        version = row["version"]
         require(
-            os.getenv("DP_MM_ALLOWLIST") == f"{row['source_id']}/{cid}/1", "exact_scope_required"
+            os.getenv("DP_MM_ALLOWLIST") == f"{row['source_id']}/{cid}/{row['version']}",
+            "exact_scope_required",
         )
-        before = counts(db, cid)
-        old = result(cid, 1, actor)
+        before = counts(db, cid, version)
+        old = result(cid, version, actor)
         report = {
             "sample": sample,
+            "version": version,
             "body": row["chars"],
             "old_summary": len(old.get("summary") or ""),
             "counts": before,
             "cloud_calls": 0,
         }
         try:
-            scope = manual_evidence.capture(db, actor, cid, 1)
+            scope = manual_evidence.capture(db, actor, cid, version)
         except HTTPException as e:
             require(
-                sample == "ba0699a5"
+                row["platform"] == "x"
                 and e.status_code == 403
                 and e.detail == "retention_not_allowed",
                 "unexpected_denial",
             )
-            require(not old["can_generate"] and before == counts(db, cid), "blocked_state_changed")
+            require(
+                not old["can_generate"] and before == counts(db, cid, version),
+                "blocked_state_changed",
+            )
             return {**report, "state": "denied", "http": 403, "media_reads": 0}
-        require(sample != "ba0699a5", "unexpected_x_grant")
+        require(row["platform"] != "x", "unexpected_x_grant")
         m = scope.manifest
         status = manual_jobs.status(db, scope)
         require(not status["automatic"], "manual_off_required")
@@ -185,13 +257,24 @@ def review(sample):
             require(
                 [b["object_id"] for b in pages]
                 == [
-                    str(content_asset_id("xiaohongshu", str(cid), 1, "image", i)) for i in range(20)
+                    str(content_asset_id("xiaohongshu", str(cid), version, "image", i))
+                    for i in range(20)
                 ],
                 "gallery_order",
             )
         if sample in TARGETS:
             target(db, scope, sample)
             report["verified_page"] = TARGETS[sample][0]
+            report["display_page"] = APPROVED[sample][0]
+            require(
+                any(
+                    i["object_id"]
+                    and i["object_id"].startswith(TARGETS[sample][1])
+                    and i["page_no"] == TARGETS[sample][0]
+                    for i in status["images"]
+                ),
+                "unmapped_selection",
+            )
         opts = manual_plan.Options(pages=[TARGETS[sample][0]] if sample in TARGETS else [])
         plan = manual_plan.estimate(db, scope, opts).data
         require(
@@ -211,11 +294,10 @@ def review(sample):
             require(
                 plan["reused_videos"] == 1
                 and not scope.allow_native
-                and not stats["visual_windows"]
-                and stats["speech_segments"] == 12
-                and stats["visual_segments"] == 12,
+                and not stats["visual_windows"],
                 "video_reuse",
             )
+            report["archived"] = verify_video(db, scope, stats)
             report["video"] = {
                 k: stats[k]
                 for k in ("origin", "last_speech_ms", "last_visual_ms", "duration_known")
@@ -225,8 +307,8 @@ def review(sample):
         else:
             require(sample == "3ac75d9a" and plan["new_images"] == 1, "missing_inputs")
         require(
-            before == counts(db, cid)
-            and result(cid, 1, actor).get("summary") == old.get("summary"),
+            before == counts(db, cid, version)
+            and result(cid, version, actor).get("summary") == old.get("summary"),
             "original_changed",
         )
         report["state"] = "verified"
@@ -235,12 +317,11 @@ def review(sample):
 
 if __name__ == "__main__":
     if os.getenv("DP_G8_REVIEW") != "read-only" or len(sys.argv) != 2 or sys.argv[1] not in SAMPLES:
-        raise SystemExit("Select one approved v1 sample in read-only mode")
-    if os.getenv("DP_ENV") != "local" or os.getenv("DP_LOCAL_DEV_ENABLED") != "1":
-        raise SystemExit("Requires the local review environment")
-    os.environ["DP_G8_OPERATOR"] = os.environ["DP_LOCAL_DEV_MEMBER"]
+        raise SystemExit("Select one approved sample version in read-only mode")
+    if os.getenv("DP_ENV") != "local" or not os.getenv("DP_G8_OPERATOR"):
+        raise SystemExit("Requires the local review environment and an explicit operator")
     with database() as db:
         row, actor, cid = identify(db, sys.argv[1])
-        os.environ["DP_MM_ALLOWLIST"] = f"{row['source_id']}/{cid}/1"
+        os.environ["DP_MM_ALLOWLIST"] = f"{row['source_id']}/{cid}/{row['version']}"
         os.environ["DP_MM_MODE"] = "manual_allowlist"
     print("G8", json.dumps(review(sys.argv[1]), ensure_ascii=True))
