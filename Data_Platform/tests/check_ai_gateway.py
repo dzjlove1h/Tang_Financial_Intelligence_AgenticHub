@@ -325,6 +325,33 @@ class ArticleChatTest(TestCase):
             self.call(CHAT, 429, {"model": "small", "messages": MESSAGES})
             self.send.assert_called_once()
 
+    def test_glm_extra_models_share_only_the_approved_channel_and_switch(self):
+        extra = {**LAB, "id": "glm", "base_url": CONFIG["DP_GLM_BASE_URL"]}
+        with patch.dict(
+            os.environ, {"DP_AI_PROVIDERS_JSON": json.dumps([extra]), "DP_AI_GLM_API_KEY": "unused"}
+        ):
+            request = {"model": "small", "messages": MESSAGES}
+            self.call(CHAT, 422, request)
+            with patch.dict(os.environ, {"DP_GLM_ENABLED": "true", "GLM_API_KEY": ""}):
+                self.call(CHAT, 422, request)
+            with patch.dict(
+                os.environ,
+                {"DP_GLM_ENABLED": "true", "DP_GLM_BASE_URL": "https://different.invalid"},
+            ):
+                self.call(CHAT, 503, request)
+            self.send.assert_not_called()
+            with patch.dict(os.environ, {"DP_GLM_ENABLED": "true"}):
+                self.assertEqual(self.call(CHAT, 200, request)["provider"], "glm")
+                self.send.assert_called_once()
+                upstream_request = self.send.call_args.args[0]
+                self.assertEqual(
+                    upstream_request.full_url, "https://glm.invalid/test/chat/completions"
+                )
+                self.assertEqual(
+                    upstream_request.unredirected_hdrs["Authorization"], "Bearer stub-glm"
+                )
+                self.assertEqual(json.loads(upstream_request.data)["model"], "test/small-2026")
+
     def test_glm_only_explicit_config_and_valid_credentials(self):
         with patch.dict(os.environ, {"DP_GLM_ENABLED": "true", "GLM_API_KEY": ""}):
             self.call(CHAT, 422, {"model": "glm-5.3-flash", "messages": MESSAGES})

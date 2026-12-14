@@ -93,14 +93,25 @@ def routes() -> dict[str, Route]:
     registered = DEEPSEEK_ROUTES.copy()
     try:
         extra = _PROVIDERS.validate_json(os.getenv("DP_AI_PROVIDERS_JSON", "").strip() or "[]")
-        ids = {"glm"}
+        settings = AnalysisSettings.from_env()
+        glm = None
+        if settings.glm_enabled and settings.glm_base_url.strip() and settings.glm_api_key.strip():
+            spec = ModelSpec(id=GLM_ALIAS, name="GLM-5.3-Flash", model=settings.glm_model)
+            root = ProviderSpec(id="glm", base_url=settings.glm_base_url, models=[spec])
+            glm = Provider("glm", str(root.base_url).rstrip("/"), "GLM_API_KEY")
+            registered[GLM_ALIAS] = Route(glm, spec)
+        ids = set()
         aliases = {*registered, GLM_ALIAS}
         for entry in extra:
             if entry.id in ids:
                 raise ValueError("Reserved or duplicate provider")
             ids.add(entry.id)
             base = str(entry.base_url).rstrip("/")
-            if entry.id == DEEPSEEK.id:
+            if entry.id == "glm":
+                if glm is not None and base != glm.base_url:
+                    raise ValueError("Cannot redirect the GLM credential")
+                provider = glm
+            elif entry.id == DEEPSEEK.id:
                 if base != DEEPSEEK.base_url:
                     raise ValueError("Cannot redirect the DeepSeek credential or grant")
                 provider = DEEPSEEK
@@ -110,17 +121,8 @@ def routes() -> dict[str, Route]:
                 if spec.id in aliases:
                     raise ValueError("Reserved or duplicate alias")
                 aliases.add(spec.id)
-                if entry.enabled:
+                if entry.enabled and provider is not None:
                     registered[spec.id] = Route(provider, spec)
-        settings = AnalysisSettings.from_env()
-        if settings.glm_enabled and settings.glm_base_url.strip() and settings.glm_api_key.strip():
-            spec = ModelSpec(id=GLM_ALIAS, name="GLM-5.3-Flash", model=settings.glm_model)
-            glm = ProviderSpec(
-                id="glm", enabled=True, base_url=settings.glm_base_url, models=[spec]
-            )
-            registered[GLM_ALIAS] = Route(
-                Provider("glm", str(glm.base_url).rstrip("/"), "GLM_API_KEY"), spec
-            )
     except ValueError:
         raise HTTPException(503, "Invalid AI model configuration") from None
     return registered

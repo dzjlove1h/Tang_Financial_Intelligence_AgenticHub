@@ -19,16 +19,16 @@
 <path d="M392 353 H445" fill="none" stroke="#35766f" stroke-width="2.5" marker-end="url(#ar)"/><path d="M755 353 H808" fill="none" stroke="#35766f" stroke-width="2.5" marker-end="url(#ar)"/>
 <path d="M987 398 V428 H207 V468" fill="none" stroke="#35766f" stroke-width="2.5" marker-end="url(#ar)"/><path d="M601 428 V468" fill="none" stroke="#8d6c44" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#ochre)"/><path d="M987 428 V468" fill="none" stroke="#8d6c44" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#ochre)"/>
 <rect x="36" y="470" width="342" height="94" rx="12" fill="#e5f5ef" stroke="#84bfb3" stroke-width="1.6"/><text x="207" y="513" fill="#123e43" class="n">DeepSeek</text><text x="207" y="541" class="s">专用许可或通用导出许可</text>
-<rect x="429" y="470" width="342" height="94" rx="12" fill="#fff4e3" stroke="#d3a769" stroke-width="1.6"/><text x="600" y="513" fill="#824514" class="n">GLM-5.3-Flash · 默认关闭</text><text x="600" y="541" class="s">需通用导出授权，真实渠道待验</text>
-<rect x="822" y="470" width="342" height="94" rx="12" fill="#fff4e3" stroke="#d3a769" stroke-width="1.6"/><text x="993" y="513" fill="#824514" class="n">其他兼容供应商 · 按配置</text><text x="993" y="541" class="s">需通用导出授权和独立密钥</text>
+<rect x="429" y="470" width="342" height="94" rx="12" fill="#fff4e3" stroke="#d3a769" stroke-width="1.6"/><text x="600" y="513" fill="#824514" class="n">智谱 GLM · 4 个手动选项</text><text x="600" y="541" class="s">共用密钥和开关，需通用导出许可</text>
+<rect x="822" y="470" width="342" height="94" rx="12" fill="#fff4e3" stroke="#d3a769" stroke-width="1.6"/><text x="993" y="513" fill="#824514" class="n">Kimi K3.1 Pro · MiniMax M4</text><text x="993" y="541" class="s">需通用导出授权和独立密钥</text>
 <path d="M207 564 V598 H993 V564 M600 564 V598" fill="none" stroke="#35766f" stroke-width="2.5"/>
 <path d="M600 598 V629" fill="none" stroke="#35766f" stroke-width="2.5" marker-end="url(#ar)"/>
 <rect x="199" y="631" width="802" height="85" rx="12" fill="#e5f5ef" stroke="#84bfb3" stroke-width="1.6"/><text x="600" y="669.5" fill="#123e43" class="n">统一回复或直接返回错误</text><text x="600" y="697.5" class="s">平台模型 ID、供应商、回答、可选用量  ·  不重试、不改投其他供应商</text>
 <text x="36" y="762" text-anchor="start" font-weight="700" font-size="18" fill="#1b6365">03　现有调用路径　·　保持原业务约定</text>
 <rect x="36" y="782" width="354" height="90" rx="12" fill="#ffffff" stroke="#b7cdcf" stroke-width="1.6"/><text x="213" y="823" fill="#123e43" class="n">旧 /v1/deepseek/*</text><text x="213" y="851" class="s">原模型范围、请求和响应格式</text>
-<rect x="423" y="782" width="354" height="90" rx="12" fill="#ffffff" stroke="#b7cdcf" stroke-width="1.6"/><text x="600" y="823" fill="#123e43" class="n">文章版本摘要任务</text><text x="600" y="851" class="s">沿用原模型与提示词版本</text>
+<rect x="423" y="782" width="354" height="90" rx="12" fill="#ffffff" stroke="#b7cdcf" stroke-width="1.6"/><text x="600" y="823" fill="#123e43" class="n">文章版本摘要任务</text><text x="600" y="851" class="s">自动入队关闭，执行器已暂停</text>
 <rect x="810" y="782" width="354" height="90" rx="12" fill="#ffffff" stroke="#b7cdcf" stroke-width="1.6"/><text x="987" y="823" fill="#123e43" class="n">阅读端与 Qwen 朗读</text><text x="987" y="851" class="s">只读或校验指定版本的已发布稿</text>
 <rect x="36" y="908" width="1128" height="70" rx="11" fill="#e3eded"/>
-<text x="600" y="936" class="s">变更通用对话的默认模型，不触发历史文章处理，不改变已发布摘要。</text>
-<text x="600" y="961" class="s">虚线为可选渠道。此图只表示文本对话接口。图片、视频和语音沿用各自处理流程。</text>
+<text x="600" y="936" class="s">已登记 4 家供应商共 8 个手动模型。默认 DeepSeek Flash，自动模型调用暂停。</text>
+<text x="600" y="961" class="s">虚线为新增渠道。仅核验目录和模拟协议，真实服务商鉴权与推理待授权。</text>
 </svg>
