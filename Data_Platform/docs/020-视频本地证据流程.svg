@@ -23,7 +23,7 @@
 <g transform="translate(600 390)"><rect x="-164" width="328" height="120" rx="13" stroke="#16766a" stroke-width="2" fill="#daf1e9"/>
 <text class="title" y="35">C3　全片时间窗采样</text><text y="69">场景变化 · 尾段覆盖</text><text y="98" class="sub">30 秒一窗 · 缺帧可追溯</text></g>
 <g transform="translate(988 390)"><rect x="-164" width="328" height="120" rx="13" stroke="#16766a" stroke-width="2" fill="#daf1e9"/>
-<text class="title" y="35">C4　字幕与画面文字</text><text y="69">软字幕 · 硬字幕候选 · OCR</text><text y="98" class="sub">文字坐标与置信度 · 图表候选</text></g>
+<text class="title" y="35">C4　字幕与历史画面</text><text y="69">读取字幕轨 · 复用旧结果</text><text y="98" class="sub">无历史结果时标记画面缺口</text></g>
 <g transform="translate(600 553)"><rect x="-235" width="470" height="120" rx="13" stroke="#16766a" stroke-width="2" fill="#daf1e9"/>
 <text class="title" y="35">C5　时间轴合并</text><text y="69">重复证据合并 · 保留冲突</text><text y="98" class="sub">时间点和来源可追溯 · 不纠正数值</text></g>
 <g transform="translate(600 711)"><rect x="-320" width="640" height="120" rx="13" stroke="#16766a" stroke-width="2" fill="#daf1e9"/>

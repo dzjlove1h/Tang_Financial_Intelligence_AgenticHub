@@ -10,7 +10,7 @@
 <g id="heading">
 <rect x="0" y="0" width="1240" height="135" rx="0" fill="#10363d" stroke="none" stroke-width="1.8"/>
 <text x="48" y="56" font-size="37" fill="#ffffff" text-anchor="start" font-weight="700">多模态摘要处理流程</text>
-<text x="49" y="102" font-size="21" fill="#c6e9e0" text-anchor="start" font-weight="500">两张原图、一段短片已手动验证。生产路由和发布状态未变。</text>
+<text x="49" y="102" font-size="21" fill="#c6e9e0" text-anchor="start" font-weight="500">本地 OCR 已移除。复用历史证据，缺失时不自动调用云端。</text>
 <text x="1190" y="52" font-size="20" fill="#b2e8d9" text-anchor="end" font-weight="700">020   /   分阶段实施</text>
 <text x="1190" y="101" font-size="18" fill="#dcece9" text-anchor="end" font-weight="500">A–F 联合验收    ·    财经精度待提升</text>
 </g>
@@ -46,7 +46,7 @@
 <text x="182" y="477" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">段落、表头与图注</text>
 <rect x="340" y="376" width="268" height="124" rx="13" fill="#fff" stroke="#b8ced0" stroke-width="1.8"/>
 <text x="474" y="417" font-size="24" fill="#12333c" text-anchor="middle" font-weight="700">B · 原始图片</text>
-<text x="474" y="450" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">去重、分类、本地 OCR</text>
+<text x="474" y="450" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">分类去重、复用旧结果</text>
 <text x="474" y="477" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">图页、区域与单元格</text>
 <rect x="632" y="376" width="268" height="124" rx="13" fill="#fff" stroke="#b8ced0" stroke-width="1.8"/>
 <text x="766" y="417" font-size="24" fill="#12333c" text-anchor="middle" font-weight="700">C · 视频语音</text>
@@ -54,8 +54,8 @@
 <text x="766" y="477" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">独立音轨与段级时间码</text>
 <rect x="924" y="376" width="268" height="124" rx="13" fill="#fff" stroke="#b8ced0" stroke-width="1.8"/>
 <text x="1058" y="417" font-size="24" fill="#12333c" text-anchor="middle" font-weight="700">C · 视频画面</text>
-<text x="1058" y="450" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">按时间窗选帧、读字幕</text>
-<text x="1058" y="477" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">提取场景与屏幕文字</text>
+<text x="1058" y="450" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">按时间窗选帧、读字幕轨</text>
+<text x="1058" y="477" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">屏幕文字仅复用旧结果</text>
 <path d="M182 500V726" class="main" marker-end="url(#main-tip)"/>
 <path d="M766 500V726" class="main" marker-end="url(#main-tip)"/>
 <rect x="94.5" y="579" width="175" height="29" rx="4" fill="#f7faf9" stroke="none" stroke-width="1.8"/>
