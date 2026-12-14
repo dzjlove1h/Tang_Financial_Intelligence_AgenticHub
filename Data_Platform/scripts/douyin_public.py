@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
 from playwright.sync_api import Error as BrowserError
-from playwright.sync_api import Page
+from playwright.sync_api import Locator, Page
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 if __package__:
@@ -15,6 +15,54 @@ else:
 
 WORK_PATH = re.compile(r"/(video|note)/([0-9]{15,20})/?")
 POST_LIST = '[data-e2e="user-post-list"]'
+CHALLENGE = 'iframe[src*="captcha"]:visible, [id*="captcha"]:visible'
+
+
+def _check_access(page: Page) -> None:
+    parts = urlsplit(page.url)
+    if (parts.scheme, parts.netloc) != ("https", "www.douyin.com"):
+        raise ValueError("cross_origin_redirect")
+    if (
+        parts.path.startswith("/verify")
+        or re.search("安全验证|验证码", page.title())
+        or page.locator(CHALLENGE).count()
+    ):
+        raise ValueError("verification_required")
+    # An optional sign-in button in the navigation bar does not block a public work.
+    if parts.path.startswith("/login") or page.locator(".login-mask:visible").count():
+        raise ValueError("login_required")
+
+
+def open_public_page(page: Page, url: str) -> None:
+    """Open a canonical author or work page. Raise ValueError on a blocked or failed request."""
+    if not re.fullmatch(
+        r"https://www\.douyin\.com/(?:user/MS4w[A-Za-z0-9_-]{8,160}|(?:video|note)/[0-9]{15,20})",
+        url,
+    ):
+        raise ValueError("invalid_platform_url")
+    try:
+        response = page.goto(url, wait_until="domcontentloaded")
+    except BrowserError as exc:
+        if isinstance(exc, PlaywrightTimeout) or "net::ERR_" in str(exc):
+            raise ValueError("network_error") from None
+        raise ValueError("page_unavailable") from None
+    if not response or response.status != 200:
+        raise ValueError(
+            {401: "login_required", 403: "access_denied", 429: "rate_limited"}.get(
+                response.status if response else 0, "page_unavailable"
+            )
+        )
+    _check_access(page)
+
+
+def wait_public_element(page: Page, target: Locator, *, visible: bool = False) -> None:
+    """Wait for page content and reject late sign-in or verification walls with ValueError."""
+    try:
+        target.wait_for(state="visible" if visible else "attached")
+    except PlaywrightTimeout:
+        _check_access(page)
+        raise ValueError("page_unavailable") from None
+    _check_access(page)
 
 
 def work_url(url: str) -> tuple[str, str]:
@@ -29,9 +77,9 @@ def work_url(url: str) -> tuple[str, str]:
 def profile_pages(page: Page, profile_id: str, max_pages: int):
     """Yield candidate URLs and stop reasons from the author's Works tab only."""
     url = f"{BASE}/user/{profile_id}"
-    page.goto(url, wait_until="domcontentloaded")
+    open_public_page(page, url)
     listing = page.locator(POST_LIST).first
-    listing.wait_for(state="attached")
+    wait_public_element(page, listing)
     seen = set()
     for number in range(1, max_pages + 1):
         # Wait for cards, a terminal message, or a bounded idle interval.
@@ -48,6 +96,7 @@ def profile_pages(page: Page, profile_id: str, max_pages: int):
             )
         except PlaywrightTimeout:
             pass
+        _check_access(page)
         if page.url.split("?", 1)[0].rstrip("/") != url:
             raise ValueError("profile_redirected")
         links = listing.locator("a[href]").evaluate_all("(nodes) => nodes.map(a => a.href)")
@@ -66,7 +115,7 @@ def profile_pages(page: Page, profile_id: str, max_pages: int):
             result = "verification_required"
         elif "访问受限" in label:
             result = "access_denied"
-        elif not candidates and re.search("登录后(?:即可)?查看|请先登录", label):
+        elif re.search("登录后(?:即可)?查看|请先登录", label):
             result = "login_required"
         elif "服务异常" in label:
             result = "list_unavailable"
@@ -78,6 +127,8 @@ def profile_pages(page: Page, profile_id: str, max_pages: int):
             result = "page_limit"
         else:
             result = "more"
+        if result not in ("list_end_reported", "more", "page_limit"):
+            candidates = []
         yield candidates, result
         if result != "more":
             break
@@ -197,19 +248,12 @@ def merge_media(work: dict, detail: dict) -> None:
 
 
 def _open_work(page: Page, canonical: str, post_id: str):
-    # The player can render the work before unrelated resources finish loading.
-    response = page.goto(canonical, wait_until="commit")
-    if not response or response.status >= 400:
-        raise ValueError(
-            {401: "login_required", 403: "access_denied", 429: "rate_limited"}.get(
-                response.status if response else 0, "page_unavailable"
-            )
-        )
+    open_public_page(page, canonical)
     info = page.locator(f'[data-e2e="detail-video-info"][data-e2e-aweme-id="{post_id}"]')
     heading = info.locator("h1")
-    heading.wait_for(state="attached")
+    wait_public_element(page, heading)
     authors = page.locator('[data-e2e="user-info"] a[href*="/user/"]')
-    authors.first.wait_for(state="attached")
+    wait_public_element(page, authors.first)
     by_author = {}
     for item in authors.evaluate_all("(nodes) => nodes.map(a => [a.href, a.textContent.trim()])"):
         href, name = item

@@ -37,11 +37,14 @@ class DouyinHistory(unittest.TestCase):
         cls.browser.close()
         cls.pw.stop()
 
-    def page_with(self, html):
+    def page_with(self, html, *, status=200):
         page = self.browser.new_page()
         self.addCleanup(page.close)
         page.route(
-            "**/*", lambda route: route.fulfill(content_type="text/html; charset=utf-8", body=html)
+            "**/*",
+            lambda route: route.fulfill(
+                status=status, content_type="text/html; charset=utf-8", body=html
+            ),
         )
         return page
 
@@ -92,9 +95,44 @@ class DouyinHistory(unittest.TestCase):
             ("访问受限", "access_denied"),
         ):
             page = self.page_with(
-                f'<a href="{URL}">推荐</a><div data-e2e="user-post-list">{label}</div>'
+                f'<a href="{URL}">推荐</a><div data-e2e="user-post-list">'
+                f'{label}<a href="{URL}">旧卡片</a></div>'
             )
             self.assertEqual(list(profile_pages(page, PROFILE, 1)), [([], code)])
+
+    def test_public_http_failures_apply_to_profile_and_work(self):
+        for status, code in (
+            (401, "login_required"),
+            (403, "access_denied"),
+            (429, "rate_limited"),
+            (503, "page_unavailable"),
+        ):
+            with self.subTest(status=status):
+                page = self.page_with("blocked", status=status)
+                with self.assertRaisesRegex(ValueError, code):
+                    list(profile_pages(page, PROFILE, 1))
+                with self.assertRaisesRegex(ValueError, code):
+                    work_author(page, URL)
+
+    def test_public_navigation_failure_is_not_a_login_request(self):
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.route("**/*", lambda route: route.abort("internetdisconnected"))
+        with self.assertRaisesRegex(ValueError, "^network_error$"):
+            read_work(page, URL, PROFILE)
+
+    def test_public_access_stops_at_a_visible_gate_but_not_a_sign_in_link(self):
+        listing = f'<div data-e2e="user-post-list"><a href="{URL}">作品</a></div>'
+        for html, code in (
+            ("<title>安全验证</title>", "verification_required"),
+            ('<div class="login-mask">请登录</div>', "login_required"),
+            ('<div id="captcha">请验证</div>', "verification_required"),
+        ):
+            page = self.page_with(html + listing)
+            with self.assertRaisesRegex(ValueError, code):
+                list(profile_pages(page, PROFILE, 1))
+        page = self.page_with('<button data-e2e="top-login-button">登录</button>' + listing)
+        self.assertEqual(list(profile_pages(page, PROFILE, 1)), [([URL], "page_limit")])
 
     def test_player_response_preserves_cover_and_gallery_order(self):
         cover = {"role": "poster", "urls": ["https://cover.douyinpic.com/a"]}

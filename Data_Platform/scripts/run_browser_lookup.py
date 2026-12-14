@@ -11,7 +11,7 @@ from pathlib import Path
 from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import sync_playwright
 
-from scripts.douyin_public import work_author
+from scripts.douyin_public import open_public_page, wait_public_element, work_author
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -47,11 +47,9 @@ def _douyin(page, url):
             replies.append(response)
 
     page.on("response", collect)
-    reply = page.goto(url, wait_until="domcontentloaded")
-    if not reply or reply.status != 200:
-        raise ValueError("rate_limited" if reply and reply.status == 429 else "page_unavailable")
+    open_public_page(page, url)
     header = page.locator('[data-e2e="user-info"]')
-    header.first.wait_for(state="visible")
+    wait_public_element(page, header.first, visible=True)
     if header.count() != 1 or page.url.split("?")[0].rstrip("/") != url:
         raise ValueError("author_mismatch")
     visible = header.first.inner_text().strip()
