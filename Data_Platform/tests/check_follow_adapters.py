@@ -4,7 +4,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from app import browser_lookups
+from app import browser_lookups, wechat_lookups
 from app import follow_adapters as adapter
 from scripts import probe_xiaohongshu_http as red
 from scripts import run_collectors as worker
@@ -16,6 +16,47 @@ NOTE = "69f80c0100000000380353f0"
 
 
 class FollowAdapterTests(unittest.TestCase):
+    def test_wechat_lead_cache_misses_and_invalid_inputs_never_fetch_in_cached_mode(self):
+        from app import follows
+
+        url = "https://mp.weixin.qq.com/s?__biz=abc&mid=1&idx=1&sn=xyz"
+        with (
+            patch.object(follows, "lookup", side_effect=AssertionError("unexpected network")),
+            patch.object(
+                wechat_lookups, "request_profile", return_value=(None, "wechat_not_found")
+            ) as req,
+        ):
+            self.assertEqual(
+                follows._external(None, "wechat", url, cached_article=True),
+                ([], "wechat_not_found"),
+            )
+            key = req.call_args.args[1]
+            self.assertTrue(wechat_lookups._identity_matches(key, "gh_one", "名字", key))
+            self.assertFalse(
+                wechat_lookups._identity_matches(key, "gh_one", "名字", "lead:" + "a" * 64)
+            )
+            for bad in (
+                url + "&sn=different",
+                url.replace("idx=1", "idx=2"),
+                url + " " + url,
+                key,
+                url.replace("mp.weixin.qq.com", "example.com"),
+            ):
+                self.assertEqual(
+                    follows._external(None, "wechat", bad, cached_article=True),
+                    ([], "invalid_platform_url"),
+                )
+            self.assertEqual(req.call_count, 1)
+
+    def test_wechat_original_id_requires_authoritative_id_and_display_name(self):
+        matches = wechat_lookups._identity_matches
+        self.assertTrue(matches("gh_one", "gh_one", "新名字"))
+        self.assertTrue(matches("新名字", "gh_one", "新名字"))
+        self.assertFalse(matches("gh_one", "gh_two", "gh_one"))
+        self.assertFalse(matches("新名字", "gh_one", "其他人"))
+        self.assertFalse(matches("gh_one", "gh_one", "  "))
+        self.assertFalse(matches("gh_one", "gh_one", "含\n换行"))
+
     def test_x_people_preserves_exact_handle_and_limits_accepted_candidates(self):
         for locator in ("Sonders", "@Sonders", "https://x.com/Sonders"):
             self.assertIsNone(adapter.browser_locator("x", locator))

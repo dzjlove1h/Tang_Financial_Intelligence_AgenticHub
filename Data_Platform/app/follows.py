@@ -9,6 +9,8 @@ from psycopg2.errors import UniqueViolation
 from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from scripts.wechat_locator import ARTICLE_KEY, lead_key
+
 from . import browser_lookups, wechat_lookups
 from .auth import Actor, CurrentActor
 from .collector_queue import Platform
@@ -41,7 +43,7 @@ class Search(Input):
     platform: Platform
     query: str = Field(min_length=1, max_length=2048)
     mode: Literal["local", "external", "all"] = "all"
-    match: Literal["auto", "nickname"] = "auto"
+    match: Literal["auto", "nickname", "cached_article"] = "auto"
     limit: int = Field(ge=1, le=50, default=20)
     cursor: UUID | None = None
 
@@ -103,7 +105,7 @@ def capabilities(platform: Platform, actor: CurrentActor) -> dict:
             if x_people
             else "handle_or_link"
             if platform == "x"
-            else "exact_cached_name_or_article"
+            else "exact_cached_name_id_or_article"
             if platform == "wechat" and wechat_lookups.authorized(actor)
             else "official_link",
             "worker_status": "unknown",
@@ -188,13 +190,21 @@ def _get(db, actor, candidate_id):
     return row
 
 
-def _external(actor, platform, value, *, nickname=False, expected=None):
-    if platform == "wechat" and not LINK.search(value):
-        cached, state = wechat_lookups.request_profile(actor, value)
-        if not cached:
-            return [], state
-        with database() as db:
-            return [_decorate(db, actor, cached)], "ok"
+def _external(actor, platform, value, *, nickname=False, expected=None, cached_article=False):
+    if cached_article and platform != "wechat":
+        return [], "invalid_search_term"
+    if platform == "wechat":
+        urls = LINK.findall(value)
+        key = lead_key(urls[0].rstrip(".,)")) if len(urls) == 1 else None
+        if (cached_article and not key) or ARTICLE_KEY.fullmatch(value):
+            return [], "invalid_platform_url"
+        if not urls or cached_article or (key and wechat_lookups.authorized(actor)):
+            cached, state = wechat_lookups.request_profile(actor, key or value)
+            if cached:
+                with database() as db:
+                    return [_decorate(db, actor, cached)], "ok"
+            if not key or cached_article or state != "wechat_not_found":
+                return [], state
     try:
         if nickname and (
             platform != "x"
@@ -253,7 +263,11 @@ def search(item: Search, actor: CurrentActor) -> dict:
     items, state = [], "not_requested"
     if not item.cursor and item.mode != "local":
         items, state = _external(
-            actor, item.platform, item.query, nickname=item.match == "nickname"
+            actor,
+            item.platform,
+            item.query,
+            nickname=item.match == "nickname",
+            cached_article=item.match == "cached_article",
         )
         items = items[: item.limit]
     local = []

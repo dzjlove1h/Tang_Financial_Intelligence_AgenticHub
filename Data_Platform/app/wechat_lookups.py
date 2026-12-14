@@ -11,6 +11,8 @@ from uuid import UUID
 
 from psycopg2.extras import Json
 
+from scripts.wechat_locator import ARTICLE_KEY, NATIVE_ID
+
 from .auth import Actor
 from .db import database
 
@@ -39,7 +41,7 @@ def checked_profile(profile: dict) -> dict:
 
 
 def request_profile(actor: Actor, name: str) -> tuple[dict | None, str]:
-    """Queue or poll one exact name. Database failures propagate. No client accepts a supplied ID."""
+    """Queue an exact name, gh_ ID or lead digest. Only the host can attest identity."""
     if not authorized(actor):
         return None, "wechat_reader_not_configured"
     if len(name) > 100 or not name.isprintable():
@@ -150,9 +152,21 @@ def _wake(db, scope, payload):
         if db.rowcount:
             db.execute(
                 """DELETE FROM data.wechat_profile_requests
-                       WHERE org_id=%s AND user_id=%s AND account_name=%s AND state='ok'""",
-                (*scope, job["account_name"]),
+                       WHERE org_id=%s AND user_id=%s AND account_name IN (%s,%s) AND state='ok'""",
+                (*scope, job["account_name"], job["external_account_id"]),
             )
+
+
+def _identity_matches(query: str, uid: str, name: str, article_key: str | None = None) -> bool:
+    if not isinstance(uid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{3,128}", uid):
+        return False
+    if not isinstance(name, str) or not name.strip() or len(name) > 100 or not name.isprintable():
+        return False
+    if ARTICLE_KEY.fullmatch(query):
+        return query == article_key
+    if NATIVE_ID.fullmatch(query):
+        return uid == query
+    return name == query
 
 
 def _finish(db, scope, reply):
@@ -170,14 +184,14 @@ def _finish(db, scope, reply):
     candidate = None
     if code == "ok":
         uid = reply["uid"]
-        if (
-            not re.fullmatch(r"[A-Za-z0-9_-]{3,128}", uid)
-            or pending["account_name"] != reply["name"]
-        ):
+        query = pending["account_name"]
+        if not _identity_matches(query, uid, reply["name"], reply.get("article_key")):
             raise ValueError("identity_mismatch")
         stamp = datetime.fromtimestamp(int(reply["observed"]), UTC)
         age = (datetime.now(UTC) - stamp).total_seconds()
-        if age < 0:
+        if age < 0 or (
+            ARTICLE_KEY.fullmatch(query) and (age > 21600 or not reply.get("published"))
+        ):
             raise ValueError("invalid_observation")
         avatar = reply.get("avatar") or ""
         url = urlsplit(avatar)
@@ -191,11 +205,16 @@ def _finish(db, scope, reply):
             platform="wechat",
             external_account_id=uid,
             handle=uid,
-            display_name=pending["account_name"],
+            display_name=reply["name"],
             home_url=None,
             avatar_url=avatar if safe else None,
             bio=reply.get("bio", "")[:1000],
             evidence_kind="wechat_profile_cache",
+            matched_by="article"
+            if ARTICLE_KEY.fullmatch(query)
+            else "id"
+            if NATIVE_ID.fullmatch(query)
+            else "name",
             profile_observed_at=stamp.isoformat(),
             reason_code="wechat_cache_stale" if age > 21600 else "background_check_required",
         )

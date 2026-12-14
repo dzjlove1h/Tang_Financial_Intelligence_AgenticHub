@@ -12,6 +12,7 @@ from scripts.collect_weixinmp import PACKAGES
 from scripts.read_wechat_latest import read_latest
 from scripts.run_collectors import command_for, failure
 from scripts.run_wechat_lookup import _read, refreshed
+from scripts.wechat_locator import lead_key
 
 PACKAGE = PACKAGES["weixinmp_v2"]
 with patch.object(sys, "path", [str(PACKAGE), *sys.path]):
@@ -53,6 +54,50 @@ def local():
 
 
 class ProfileTests(unittest.TestCase):
+    def test_public_locator_matches_only_one_fresh_lead_without_loading_the_article(self):
+        key = lead_key(URL.replace("http:", "https:"))
+        self.assertIsNotNone(key)
+        self.assertEqual(
+            key, lead_key("https://mp.weixin.qq.com/s?sn=xyz&mid=123&idx=1&__biz=abc==")
+        )
+        self.assertNotIn("private", key)
+        first = local()
+        rows = {profile.DATA + b"\x01first": first}
+        with (
+            patch.object(profile, "_database"),
+            patch.object(profile, "_rows", return_value=rows),
+            patch.object(profile, "_profile", side_effect=lambda db, data, k: data[k]),
+            patch.object(profile.Head, "fetch", side_effect=AssertionError("unexpected read")),
+            patch("time.time", return_value=NOW),
+        ):
+            self.assertEqual(_read(key, profile)["uid"], "gh_one")
+            self.assertEqual(_read("lead:" + "0" * 64, profile)["state"], "wechat_not_found")
+            first["TimeNow"] = NOW - 21601
+            self.assertEqual(_read(key, profile)["state"], "wechat_not_found")
+            rows[profile.DATA + b"\x01second"] = local()
+            first["TimeNow"] = NOW - 100
+            self.assertEqual(_read(key, profile)["state"], "wechat_ambiguous")
+
+    def test_exact_original_id_resolves_the_real_name_but_never_a_matching_nickname(self):
+        first = local()
+        second = dict(local(), AccountInfo={"NickName": "gh_one", "UserName": "gh_two"})
+        rows = {profile.DATA + b"\x01" + bytes([i]): v for i, v in enumerate([first, second])}
+        with (
+            patch.object(profile, "_database"),
+            patch.object(profile, "_rows", return_value=rows),
+            patch.object(profile, "_profile", side_effect=lambda db, data, k: data[k]),
+            patch("time.time", return_value=NOW),
+        ):
+            self.assertEqual(profile.read_profiles({"gh_one"}), {"gh_one": second})
+            result = _read("gh_one", profile)
+            self.assertEqual((result["name"], result["uid"]), (NAME, "gh_one"))
+            self.assertEqual(result, _read(NAME, profile))
+            self.assertEqual(_read("gh_notfound", profile)["state"], "wechat_not_found")
+            first["TimeNow"] = NOW - 21601
+            self.assertIsNone(_read("gh_one", profile)["published"])
+            rows[profile.DATA + b"\x01dup"] = first
+            self.assertEqual(_read("gh_one", profile)["state"], "wechat_ambiguous")
+
     def test_ambiguous_cache_never_yields_a_candidate(self):
         with patch.object(profile, "read_profiles", return_value={NAME: None}):
             self.assertEqual(_read(NAME, profile), {"state": "wechat_ambiguous"})

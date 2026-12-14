@@ -3,7 +3,7 @@
   const panel = $("follow-panel"), message = $("follow-message"), results = $("matches");
   const form = $("discover"), input = $("locator");
   const service = (path, method, body) => api(path, method, body, "/v2/");
-  const hints = {wechat:"公众号名称或微信文章链接",xiaohongshu:"关键词、昵称、小红书号、主页或笔记链接",
+  const hints = {wechat:"公众号全名、gh_ 原始 ID 或微信文章链接",xiaohongshu:"关键词、昵称、小红书号、主页或笔记链接",
     x:"用户名、@账号、主页或推文链接",douyin:"博主名称、个人主页或作品分享链接"};
   const tips = {
     weixinmp_profile_cache_stale:"本机微信资料已过期，未取得最新文章。",
@@ -15,7 +15,7 @@
     x_account_id_changed:"当前用户名对应的作者 ID 已变更，请重新确认作者。",
     x_timeline_unavailable:"未能读取作者的原创列表。",x_author_mismatch:"推文作者与账号不一致。",
     wechat_reader_not_configured:"本机微信索引未授权，可粘贴官方文章链接。",
-    wechat_lookup_pending:"等待本机微信只读索引，请稍候。",wechat_not_found:"本机索引中没有完全同名的公众号。",
+    wechat_lookup_pending:"等待本机微信只读索引，请稍候。",wechat_not_found:"本机索引中没有匹配此全名或原始 ID 的公众号。",
     wechat_ambiguous:"存在多个同名公众号，请粘贴具体文章链接。",wechat_cache_unavailable:"本机微信索引暂不可读。",
     wechat_cache_stale:"微信资料已过期。可先关注，再打开该公众号主页刷新文章列表。",
     waiting_for_refresh:"正在等微信更新公众号资料，检测到更新会自动获取一篇。也可在微信里手动刷新公众号主页。",
@@ -103,7 +103,7 @@
     for (const b of $("networks").children) b.setAttribute("aria-pressed",b.value===p);
     input.value = "";
     input.placeholder = hints[p];
-    $("entry-help").textContent = p==="wechat"?"输入公众号全名查询已授权的本机索引，或粘贴文章链接。只使用后台模式。":
+    $("entry-help").textContent = p==="wechat"?"输入公众号全名或 gh_ 开头的原始 ID 查询本机资料，也可粘贴文章链接。仅后台读取。":
       p==="xiaohongshu"?"本机已授权并登录后，可查找小红书用户。选中后会核对主页，请确认小红书号及简介。":"昵称仅搜索本地。查找新博主请" +
       (p==="x" ? "输入准确用户名或原站链接。" : "粘贴官方链接。") +
       (p==="douyin" ? "粘贴作品链接只获取该作品，粘贴主页链接可手动查找最新一条。" : "");
@@ -219,7 +219,7 @@
       home.href = p.home_url; home.target = "_blank"; home.rel = "noopener noreferrer";
       identity.append("　",home);
     }
-    info.append(identity,meta(p.evidence_kind==="wechat_profile_cache"?"微信本机资料":p.evidence_kind==="user_search"?"原站用户搜索":verified?"原站核验":"本地来源",p.scope==="organization"?"企业公共":"个人",
+    info.append(identity,meta(p.evidence_kind==="wechat_profile_cache"?(p.matched_by==="article"?"微信本机头条链接匹配":"微信本机资料"):p.evidence_kind==="user_search"?"原站用户搜索":verified?"原站核验":"本地来源",p.scope==="organization"?"企业公共":"个人",
       p.handle,p.external_account_id?"ID "+p.external_account_id:"身份待核实",p.subscribed?"已关注":"未关注"));
     if (p.bio) info.append(meta(p.bio));
     if (verified) info.append(meta(p.verification===true ? "已认证":"",

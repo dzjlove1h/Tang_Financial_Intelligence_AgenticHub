@@ -6,6 +6,7 @@
 !scripts/x_direct.py
 !scripts/x_public_io.py
 !scripts/probe_xiaohongshu_http.py
+!scripts/wechat_locator.py
 !database/
 !database/migrations/
 !database/migrations/*.sql
