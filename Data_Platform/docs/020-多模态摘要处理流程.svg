@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1472" width="1240" height="1472" role="img" aria-labelledby="diagram-title diagram-desc" lang="zh-CN">
 <title id="diagram-title">财经情报平台多模态摘要处理流程 · 020 分阶段实施</title>
-<desc id="diagram-desc">公众号、小红书、X、抖音的原始版本先核验授权，再解析正文、图片、语音与画面。已有证据可复用。获准时 GLM-5.3-Flash 复核图片或理解视频。多模态综合候选为 GLM，纯文字及获准备用为 DeepSeek。发布同一版本供阅读和 Qwen 朗读。知识库与研究 Bot 可以直接检索获准证据。</desc>
+<desc id="diagram-desc">公众号、小红书、X、抖音的原始版本先核验授权，再解析正文、图片、语音与画面。已有证据可复用。获准时由 DeepSeek Flash 复核原图，GLM-5.3-Flash 仅辅助核对短片画面和字幕，语音保留本地 ASR。综合效果待另验。发布同一版本供阅读和 Qwen 朗读。知识库与研究 Bot 可以直接检索获准证据。</desc>
 <defs><style>text{font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",Arial,sans-serif}.main,.optional,.reuse{fill:none;stroke-linejoin:round;stroke-linecap:round;stroke-width:2.8}.main{stroke:#69818a}.optional{stroke:#b36724;stroke-dasharray:7 7}.reuse{stroke:#07836e}</style>
 <marker id="main-tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 10 5 0 10Z" fill="#69818a"/></marker>
 <marker id="optional-tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 10 5 0 10Z" fill="#b36724"/></marker>
@@ -10,7 +10,7 @@
 <g id="heading">
 <rect x="0" y="0" width="1240" height="135" rx="0" fill="#10363d" stroke="none" stroke-width="1.8"/>
 <text x="48" y="56" font-size="37" fill="#ffffff" text-anchor="start" font-weight="700">多模态摘要处理流程</text>
-<text x="49" y="102" font-size="21" fill="#c6e9e0" text-anchor="start" font-weight="500">真实样本只在本地核验。图中云端和发布步骤为候选方案。</text>
+<text x="49" y="102" font-size="21" fill="#c6e9e0" text-anchor="start" font-weight="500">两张原图、一段短片已手动验证。生产路由和发布状态未变。</text>
 <text x="1190" y="52" font-size="20" fill="#b2e8d9" text-anchor="end" font-weight="700">020   /   分阶段实施</text>
 <text x="1190" y="101" font-size="18" fill="#dcece9" text-anchor="end" font-weight="500">A–F 联合验收    ·    财经精度待提升</text>
 </g>
@@ -71,13 +71,13 @@
 <path d="M1058 673V704" class="optional"/>
 <circle cx="1058" cy="704" r="4" fill="#69818a"/>
 <rect x="340" y="555" width="268" height="118" rx="13" fill="#fff7eb" stroke="#e3b87c" stroke-width="1.8"/>
-<text x="474" y="593" font-size="23" fill="#9a4f0f" text-anchor="middle" font-weight="700">GLM-5.3-Flash</text>
+<text x="474" y="593" font-size="23" fill="#9a4f0f" text-anchor="middle" font-weight="700">DeepSeek Flash</text>
 <text x="474" y="626" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">图片理解与难图复核</text>
 <text x="474" y="653" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">图表、财报、公式</text>
 <rect x="924" y="555" width="268" height="118" rx="13" fill="#fff7eb" stroke="#e3b87c" stroke-width="1.8"/>
 <text x="1058" y="593" font-size="23" fill="#9a4f0f" text-anchor="middle" font-weight="700">GLM-5.3-Flash</text>
-<text x="1058" y="626" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">视频理解与画面补充</text>
-<text x="1058" y="653" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">关键帧或获准短片</text>
+<text x="1058" y="626" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">画面、字幕与时间点</text>
+<text x="1058" y="653" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">短片未返回听写</text>
 </g>
 <g id="evidence-store">
 <rect x="48" y="728" width="1144" height="114" rx="13" fill="#10574f" stroke="none" stroke-width="1.8"/>
@@ -89,18 +89,18 @@
 <path d="M672 842V923" class="optional" marker-end="url(#optional-tip)"/>
 <path d="M1058 842V923" class="reuse" marker-end="url(#reuse-tip)"/>
 <rect x="168" y="868" width="164" height="29" rx="4" fill="#f7faf9" stroke="none" stroke-width="1.8"/>
-<text x="250" y="889" font-size="18" fill="#3f5a63" text-anchor="middle" font-weight="600">图文与视频</text>
+<text x="250" y="889" font-size="18" fill="#3f5a63" text-anchor="middle" font-weight="600">另行授权对照</text>
 <rect x="569.5" y="868" width="205" height="29" rx="4" fill="#f7faf9" stroke="none" stroke-width="1.8"/>
-<text x="672" y="889" font-size="18" fill="#3f5a63" text-anchor="middle" font-weight="600">纯文字或授权备用</text>
+<text x="672" y="889" font-size="18" fill="#3f5a63" text-anchor="middle" font-weight="600">文字与多模态证据</text>
 <rect x="964.5" y="868" width="187" height="29" rx="4" fill="#f7faf9" stroke="none" stroke-width="1.8"/>
 <text x="1058" y="889" font-size="18" fill="#096a5e" text-anchor="middle" font-weight="600">不必等待摘要</text>
 <rect x="48" y="925" width="404" height="122" rx="13" fill="#fff7eb" stroke="#e3b87c" stroke-width="1.8"/>
 <text x="250" y="965" font-size="24" fill="#9a4f0f" text-anchor="middle" font-weight="700">GLM-5.3-Flash</text>
 <text x="250" y="998" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">综合正文、图片和视频证据</text>
-<text x="250" y="1025" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">多模态主模型候选</text>
+<text x="250" y="1025" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">综合效果仍待验证</text>
 <rect x="470" y="925" width="404" height="122" rx="13" fill="#fff7eb" stroke="#e3b87c" stroke-width="1.8"/>
 <text x="672" y="965" font-size="24" fill="#9a4f0f" text-anchor="middle" font-weight="700">DeepSeek Flash</text>
-<text x="672" y="998" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">纯文字首选，获准后可备用</text>
+<text x="672" y="998" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">保留现有版本摘要路径</text>
 <text x="672" y="1025" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">交叉验证需单独授权和预算</text>
 <rect x="924" y="925" width="268" height="122" rx="13" fill="#e8f6f1" stroke="#95c9b9" stroke-width="1.8"/>
 <text x="1058" y="965" font-size="24" fill="#096a5e" text-anchor="middle" font-weight="700">授权证据检索</text>
