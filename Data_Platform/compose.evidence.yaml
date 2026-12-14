@@ -1,0 +1,31 @@
+# Opt-in only. The worker never scans the contents table or calls any cloud service.
+x-scope: &scope
+  DP_MM_MODE: ${DP_MM_MODE:-off}
+  DP_MM_ALLOWLIST: ${DP_MM_ALLOWLIST:-}
+services:
+  api:
+    environment:
+      <<: *scope
+  evidence-worker:
+    profiles: ["local-evidence"]
+    image: ${DP_EVIDENCE_IMAGE:-tang-data-platform-media:dev}
+    build:
+      context: .
+      target: media
+    command: ["python", "-m", "app.evidence_worker"]
+    restart: unless-stopped
+    cpus: 2
+    mem_limit: 2g
+    environment:
+      <<: *scope
+      OMP_THREAD_LIMIT: 1
+      OBJECT_ENDPOINT: http://objects:9000
+      OBJECT_ACCESS_KEY: tang-local
+      OBJECT_SECRET_KEY: ${OBJECT_SECRET:?run scripts/init-local.ps1}
+      PGHOST: db
+      PGDATABASE: platform
+      PGUSER: dp_app
+      PGPASSWORD: ${APP_DB_PASSWORD}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully

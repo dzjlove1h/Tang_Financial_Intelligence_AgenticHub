@@ -13,6 +13,7 @@ from .auth import CurrentActor
 from .contents import VISIBILITY
 from .db import database
 from .deepseek import DEFAULT_MODEL, request_deepseek
+from .evidence_api import router as evidence_router
 from .summary_images import cloud_material
 
 CLOUD_PROMPT = "finance-zh-multimedia-v1"
@@ -30,7 +31,8 @@ CATEGORIES = [
     "国际市场",
     "其他",
 ]
-router = APIRouter(prefix="/v1/contents", tags=["enrichment"])
+router = APIRouter(tags=["enrichment"])
+router.include_router(evidence_router)
 
 
 class Analysis(BaseModel):
@@ -148,7 +150,7 @@ def queue_summary(
     return dict(row)
 
 
-@router.post("/{content_id}/versions/{version}/processing")
+@router.post("/v1/contents/{content_id}/versions/{version}/processing")
 def enqueue(
     content_id: UUID,
     version: int,
@@ -374,7 +376,7 @@ def process_one(only_id: str | None = None) -> bool:
     return True
 
 
-@router.get("/{content_id}/versions/{version}/processing")
+@router.get("/v1/contents/{content_id}/versions/{version}/processing")
 def result(content_id: UUID, version: int, actor: CurrentActor) -> dict:
     with database() as cursor:
         cursor.execute(
