@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator
 from typing import Annotated, Literal
 from uuid import UUID
 
+import psycopg2
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.encoders import jsonable_encoder
@@ -276,8 +277,12 @@ async def stream(
 
     async def frames() -> AsyncIterator[str]:
         async with wakeups.subscribe() as event:
-            async for frame in deliver(event):
-                yield frame
+            try:
+                async for frame in deliver(event):
+                    yield frame
+            except (psycopg2.OperationalError, psycopg2.InterfaceError):
+                # Headers have already been sent. Reconnect from Last-Event-ID.
+                yield "retry: 3000\n\n"
 
     async def deliver(event: asyncio.Event) -> AsyncIterator[str]:
         page = first
