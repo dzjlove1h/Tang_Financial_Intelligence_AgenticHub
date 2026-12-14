@@ -172,6 +172,7 @@ def _anchor(unit: dict) -> dict:
             for k in (
                 "ordinal",
                 "paragraph_id",
+                "object_id",
                 "offset",
                 "page_no",
                 "tile",

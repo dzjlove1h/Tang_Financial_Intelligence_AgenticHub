@@ -110,7 +110,7 @@ const listeningPath = /^\/v1\/contents\/[0-9a-f-]{36}\/versions\/[1-9]\d*(?:\/pr
 const audioPromptPath = /^\/v1\/speech\/prompts\/media-summary\/(?:Vivian|Serena|Uncle_Fu|Dylan)$/;
 
 export function createMobileServer({ upstream = "http://127.0.0.1:18761", previewToken,
-  localFeedUrl, localListenUrl, localFeedKey, watchFrontend = false, fusion = process.env.READER_FUSION === "simulation",
+  localFeedUrl, localListenUrl, localFeedKey, watchFrontend = false, manual = process.env.READER_FUSION === "manual", fusion = process.env.READER_FUSION === "simulation",
   ttsUrl = "http://127.0.0.1:8008" } = {}) {
   const upstreamOrigin = new URL(upstream).origin;
   const localFeed = localFeedUrl ? new URL(localFeedUrl) : null;
@@ -145,9 +145,9 @@ export function createMobileServer({ upstream = "http://127.0.0.1:18761", previe
         (request.headers.origin && request.headers.origin !== "http://" + request.headers.host))) {
       return answer(response,403,"local_preview_only");
     }
-    const analysis = !shared && localRequest && !forwarded && fusionAllowed(fusion,upstreamOrigin);
+    const analysis = !shared && localRequest && !forwarded && fusionAllowed(fusion || manual,upstreamOrigin);
     if (path.includes("/analysis")) {
-      const code = analysis ? analysisRoute(url, request.method) : 404;
+      const code = analysis ? analysisRoute(url, request.method,manual) : 404;
       if (code !== 200) return answer(response, code, "analysis_unavailable");
       if (request.headers["sec-fetch-site"] === "cross-site" || (request.method !== "GET" && request.headers.origin !== "http://" + request.headers.host)) return answer(response,403,"origin_denied");
       if (!/^Bearer .+/.test(request.headers.authorization || "")) return answer(response,401,"platform_auth_required");
@@ -188,6 +188,7 @@ export function createMobileServer({ upstream = "http://127.0.0.1:18761", previe
     if (!file) return answer(response, 404, "not_found");
     try {
       let content = await readFile(file);
+      if (path === "/" && analysis && manual && /^Bearer .+/.test(request.headers.authorization || "")) content = Buffer.from(markAnalysis(content.toString(),true));
       if (path === "/" && reload && localRequest) {
         content = Buffer.from(content.toString().replace("<html ", "<html data-mobile-live-reload "));
       }

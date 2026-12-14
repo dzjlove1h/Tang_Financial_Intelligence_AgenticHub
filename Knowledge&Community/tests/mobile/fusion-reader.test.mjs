@@ -21,21 +21,22 @@ const state={target:"summary",version:2,origin:"simulation",capabilities:{genera
  published_at:"2026-12-14T02:00:00Z",model_revision:"simulated-finance-v1",prompt_version:"finance-sourced-v1",upgrade_available:true,coverage_detail:coverage},
  coverage_detail:coverage};
 
-export async function setup(t,pc=false) {
+export async function setup(t,pc=false,manual=false) {
   const browser=await chromium.launch({headless:true});
   t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:pc?1366:390,height:844},serviceWorkers:"block"});
   page.setDefaultTimeout(4000);
-  const errors=[],calls=[],fixture={state:structuredClone(state),page,errors,calls};
+  const errors=[],calls=[],fixture={state:manual?manualState():structuredClone(state),page,errors,calls};
   page.on("pageerror",err=>errors.push(err.message));
   await page.route("**/*",async route=>{
     const request=route.request(),url=new URL(request.url()),p=url.pathname;
     if(url.origin!=="http://127.0.0.1:40400") return route.abort();
-    if(p==="/") return route.fulfill({contentType:"text/html",body:'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="reader-fusion" content="simulation"><link rel="stylesheet" href="'+(pc?"/pc.css":"/mobile/app.css")+'"></head><body><main id="root" style="height:100vh"><section id="page-article"><p data-pid="p1">'+text+'</p><button id="opener">摘要</button></section></main><dialog class="sheet" id="summary-sheet"></dialog></body></html>'});
+    if(p==="/") return route.fulfill({contentType:"text/html",body:'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="reader-fusion" content="'+(manual?"manual":"simulation")+'"><link rel="stylesheet" href="'+(pc?"/pc.css":"/mobile/app.css")+'"></head><body><main id="root" style="height:100vh"><section id="page-article"><p data-pid="p1">'+text+'</p><button id="opener">摘要</button></section></main><dialog class="sheet" id="summary-sheet"></dialog></body></html>'});
     if(/^\/(mobile\/)?[a-z-]+\.(css|mjs)$/.test(p)) {
       const file=new URL("../../web/"+(p.startsWith("/mobile/")?p.slice(1):"pc/"+p.slice(1)),import.meta.url);
       return route.fulfill({contentType:p.endsWith(".mjs")?"text/javascript":"text/css",body:await readFile(file)});
     }
+    if(/^\/assets\/[a-z0-9-]+\.svg$/.test(p))return route.fulfill({contentType:"image/svg+xml",body:await readFile(new URL("../../web/pc"+p,import.meta.url))});
     if(p==="/v2/contents/"+id||p===path) return route.fulfill({json:article});
     if(p.startsWith(path+"/analysis")){
       calls.push([p+url.search,request.method()]);
@@ -211,5 +212,115 @@ for (const pc of [false,true]) test("E4 "+(pc?"desktop":"mobile")+" revision pin
   assert.equal(await p.locator(".fx-claim").count(),0);
   assert.deepEqual(posted.map(r=>r.voice),["Serena","Dylan","Dylan"]);
   assert.deepEqual(posted[0],{voice:"Serena",expected_revision_id:rev,expected_summary_sha256:createHash("sha256").update(text).digest("hex")});
+  assert.deepEqual(f.errors,[]);
+});
+
+// Manual mode exercises the same desktop reader and mobile summary drawer as the existing E tests.
+function manualState() {
+  const origin={evidence_id:"e".repeat(64),ordinal:2,kind:"image",page_no:9,object_id:media,quality:"candidate",bbox:[0,0,1,1]};
+  return {mode:"manual",version:2,automatic:false,images:[1,2,9].map(page_no=>({page_no,status:"ready",cached:false})),
+    videos:[{ordinal:4,status:"ready",object_id:video,sha256:"c".repeat(64),reused:true}],
+    video_export:true,image_export:true,speech_available:true,job:null,
+    revision:{revision_id:rev,official:false,origin:"manual",summary:text,created_at:"2026-12-14T03:02:00Z",
+      coverage_detail:{...coverage,images:[{ordinal:2,page_no:9,included:true}],gaps:[{ordinal:4,reason:"video_partial"}],videos:[{ordinal:4,included:true,coverage:{speech_segments:12,last_speech_ms:548617,
+         visual_segments:12,last_visual_ms:41000,subtitle_segments:0,visual_windows:[]}}]},
+      citations:[{number:1,type:"key_metric",text,sources:[origin]}]}};
+}
+const quote={plan_hash:"d".repeat(64),cost_ceiling_cny:"0.470000",estimated_calls:2,models:["deepseek-flash"],
+  cached_images:0,reused_videos:1,new_images:1,clips:0,blocked:null};
+for(const pc of [false,true])test("G7 "+(pc?"desktop":"mobile")+" manual estimate, confirmation, scope and revocation",async t=>{
+  const f=await setup(t,pc,true),{page,calls}=f;
+  const manual=path+"/analysis/manual";
+  assert.deepEqual(calls,[[manual,"GET"]]);
+  const exact=name=>page.getByRole("button",{name,exact:true});
+  await page.getByText("查看覆盖与缺口").click();
+  await page.getByText(/语音 12 段，末次 09:08/).waitFor();
+  await page.getByText(/画面 12 条，末次 00:41/).waitFor();
+  await page.getByText("查看覆盖与缺口").click();
+  let options,submitted;
+  f.intercept=async (route,p,req,url)=>{
+    if(p.endsWith("/evidence")){
+      assert.equal(url.search,"?number=1");
+      await route.fulfill({json:{number:1,revision_id:rev,items:[{location:f.state.revision.citations[0].sources[0],excerpt:"截图列明 3.8%"}]}});return true;
+    }
+    if(p.endsWith("/estimate")){options=req.postDataJSON();await route.fulfill({json:quote});return true}
+    if(p.endsWith("/jobs")){
+      submitted=req.postDataJSON();
+      f.state.job={job_id:rev,state:"running",step:"image",completed_calls:0,estimated_calls:2};
+      await route.fulfill({status:202,json:f.state.job});return true;
+    }
+  };
+  if(process.env.G7_SCREENSHOTS)await page.screenshot({path:process.env.G7_SCREENSHOTS+(pc?"/desktop":"/mobile")+".png"});
+  await exact("查看出处 1").click();
+  await exact("查看原图").click();
+  await page.locator(".fx-image img").waitFor();
+  await exact("返回摘要").click();
+  await exact("补充材料").click();
+  await page.getByLabel("图 9",{exact:true}).check();
+  assert.ok(!calls.some(c=>c[1]==="POST"));
+  if(!pc)await page.setViewportSize({width:340,height:730});
+  assert.ok(await page.locator(".fx-manual").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await exact("估算费用").click();
+  await page.getByText("本次预留 ¥0.47").waitFor();
+  assert.deepEqual(options.pages,[9]);assert.deepEqual(options.clips,[]);
+  assert.equal(submitted,undefined);
+  if(process.env.G7_SCREENSHOTS&&!pc)await page.screenshot({path:process.env.G7_SCREENSHOTS+"/quote.png"});
+  await exact("确认生成").click();
+  await page.getByRole("progressbar").waitFor();
+  assert.equal(submitted.max_cost_cny,quote.cost_ceiling_cny);
+  assert.equal(submitted.expected_plan_hash,quote.plan_hash);assert.equal(submitted.confirm_paid,true);
+  assert.deepEqual(submitted.options,options);
+  assert.equal(calls.filter(c=>c[0]===manual+"/jobs").length,1);
+  f.code=403;await exact("重新读取").click();
+  await page.locator(".fx-lead").waitFor({state:"detached"});
+  assert.equal(await page.locator(".fx-claim").count(),0);
+  assert.deepEqual(f.errors,[]);
+});
+test("G7 clip requires opt-in, short interval and server approval",async t=>{
+  const f=await setup(t,false,true),{page}=f;
+  let options;
+  f.intercept=async(route,p,req)=>{
+    if(p.endsWith("/estimate")){
+      options=req.postDataJSON();
+      await route.fulfill({json:{...quote,blocked:"manual_budget_exceeded",clips:1,new_images:0}});return true;
+    }
+  };
+  await page.getByText("补充材料").click();
+  await page.getByLabel("补充视频 4 的画面").check();
+  await page.getByLabel("结束秒数").fill("20");
+  await page.getByText("估算费用").click();
+  await page.getByText(/最多选两个片段/).waitFor();
+  assert.equal(options,undefined);
+  await page.getByLabel("开始秒数").fill("2.2");
+  await page.getByText("估算费用").click();
+  await page.getByText(/超过本文或当日预算/).waitFor();
+  assert.equal(options.clips[0].start_ms,2200);
+  assert.equal(options.clips[0].end_ms,20000);
+  assert.equal(await page.getByText("确认生成").count(),0);
+  assert.ok(!f.calls.some(c=>c[0].endsWith("/jobs")));
+  assert.deepEqual(f.errors,[]);
+});
+
+test("G7 local Qwen posts only voice and expected revision, stale speech clears the preview",async t=>{
+  const f=await setup(t,false,true),p=f.page,job=randomUUID(),requests=[];
+  f.intercept=async(route,s,req)=>{
+    if(!s.includes("/speech"))return false;
+    assert.ok(s.startsWith(path+"/analysis/manual/revisions/"+rev+"/speech"));
+    if(req.method()==="POST"){
+      requests.push(req.postDataJSON());
+      if(requests.length===2){await route.fulfill({status:409,json:{detail:"revision_changed"}});return true}
+      await route.fulfill({status:202,json:{origin:"manual",revision_id:rev,job_id:job}});
+    }else await route.fulfill({contentType:"audio/wav",body:wav()});
+    return true;
+  };
+  await p.getByText("听预览").click();
+  await p.getByText(/正在播放 · 手动分析预览/).waitFor();
+  await p.getByLabel("预览朗读音色").selectOption("Dylan");
+  await p.getByText("听预览").click();
+  await p.getByText(/修订或权限已变化/).waitFor();
+  assert.equal(await p.locator(".fx-claim").count(),0);
+  assert.deepEqual(requests[0],{voice:"Serena",expected_revision_id:rev,expected_summary_sha256:createHash("sha256").update(text).digest("hex")});
+  await p.getByRole("button",{name:"重新读取",exact:true}).click();
+  await p.locator(".fx-manual .fx-lead").waitFor();
   assert.deepEqual(f.errors,[]);
 });

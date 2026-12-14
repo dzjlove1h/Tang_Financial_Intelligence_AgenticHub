@@ -87,9 +87,9 @@ async function readBody(request) {
   return body;
 }
 
-export function createPcServer({ upstream = "http://127.0.0.1:18761", token, fusion = process.env.READER_FUSION === "simulation", fetcher = globalThis.fetch, workers = null } = {}) {
+export function createPcServer({ upstream = "http://127.0.0.1:18761", token, manual = process.env.READER_FUSION === "manual", fusion = process.env.READER_FUSION === "simulation", fetcher = globalThis.fetch, workers = null } = {}) {
   const upstreamOrigin = new URL(upstream).origin;
-  const analysis = Boolean(token) && fusionAllowed(fusion,upstreamOrigin);
+  const analysis = Boolean(token) && fusionAllowed(fusion || manual,upstreamOrigin);
 
   async function proxy(request, response, url) {
     const media = url.pathname.includes("/media/");
@@ -159,7 +159,7 @@ export function createPcServer({ upstream = "http://127.0.0.1:18761", token, fus
     if (path.startsWith("/v1/") || path.startsWith("/v2/")) {
       let verdict;
       if (path.includes("/analysis")) {
-        const code = analysis ? analysisRoute(url, request.method) : 404;
+        const code = analysis ? analysisRoute(url, request.method,manual) : 404;
         if (code !== 200) return answer(response,code,"analysis_unavailable");
         if (request.headers["sec-fetch-site"] === "cross-site" || ["forwarded","x-forwarded-for","x-forwarded-host","x-forwarded-proto"].some(k => k in request.headers)) return answer(response,403,"origin_denied");
         verdict = "ok";
@@ -184,12 +184,12 @@ export function createPcServer({ upstream = "http://127.0.0.1:18761", token, fus
     if (path === "/") file = new URL("index.html", pcRoot);
     else if (/^\/[a-z-]+\.(?:mjs|css)$/.test(path)) file = new URL(path.slice(1), pcRoot);
     else if (/^\/assets\/[a-z0-9-]+\.(?:svg|png)$/.test(path)) file = new URL(path.slice(1), pcRoot);
-    else if (analysis && ["/mobile/fusion-panel.mjs","/mobile/fusion.css"].includes(path)) file=new URL(path.slice(8),mobileRoot);
+    else if (analysis && ["/mobile/fusion-panel.mjs","/mobile/manual-panel.mjs","/mobile/fusion.css"].includes(path)) file=new URL(path.slice(8),mobileRoot);
     else if (/^\/mobile\/[a-z-]+\.mjs$/.test(path) && SHARED.has(path.slice(8))) file = new URL(path.slice(8), mobileRoot);
     if (!file) return answer(response, 404, "not_found");
     try {
       let content = await readFile(file);
-      if (path === "/" && analysis) content = Buffer.from(markAnalysis(content.toString()));
+      if (path === "/" && analysis) content = Buffer.from(markAnalysis(content.toString(),manual));
       response.writeHead(200, {
         "Content-Type": types[extname(file.pathname)] ?? "application/octet-stream",
         "Content-Length": content.length, "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff",

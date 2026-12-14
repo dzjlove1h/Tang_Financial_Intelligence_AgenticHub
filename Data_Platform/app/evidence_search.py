@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from psycopg2.extras import Json
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import manual_evidence
 from .analysis_config import AnalysisSettings
 from .auth import Actor
 from .db import database
@@ -60,6 +61,15 @@ def _load(db, actor: Actor, key: tuple[str, UUID, int]) -> Material | None:
     sid, cid, v = key
     try:
         source = material(db, actor, cid, v)
+        if os.getenv("DP_MM_SEARCH_MANUAL") == "true":
+            try:
+                scope = manual_evidence.capture(db, actor, cid, v)
+            except HTTPException as exc:
+                if exc.status_code not in (403, 404):
+                    raise
+            else:
+                if scope.prior or manual_evidence.hits(db, scope):
+                    source = manual_evidence.collect(db, scope)
     except HTTPException as exc:
         if exc.status_code not in (403, 404):
             raise
@@ -118,6 +128,10 @@ def _excerpt(db, source: Material, unit: dict, offset: int) -> dict:
             "start_ms",
             "end_ms",
             "track",
+            "origin",
+            "precision",
+            "tile",
+            "evidence_type",
             "first_word",
             "last_word",
         }

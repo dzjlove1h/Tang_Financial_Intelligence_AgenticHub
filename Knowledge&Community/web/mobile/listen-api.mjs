@@ -67,8 +67,8 @@ export function createListenApi(client) {
 // A preview is intentionally isolated from official speech assets and the shared player queue.
 export async function previewAudio(item,revision,voice,signal) {
   if(!uuid.test(revision.revision_id)||!["Vivian","Dylan","Uncle_Fu","Serena"].includes(voice)||
-      revision.origin!=="simulation")throw new Error("invalid_revision");
-  const base=versionPath(item).replace("/v1/","/v2/")+"/analysis/revisions/"+revision.revision_id+"/speech";
+      !["simulation","manual"].includes(revision.origin))throw new Error("invalid_revision");
+  const base=versionPath(item).replace("/v1/","/v2/")+"/analysis/"+(revision.origin==="manual"?"manual/":"")+"revisions/"+revision.revision_id+"/speech";
   const sha=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(revision.summary));
   const digest=Array.from(new Uint8Array(sha),n=>n.toString(16).padStart(2,"0")).join("");
   async function request(path,options){
@@ -78,7 +78,7 @@ export async function previewAudio(item,revision,voice,signal) {
   }
   const result=await (await request(base,{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({voice,expected_revision_id:revision.revision_id,expected_summary_sha256:digest})})).json();
-  if(!uuid.test(result.job_id)||result.origin!=="simulation"||result.revision_id!==revision.revision_id)throw Error("stale");
+  if(!uuid.test(result.job_id)||result.origin!==revision.origin||result.revision_id!==revision.revision_id)throw Error("stale");
   for(;;){
     const res=await request(base+"/"+result.job_id);
     if(res.status===202){

@@ -17,7 +17,7 @@ from fastapi import Path as Param
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import fusion_jobs, fusion_store, qwen_tts
+from . import fusion_jobs, fusion_store, manual_evidence, manual_jobs, qwen_tts
 from .auth import Actor, CurrentActor
 from .db import database
 from .fusion_inputs import material
@@ -47,6 +47,7 @@ class Scope:
     version: int
     revision: UUID
     voice: str
+    origin: str = "simulation"
 
 
 @dataclass
@@ -61,9 +62,9 @@ class Clip:
 _cache: dict[UUID, Clip] = {}
 
 
-def available() -> bool:
+def available(*, manual: bool = False) -> bool:
     """Return true only for a separately enabled local Qwen provider."""
-    if not fusion_jobs.enabled() or os.getenv("DP_MM_PREVIEW_TTS") != "local_qwen":
+    if (not manual and not fusion_jobs.enabled()) or os.getenv("DP_MM_PREVIEW_TTS") != "local_qwen":
         return False
     try:
         url = urlsplit(qwen_tts.provider_base())
@@ -80,10 +81,11 @@ def available() -> bool:
 def narration(rev: dict) -> str:
     """Speak coverage limitations before the revision's plain text, without UI or citation IDs."""
     c = rev["coverage_detail"]
-    lead = "以下为模拟摘要。"
+    manual = rev.get("origin") == "manual"
+    lead = "以下为手动分析预览。" if manual else "以下为模拟摘要。"
     if c["state"] != "complete":
         lead += "仅部分覆盖，存在未读取或待核实的内容。"
-    elif c.get("images") or c.get("videos"):
+    elif not manual and (c.get("images") or c.get("videos")):
         lead += "仅依据可用的文字证据，未解读图表语义。"
     return lead + rev["summary"]
 
@@ -93,7 +95,8 @@ def _sha(text: str) -> str:
 
 
 def _resolve(scope: Scope, expected: str | None = None) -> tuple[str, str]:
-    if not available():
+    manual = scope.origin == "manual"
+    if not available(manual=manual):
         raise HTTPException(503, "preview_voice_unavailable")
     with database() as db:
         actor = scope.actor
@@ -104,7 +107,11 @@ def _resolve(scope: Scope, expected: str | None = None) -> tuple[str, str]:
         )
         if not db.fetchone():
             raise HTTPException(403, "membership_changed")
-        source = material(db, actor, scope.content, scope.version)
+        source = (
+            manual_evidence.capture(db, actor, scope.content, scope.version)
+            if manual
+            else material(db, actor, scope.content, scope.version)
+        )
         db.execute(
             """SELECT p.changed_at FROM data.retention_policies p
           LEFT JOIN data.speech_model_settings s ON s.org_id=%s
@@ -114,7 +121,7 @@ def _resolve(scope: Scope, expected: str | None = None) -> tuple[str, str]:
         policy = db.fetchone()
         if not policy:
             raise HTTPException(403, "audio_not_allowed")
-        rev = fusion_store.revision(db, source)
+        rev = manual_jobs.revision(db, source) if manual else fusion_store.revision(db, source)
         if (
             not rev
             or rev["revision_id"] != str(scope.revision)
@@ -194,10 +201,19 @@ def submit(
     response: Response,
 ) -> dict:
     """Authorize one current revision or return 409. No legacy speech fallback."""
+    return submit_scoped(
+        Scope(actor, content_id, version, revision_id, request.voice), request, background, response
+    )
+
+
+def submit_scoped(
+    scope: Scope, request: PreviewSpeech, background: BackgroundTasks, response: Response
+) -> dict:
+    """Resolve the route-selected preview origin. The caller cannot supply text or choose another origin."""
+    revision_id = scope.revision
     response.headers.update(PRIVATE)
     if request.expected_revision_id != revision_id:
         raise HTTPException(409, "revision_changed")
-    scope = Scope(actor, content_id, version, revision_id, request.voice)
     key, _ = _resolve(scope, request.expected_summary_sha256)
     now = time.monotonic()
     with _lock:
@@ -210,7 +226,7 @@ def submit(
                     "job_id": jid,
                     "cached": bool(old.audio),
                     "revision_id": revision_id,
-                    "origin": "simulation",
+                    "origin": scope.origin,
                 }
         if len(_cache) >= 8 or any(not c.audio for c in _cache.values()):
             raise HTTPException(429, "preview_voice_busy")
@@ -222,7 +238,7 @@ def submit(
     expiry.start()
     background.add_task(_render, jid, clip)
     response.status_code = 202
-    return {"job_id": jid, "cached": False, "revision_id": revision_id, "origin": "simulation"}
+    return {"job_id": jid, "cached": False, "revision_id": revision_id, "origin": scope.origin}
 
 
 @router.get("/{job_id}", response_class=Response)
@@ -230,9 +246,18 @@ def play(
     content_id: UUID, version: Version, revision_id: UUID, job_id: UUID, actor: CurrentActor
 ) -> Response:
     """Reauthorize on every poll and playback. Unauthorized or expired handles are unusable."""
+    return play_scoped(content_id, version, revision_id, job_id, actor, "simulation")
+
+
+def play_scoped(
+    content_id: UUID, version: int, revision_id: UUID, job_id: UUID, actor: Actor, origin: str
+) -> Response:
+    """Require the exact actor, version, revision, voice and server-defined origin."""
     with _lock:
         clip = _cache.get(job_id)
-    if not clip or clip.scope != Scope(actor, content_id, version, revision_id, clip.scope.voice):
+    if not clip or clip.scope != Scope(
+        actor, content_id, version, revision_id, clip.scope.voice, origin
+    ):
         raise HTTPException(404, "preview_voice_missing")
     try:
         key, _ = _resolve(clip.scope)

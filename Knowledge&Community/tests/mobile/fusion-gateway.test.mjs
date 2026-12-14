@@ -76,3 +76,46 @@ test("member gateway forwards only current session and bridges scoped revision",
   assert.equal(events.at(-1).revision_id,id);
   assert.equal(seen.at(-1)[0],get);
 });
+
+test("G7 manual member gateway only accepts version-bound plans and explicit confirmation",async t=>{
+  const seen=[];
+  const upstream=await start(t,createServer((req,res)=>{seen.push(req.url);res.end("{}")}));
+  const pc=await start(t,createPcServer({manual:true,token:"synthetic",upstream}));
+  const shared=await start(t,createMobileServer({manual:true,previewToken:"sample",upstream}));
+  const old=await start(t,createPcServer({fusion:true,token:"synthetic",upstream}));
+  const root=path+"/manual",options={pages:[9],clips:[],allow_partial:true,action:"generate"};
+  assert.equal((await fetch(shared+root)).status,404);
+  assert.equal((await fetch(old+root)).status,404);
+  assert.equal((await fetch(pc+get)).status,404);
+  assert.equal((await fetch(pc+root)).status,200);
+  assert.equal((await fetch(pc+root+"/estimate",post(pc,options))).status,200);
+  const body={options,operation_id:id,expected_plan_hash:"b".repeat(64),max_cost_cny:"0.470000",confirm_paid:true};
+  for(const bad of [{confirm_paid:false},{api_key:"no"},{options:{...options,url:"https://bad.invalid"}},
+    {options:{clips:[{type:"video",object_id:id,sha256:"a".repeat(64),start_ms:0,end_ms:18001}]}}]){
+    assert.equal((await fetch(pc+root+"/jobs",post(pc,{...body,...bad}))).status,422);
+  }
+  assert.equal((await fetch(pc+root+"/jobs",post("http://other",body))).status,403);
+  assert.equal((await fetch(pc+root+"/jobs",post(pc,body))).status,200);
+  assert.equal((await fetch(pc+root+"/jobs/"+id+"/cancel",post(pc,{}))).status,200);
+  assert.equal((await fetch(pc+root+"/revisions/"+id+"/evidence?number=1&number=1")).status,400);
+  assert.deepEqual(seen,[root,root+"/estimate",root+"/jobs",root+"/jobs/"+id+"/cancel"]);
+});
+
+test("G7 independent mobile member requires session and CSRF, ignores unrelated cookies",async t=>{
+  const seen=[];
+  const upstream=await start(t,createServer((req,res)=>{
+    seen.push([req.url,req.headers.cookie,req.headers["x-csrf-token"]]);res.end("{}");
+  }));
+  const reserve=createServer().listen(0,"127.0.0.1");await once(reserve,"listening");
+  const port=reserve.address().port;await new Promise(resolve=>reserve.close(resolve));
+  const proc=spawn(process.execPath,["scripts/serve-members.mjs"],{env:{SystemRoot:process.env.SystemRoot,
+    MEMBER_LOCAL:"1",MEMBER_PORT:String(port),MEMBER_UPSTREAM:upstream,READER_FUSION:"manual"},windowsHide:true});
+  t.after(()=>proc.kill());
+  await Promise.race([once(proc.stdout,"data"),once(proc,"exit").then(()=>{throw Error("gateway exited")})]);
+  const base="http://localhost:"+port,route=path+"/manual/estimate";
+  const headers={Cookie:"other=skip; tang_session=fixture","x-session-id":"test","x-csrf-token":"fake"};
+  assert.equal((await fetch(base+route,post(base,{}))).status,401);
+  assert.equal((await fetch(base+route,post(base,{},{...headers,"x-csrf-token":""}))).status,403);
+  assert.equal((await fetch(base+route,post(base,{},headers))).status,200);
+  assert.deepEqual(seen,[[route,"tang_session=fixture","fake"]]);
+});

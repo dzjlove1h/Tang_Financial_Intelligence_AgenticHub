@@ -1,5 +1,17 @@
 # AI摘要实施文档
 
+## G7 手动多模态预览
+
+[实施与验收](../../Data_Platform/docs/020-多模态手动分析与验收.md) · [端到端流程图](../../Data_Platform/docs/020-多模态手动分析流程.svg) · [中台契约](../../Data_Platform/docs/008-数据中台API接口手册.md#手动摘要预览)
+
+电脑文章右侧和手机 AI 摘要抽屉使用同一面板。先读当前版预览，再选择新增图页或视频区间，点击“估算费用”，确认模型、预留和调用次数后点“确认生成”。关闭抽屉停止前端轮询和播放，已提交任务可从当前版本单独取消。未确认、查看出处或打开页面不会触发推理。“仅更新摘要”只用已有材料，不再发送媒体。临时视觉信息仅回指原视频，切换音色不会再次生成摘要。
+
+在 Knowledge&Community 根目录以 Node.js 启动时，`READER_FUSION=manual` 与旧版 `simulation` 模式互斥。PC 的 `scripts/serve-pc.mjs` 必须使用本机独立成员令牌。手机优先用 `scripts/serve-members.mjs` 本机成员站点的独立会话。共享预览站不开放该能力。生产公开站点未放开。授权、来源与预算仍由中台核对，无模型密钥进入前端。
+
+在根目录设置 `MOBILE_PLAYWRIGHT` 为安装了 Chromium 的 Playwright 包路径，执行 `node --test --test-concurrency=1 tests/mobile/fusion-gateway.test.mjs tests/mobile/fusion-reader.test.mjs`。G7 新增 6 项均通过，原有 15 项均通过。使用模拟上游及桌面、移动视口，不代表实体手机和真实付费请求。
+
+## 既有正式摘要
+
 > 2026-12-14 · 020 A 已完成增量验收。移动阅读端按指定版本读取已发布摘要，停止在预览桥接中调用聊天模型。此前现场生成方案仅供历史核对。参见[处理流程图](../../Data_Platform/docs/020-多模态摘要处理流程.svg)和[技术方案](../../Data_Platform/docs/020-多模态摘要技术方案.md)。
 
 ### 当前阅读与朗读契约

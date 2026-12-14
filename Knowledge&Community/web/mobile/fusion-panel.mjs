@@ -1,4 +1,5 @@
 // Shared mobile drawer and desktop margin. No model transport, markdown or persistent article cache.
+import { mountManual } from "./manual-panel.mjs";
 import {previewAudio} from "./listen-api.mjs";
 const id = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const sections = {reported_fact:"原文陈述",author_view:"作者观点",key_metric:"核心数据",
@@ -8,7 +9,7 @@ const reasons={not_prepared:"证据未准备",missing:"缺失",video_partial:"�
   unavailable:"不可用",pending:"归档中",restricted:"未获授权",denied:"未获授权"};
 const phases={queued:"等待处理",running:"正在综合",retry_wait:"等待重试",failed:"更新失败",cancelled:"已取消",succeeded:"处理完成"};
 export function enabled() {
-  return !!document.querySelector('meta[name="reader-fusion"][content="simulation"]');
+  return ["simulation","manual"].includes(document.querySelector('meta[name="reader-fusion"]')?.content);
 }
 function node(tag,text="",cls="") {
   const n=document.createElement(tag);
@@ -88,6 +89,7 @@ function claims(rev,open) {
 }
 
 export function mountFusion(root,item,{legacy,article=document}={}) {
+  const manual=document.querySelector('meta[name="reader-fusion"]')?.content==="manual";
   const controller=new AbortController();
   const signal=controller.signal;
   if(!enabled()||!id.test(item.id)||!Number.isSafeInteger(item.version)||item.version<1) {
@@ -116,7 +118,8 @@ export function mountFusion(root,item,{legacy,article=document}={}) {
   let stopVoice;
   function speechTools(rev){
     const area=node("div","","fx-voice"), voice=node("select"),msg=node("small");
-    voice.setAttribute("aria-label","模拟摘要音色");
+    const voiceLabel=manual?"听预览":"听模拟摘要";
+    voice.setAttribute("aria-label",manual?"预览朗读音色":"模拟摘要音色");
     for(const [code,label] of [["Serena","温柔女声"],["Vivian","明亮女声"],["Dylan","青年男声"],["Uncle_Fu","成熟男声"]]){
       const option=node("option",label);option.value=code;voice.append(option);
     }
@@ -126,9 +129,9 @@ export function mountFusion(root,item,{legacy,article=document}={}) {
       run?.abort();run=null;
       if(player){player.pause();player.removeAttribute("src");player.load();player=null}
       if(url) URL.revokeObjectURL(url);
-      url=null;play.textContent="听模拟摘要";msg.textContent="";
+      url=null;play.textContent=voiceLabel;msg.textContent="";
     };
-    const play=btn("听模拟摘要",async()=>{
+    const play=btn(voiceLabel,async()=>{
       if(run){stopVoice();return}
       run=new AbortController();
       const current=run;
@@ -141,12 +144,12 @@ export function mountFusion(root,item,{legacy,article=document}={}) {
         player=new Audio(url);
         player.onended=()=>{if(run===current)stopVoice()};
         await player.play();
-        if(run===current) msg.textContent=cached?"正在播放 · 已复用同版音频":"正在播放 · 本地模拟预览";
+        if(run===current) msg.textContent=cached?"正在播放 · 已复用同版音频":manual?"正在播放 · 手动分析预览":"正在播放 · 本地模拟预览";
       }catch(error){
         if(run!==current||!active())return;
         stopVoice();
         if([401,403,404,409].includes(error.status)){
-          main.replaceChildren();actions.replaceChildren(btn("重新读取",load));
+          main.replaceChildren();actions.replaceChildren(btn("重新读取",manual?manualReload:load));
           note.textContent="修订或权限已变化，请重新读取。";
         }else msg.textContent=error.status===429?"语音服务忙，请稍后重试。":"朗读暂不可用，请重新尝试。";
       }
@@ -250,12 +253,13 @@ export function mountFusion(root,item,{legacy,article=document}={}) {
   }
   function sourceNode(unit) {
     const loc=unit.location||{}, part=node("section","","fx-source");
-    const block=item.blocks?.find(b=>b.mediaId===loc.object_id&&b.availability==="ready");
+    const fallback=manual&&id.test(loc.object_id)?{type:unit.kind==="image"?"image":"video",url:base.slice(0,-9)+"/media/"+loc.object_id}:null;
+    const block=item.blocks?.find(b=>b.mediaId===loc.object_id&&b.availability==="ready")||fallback;
     const isText=unit.kind==="paragraph";
     const timed=Number.isSafeInteger(loc.start_ms)&&loc.start_ms>=0&&loc.end_ms>=loc.start_ms;
     const label=isText?"段落 "+String(loc.paragraph_id).replace(/^p/,""):
       unit.kind==="image"?(item.layout==="grouped"?"图库 ":"图 ")+(loc.page_no||"—"):
-      ({speech:"语音",subtitle:"字幕",screen_text:"画面文字"}[unit.kind]||"视频")+" "+(timed?clock(loc.start_ms)+" – "+clock(loc.end_ms):"无时间定位");
+      ({speech:"语音",subtitle:"字幕",screen_text:"画面文字",scene:"画面",burned_caption_candidate:"画面字幕",transcript:"已有转录"}[unit.kind]||"视频")+" "+(timed?clock(loc.start_ms)+" – "+clock(loc.end_ms):"无时间定位");
     part.append(node("strong",label),node("p",unit.text));
     if(unit.quality!=="source")part.append(node("small",["uncertain","conflict"].includes(unit.quality)?"需核对原始材料":"自动识别 · 未人工核实"));
     if(isText) {
@@ -371,6 +375,11 @@ export function mountFusion(root,item,{legacy,article=document}={}) {
       actions.replaceChildren(btn("重新读取",load));
       if(legacy) actions.append(btn("查看正式摘要",legacy));
     }
+  }
+  let manualReload;
+  if(manual) {
+    return mountManual({root,item,legacy,panel,note,actions,main,request,controller,active,sourceNode,
+      speechTools,stopVoice:()=>stopVoice?.(),setReload:fn=>{manualReload=fn},node,btn,sections,clock,format});
   }
   const recheck=()=>{if(document.hidden){stopVoice?.();clearTimeout(timer)}else if(active()) void load()};
   document.addEventListener("visibilitychange",recheck,{signal});

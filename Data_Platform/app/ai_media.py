@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
@@ -19,14 +19,21 @@ from .ai_gateway import charge_member
 from .ai_providers import DEFAULT_MODEL, Alias, Route, request_json, routes
 from .analysis_config import AnalysisSettings
 from .analysis_manifest import Manifest
-from .auth import Actor, CurrentActor, current_actor
+from .auth import Actor, CurrentActor
 from .db import database
 from .evidence_ocr import MAX_BYTES, MAX_PIXELS
 from .evidence_store import load_manifest
 from .summary_images import image_format
 from .video_probe import archived_video, local_input, probe
 
-router = APIRouter(prefix="/v1/ai", tags=["ai"], dependencies=[Depends(current_actor)])
+
+def require_member(request: Request, actor: CurrentActor) -> None:
+    """Never grant media access to the implicit single-machine development identity."""
+    if getattr(request.state, "actor_kind", None) == "local":
+        raise HTTPException(403, "member_login_required")
+
+
+router = APIRouter(prefix="/v1/ai", tags=["ai"], dependencies=[Depends(require_member)])
 MAX_CLIP_MS = 18_000
 MAX_CLIP_BYTES = 8 * 1024**2
 

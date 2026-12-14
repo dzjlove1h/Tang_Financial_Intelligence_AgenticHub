@@ -22,6 +22,7 @@ if (!origin || (!local && !/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(origin)) ||
       .some(key => process.env[key])) throw new Error("请使用独立成员入口，检查正式域名、预览配置和上游端口。");
 
 const root = new URL("../web/mobile/", import.meta.url);
+const manual = local && fusionAllowed(process.env.READER_FUSION === "manual",upstream);
 const fusion = local && fusionAllowed(process.env.READER_FUSION === "simulation", upstream);
 const routes = [
   ["PUT", /^\/v1\/sources\/[a-f\d-]{36}\/quote-permission$/],
@@ -180,7 +181,7 @@ async function handle(req,res) {
   if (url.origin !== origin) return reject(res,403,"origin_denied");
   const headers = credentials(req);
   if (path.includes("/analysis")) {
-    const code = fusion ? analysisRoute(url,req.method) : 404;
+    const code = (fusion || manual) ? analysisRoute(url,req.method,manual) : 404;
     if (code !== 200) return reject(res,code,"analysis_unavailable");
     if (!headers.Cookie || !headers["x-session-id"]) return reject(res,401,"platform_auth_required");
     if (req.method === "POST" && (!headers["x-csrf-token"] || !/^application\/json(?:;|$)/i.test(req.headers["content-type"] || ""))) return reject(res,403,"csrf");
@@ -202,7 +203,7 @@ async function handle(req,res) {
   let content = await readFile(asset,"utf8");
   if (path === "/") content = content.replace('src="/mobile/app.mjs"', 'src="/mobile/member-session.mjs"')
     .replaceAll("企业广场","观点广场").replace('class="demo-tag">演示数据','class="demo-tag">企业内部');
-  if (path === "/" && fusion) content = markAnalysis(content);
+  if (path === "/" && (fusion || manual)) content = markAnalysis(content,manual);
   const types = {html:"text/html",mjs:"text/javascript",css:"text/css",svg:"image/svg+xml"};
   res.writeHead(200,{"Content-Type":types[asset.pathname.split(".").pop()]+"; charset=utf-8"});
   res.end(content);
