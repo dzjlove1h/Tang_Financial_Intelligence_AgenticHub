@@ -126,9 +126,15 @@ class LinkReader(SerialReader):
 
     step = "search"
 
+    def _search_cards(self, query: str) -> tuple:
+        return self.search(query, reuse_exact=True)
+
+    def _open_card(self, read_card, card, day, title, host):
+        self.click(card, host)
+
     def read_latest(self, query: str, subject: str, owned_tabs: list, **selection) -> dict:
         """Identify the account and its latest link, or fail before reading any article body."""
-        host, cards = self.search(query, reuse_exact=True)
+        host, cards = self._search_cards(query)
         prefix = query.casefold()
         matches = [
             button
@@ -193,7 +199,7 @@ class LinkReader(SerialReader):
             return None
 
         _, link, actual = self.open_tab(
-            lambda: self.click(card, profile_host),
+            lambda: self._open_card(ready_card, card, day, title, profile_host),
             locate,
             "weixinmp_article_link_not_exposed",
             owned_tabs,
@@ -208,11 +214,117 @@ class LinkReader(SerialReader):
         super().close_tabs(owned_tabs)
 
 
+class RenderedReader(LinkReader):
+    """Capture the verified article in the same owned tab before V1 releases it."""
+
+    def _search_cards(self, query: str) -> tuple:
+        handle, cards = super()._search_cards(query)
+        prefix = query.casefold()
+        if any(
+            label.casefold() == prefix or label.casefold().startswith(prefix + " ")
+            for _, label in cards
+        ):
+            return handle, cards
+
+        # A new search URL can precede the replacement of the previous result list.
+        def refreshed():
+            window = self.root(handle)
+            for kind in ("51", "0"):
+                page = self.find_page(window, v1.SEARCH_PAGE, type=kind, query=query)
+                if page is None:
+                    continue
+                matches = self.matching_account_cards(page, query)
+                if matches:
+                    return matches
+                for item in self.elements(page, self.types.Text):
+                    message = (item.Current.Name or "").strip()
+                    if message in ("请完成验证", "安全验证", "点击完成验证", "请完成安全验证"):
+                        raise RuntimeError("weixinmp_verification_required")
+                    if any(
+                        word in message for word in ("操作过于频繁", "搜索过于频繁", "搜索太频繁")
+                    ):
+                        raise RuntimeError("weixinmp_search_limited")
+            return None
+
+        with measure_stage("wechat_search"):
+            current = self.wait(refreshed, seconds=3.5)
+        if not current and cards:
+            raise RuntimeError("weixinmp_no_exact_account")
+        return handle, current or []
+
+    def _open_card(self, read_card, card, day, title, host):
+        # The initial card may be detached by a profile refresh during tab enumeration.
+        def current():
+            row = read_card()
+            if row and row[1] == day and v1.normalized_text(row[2]) == v1.normalized_text(title):
+                return row[0]
+            return None
+
+        self.click(self.wait(current, "weixinmp_card_changed", seconds=2.5), host)
+
+    @measure_stage("wechat_body")
+    def _rendered(self, link: dict) -> dict:
+        self.step = "body"
+        empty = None
+
+        def scan():
+            nonlocal empty
+            for _, doc in self.browser_pages(v1.ARTICLE_PAGE):
+                if v1.public_article_url(self.value(doc)) != link["url"]:
+                    continue
+
+                def label(key):
+                    control = self.find(doc, self.element.AutomationIdProperty, key, visible=False)
+                    return (
+                        v1.normalized_text(control.Current.Name or "")
+                        if control is not None
+                        else ""
+                    )
+
+                if label("activity-name") != v1.normalized_text(link["title"]):
+                    continue
+                author = label("js_name")
+                if not author:
+                    continue
+                if author.casefold() != v1.normalized_text(link["account"]).casefold():
+                    raise RuntimeError("article_publisher_mismatch")
+                published = self.article_publication(doc, with_time=True)
+                if not published:
+                    continue
+                text = self.article_text(doc)
+                if text:
+                    if any(
+                        marker in text[:160]
+                        for marker in ("完成验证后即可继续访问", "当前环境异常，请完成验证")
+                    ):
+                        raise RuntimeError("weixinmp_verification_required")
+                    return dict(text=text, publishedAt=published)
+                # An image-only page still needs the background media parser. Never
+                # use an empty desktop document as a successful text fallback.
+                if (
+                    self.find(doc, self.element.AutomationIdProperty, "js_content", visible=False)
+                    is not None
+                ):
+                    empty = dict(text="", publishedAt=published)
+            return None
+
+        captured = self.wait(scan, seconds=5)
+        if not captured and not empty:
+            raise RuntimeError("weixinmp_body_not_rendered")
+        return captured or empty
+
+    def read_latest(self, query: str, subject: str, owned_tabs: list, **selection) -> dict:
+        """Read one current card and its minute and body, or raise on missing evidence."""
+        link = super().read_latest(query, subject, owned_tabs, **selection)
+        return {**link, "rendered": self._rendered(link)}
+
+
 def main() -> int:
     """Run a single v1 latest command. No background, mouse or automatic second attempt."""
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")
-    link_only = sys.argv[1:2] == ["--link-only"]
+    rendered = sys.argv[1:2] == ["--rendered"]
+    link_only = rendered or sys.argv[1:2] == ["--link-only"]
     args = v1.parse_args(sys.argv[2:] if link_only else sys.argv[1:])
     if args.command != "latest" or not args.no_mouse or sys.platform != "win32":
         return 1
@@ -221,7 +333,8 @@ def main() -> int:
         return 1
     reader = None
     try:
-        reader = (LinkReader if link_only else SerialReader)(no_mouse=True)
+        reader_type = RenderedReader if rendered else LinkReader if link_only else SerialReader
+        reader = reader_type(no_mouse=True)
         with reader.exclusive():
             result = reader.latest(
                 args.account,

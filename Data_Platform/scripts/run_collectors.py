@@ -148,6 +148,10 @@ def command_for(job: dict, output: Path, container_name: str) -> list[str]:
                     else []
                 ),
             ]
+        collector_type = job.get("collector_type") or "weixinmp_v1"
+        # DP_WEIXINMP_INPUT=mouse lets the attended v1 collector bring WeChat forward and use
+        # the real mouse; its no-mouse path cannot lay out pages left in the background.
+        mouse = collector_type == "weixinmp_v1" and os.environ.get("DP_WEIXINMP_INPUT") == "mouse"
         return [
             sys.executable,
             "-m",
@@ -155,9 +159,9 @@ def command_for(job: dict, output: Path, container_name: str) -> list[str]:
             "--source-id",
             source,
             "--run-weixinmp",
-            "--no-mouse",
+            *([] if mouse else ["--no-mouse"]),
             "--collector-type",
-            job.get("collector_type") or "weixinmp_v1",
+            collector_type,
         ]
     if platform == "douyin":
         return [

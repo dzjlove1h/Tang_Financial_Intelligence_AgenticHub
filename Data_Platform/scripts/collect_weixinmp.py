@@ -58,6 +58,11 @@ BACKGROUND_FAILURES = (
     "weixinmp_verification_required",
     "weixinmp_title_mismatch",
     "weixinmp_no_article",
+    "weixinmp_search_limited",
+    "weixinmp_no_exact_account",
+    "weixinmp_card_changed",
+    "weixinmp_body_not_rendered",
+    "article_publisher_mismatch",
     "weixinmp_redirect",
     "weixinmp_http_error",
     "weixinmp_request_failed",
@@ -146,6 +151,7 @@ def _latest(
     collector_type: str = "weixinmp_v1",
     desktop: dict | None = None,
     link_only: bool = False,
+    rendered: bool = False,
     timings: dict | None = None,
 ) -> bytes:
     package = PACKAGES[collector_type]
@@ -155,13 +161,20 @@ def _latest(
     )
     python = os.environ.get(V1_PYTHON_ENV) if collector_type == "weixinmp_v1" and no_mouse else None
     args = [python, "-m", "scripts.weixinmp_fast", "latest"] if python else [str(exe), "latest"]
-    if link_only:
+    handoff = link_only or rendered
+    if handoff:
         from scripts.collector_timing import TIMING_ENV
 
         python = v1_python()
         if collector_type != "weixinmp_v1" or not no_mouse or not python:
             raise RuntimeError("weixinmp_link_runtime_unavailable")
-        args = [python, "-m", "scripts.weixinmp_fast", "--link-only", "latest"]
+        args = [
+            python,
+            "-m",
+            "scripts.weixinmp_fast",
+            "--rendered" if rendered else "--link-only",
+            "latest",
+        ]
     if no_mouse:
         args.append("--no-mouse")
         if collector_type == "weixinmp_v2":
@@ -180,11 +193,11 @@ def _latest(
             timeout=120,
             check=False,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if no_mouse else 0,
-            **({"env": {**os.environ, TIMING_ENV: "1"}} if link_only else {}),
+            **({"env": {**os.environ, TIMING_ENV: "1"}} if handoff else {}),
         )
     except FileNotFoundError as error:
         raise RuntimeError("weixinmp_package_missing") from error
-    if timings is not None and link_only:
+    if timings is not None and handoff:
         from scripts.collector_timing import stage_durations_ms
 
         timings.update(stage_durations_ms(proc.stderr, stages=WECHAT_STAGES))
@@ -197,13 +210,13 @@ def _latest(
         for line in output.splitlines():
             if line in BACKGROUND_FAILURES:
                 raise RuntimeError(line)
-        if link_only:
+        if handoff:
             for line in output.splitlines():
                 if line.startswith("LINK_ERROR "):
                     parts = line.split()
                     if (
                         len(parts) == 3
-                        and parts[1] in ("launch", "search", "profile", "card", "article")
+                        and parts[1] in ("launch", "search", "profile", "card", "article", "body")
                         and parts[2].isascii()
                         and parts[2].isidentifier()
                     ):

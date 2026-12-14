@@ -15,6 +15,7 @@ WECHAT_STAGES = {
     b"wechat_search",
     b"wechat_profile",
     b"wechat_article",
+    b"wechat_body",
     b"wechat_card",
     b"wechat_close",
 }

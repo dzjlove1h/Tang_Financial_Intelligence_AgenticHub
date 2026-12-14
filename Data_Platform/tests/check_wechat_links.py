@@ -55,6 +55,70 @@ class Offline(unittest.TestCase):
         r.close_tabs.assert_called_once()
         r.copy_link.assert_not_called()
 
+    def test_rendered_handoff_before_close(self):
+        reader = fast.RenderedReader.__new__(fast.RenderedReader)
+        reader.wait = lambda read, **kw: read()
+        reader.browser_pages = lambda prefix: iter([(1, "other"), (2, "current")])
+        reader.value = lambda doc: PAYLOAD["url"] if doc == "current" else LONG
+        reader.element = Obj(AutomationIdProperty="id")
+        reader.find = lambda doc, kind, key, **kw: Obj(
+            Current=Obj(Name={"js_name": ACCOUNT, "activity-name": PAYLOAD["title"]}[key])
+        )
+        steps = []
+        reader.close_tabs = lambda tabs: steps.append("close")
+        reader.article_publication = lambda doc, **kw: "2026年12月9日 13:35"
+
+        def body(doc):
+            self.assertEqual(doc, "current")
+            steps.append("body")
+            return BODY
+
+        reader.article_text = body
+        with patch.object(fast.LinkReader, "read_latest", return_value=PAYLOAD):
+            data = reader.latest(ACCOUNT, "")
+            self.assertEqual(steps, ["body", "close"])
+            self.assertEqual(data["rendered"], dict(text=BODY, publishedAt="2026年12月9日 13:35"))
+            reader.find = lambda doc, kind, key, **kw: Obj(Current=Obj(Name=PAYLOAD["title"]))
+            with self.assertRaisesRegex(RuntimeError, "article_publisher_mismatch"):
+                reader.latest(ACCOUNT, "")
+            self.assertEqual(steps, ["body", "close", "close"])
+
+    def test_background_fallback_requires_verified_text_and_exhausted_transport(self):
+        for error, has_text, last, retain in [
+            ("request_failed", True, False, False),
+            ("request_failed", True, True, True),
+            ("verification_required", True, False, True),
+            ("verification_required", False, True, False),
+            ("article_title_mismatch", True, True, False),
+        ]:
+            calls = []
+
+            def send(op, **kw):
+                calls.append(op)
+                if op == "precheck":
+                    return dict(phase="detail", link=PAYLOAD, has_text=has_text, last_attempt=last)
+                if op == "complete":
+                    self.assertEqual(bool(kw["payload"]["errors"]), not retain)
+                    return dict(status="succeeded" if retain else "failed")
+                return dict(quality={}, failures=0)
+
+            with (
+                self.subTest(error=error, last=last, has_text=has_text),
+                patch.object(host, "_event"),
+                patch.object(host, "reading_export", return_value={"readingError": error}),
+            ):
+                host.Attempt(
+                    Obj(call=send), dict(id="j", source_id="s", attempt=1, phase="detail"), 0
+                ).consume({})
+                self.assertEqual(
+                    calls,
+                    [
+                        "precheck",
+                        *(["retain_text", "ingestion", "archive"] if retain else []),
+                        "complete",
+                    ],
+                )
+
     def test_no_title_only_merging(self):
         a = dict(
             source_id="a",
@@ -100,12 +164,15 @@ class Offline(unittest.TestCase):
             return {"readingPage": "fake"}
 
         def latest(*args, **kwargs):
-            self.assertTrue(kwargs["link_only"] and kwargs["no_mouse"])
+            self.assertTrue(kwargs["rendered"] and kwargs["no_mouse"])
+            self.assertFalse(kwargs["link_only"])
             if "started" in events:
                 self.assertTrue(fetch_started.wait(3))
                 second.set()
             events.append("started")
-            return json.dumps(PAYLOAD).encode()
+            return json.dumps(
+                dict(PAYLOAD, rendered={"text": BODY, "publishedAt": "2026年12月9日 13:35"})
+            ).encode()
 
         q = iter([*jobs, None])
 
@@ -131,7 +198,7 @@ class Offline(unittest.TestCase):
             patch.object(host, "v1_python", return_value="stub"),
             patch.object(host, "_latest", side_effect=latest),
             patch.object(host, "reading_export", side_effect=fetch),
-            patch.dict(os.environ, DP_WECHAT_LINK_WORKERS="2"),
+            patch.dict(os.environ, DP_WECHAT_LINK_WORKERS="2", DP_WECHAT_LINK_ONLY="0"),
         ):
             store.return_value.__enter__.return_value.call.side_effect = dispatch
             host.run([j["id"] for j in jobs])
@@ -247,6 +314,95 @@ class StoreTest(unittest.TestCase):
                 (sid,),
             )
             return cur.fetchone()["id"]
+
+    def test_desktop_checkpoint_retry_and_dedup(self):
+        from app.db import database
+        from scripts import wechat_link_store as db
+
+        sid, link = self.fixture()
+        key = self.enqueue(sid)
+        link["rendered"] = dict(text=BODY, publishedAt="2026年12月9日 13:35")
+
+        def claim():
+            return db.dispatch({"op": "claim", "ids": [key]})["job"]
+
+        def finish(job, **kwargs):
+            return db.dispatch(
+                dict(
+                    op="complete",
+                    payload=dict(
+                        job_id=key, attempt=job["attempt"], collector_type="weixinmp_v1", **kwargs
+                    ),
+                )
+            )
+
+        with patch.dict(os.environ, PGOPTIONS="-c role=dp_app"):
+            job = claim()
+            for bad in ("2026年12月9日", "2026年12月8日 13:35"):
+                with self.assertRaisesRegex(ValueError, "article_publication_mismatch"):
+                    db.handoff(job, dict(link, rendered=dict(text=BODY, publishedAt=bad)))
+            db.handoff(job, link)
+            db.handoff(job, link)
+            self.assertNotIn(BODY, json.dumps(db.precheck(job), ensure_ascii=False))
+            with self.assertRaisesRegex(ValueError, "invalid_handoff_phase"):
+                db.retain_text(job, "article_publisher_mismatch")
+            for attempt in (1, 2):
+                self.assertFalse(db.precheck(job)["last_attempt"])
+                with self.assertRaisesRegex(ValueError, "invalid_handoff_phase"):
+                    db.retain_text(job, "request_failed")
+                self.assertEqual(
+                    finish(job, errors=[dict(stage="detail", reason="request_failed")])["status"],
+                    "retrying",
+                )
+                with database() as cur:
+                    cur.execute("UPDATE data.collector_jobs SET ready_at=now() WHERE id=%s", (key,))
+                job = claim()
+                self.assertEqual(job["phase"], "detail")
+            self.assertTrue(db.precheck(job)["last_attempt"])
+            db.retain_text(job, "request_failed")
+            db.ingest(job)
+            quality = db.archive(job)["quality"]
+            self.assertEqual(quality["media_status"], "detail_unavailable")
+            self.assertEqual(quality["detail_error"], "request_failed")
+            self.assertEqual(quality["body_chars"], len(BODY))
+            self.assertEqual(quality["export_body_chars"], len(BODY))
+            self.assertEqual(db.precheck(job)["quality"], quality)
+            cid = finish(job, quality=quality)["content_id"]
+            with database() as cur:
+                cur.execute(
+                    "SELECT link,pending FROM data.wechat_link_jobs WHERE job_id=%s", (key,)
+                )
+                self.assertNotIn(BODY, str(cur.fetchone()))
+            key = self.enqueue(sid)
+            job = claim()
+            db.handoff(job, dict(link, url=LONG))
+            db.retain_text(job, "verification_required")
+            db.ingest(job)
+            quality = db.archive(job)["quality"]
+            self.assertEqual(quality["result"], "unchanged")
+            self.assertEqual(finish(job, quality=quality)["content_id"], cid)
+            with database() as cur:
+                cur.execute(
+                    "SELECT version,body_text FROM data.contents WHERE source_id=%s", (sid,)
+                )
+                self.assertEqual(cur.fetchall(), [dict(version=1, body_text=BODY)])
+            key = self.enqueue(sid)
+            job = claim()
+            collision = dict(
+                link,
+                url=LONG.replace("mid=32", "mid=33"),
+                rendered={**link["rendered"], "text": BODY + "不同"},
+            )
+            db.handoff(job, collision)
+            db.retain_text(job, "verification_required")
+            with self.assertRaisesRegex(ValueError, "ambiguous_article_identity"):
+                db.ingest(job)
+            finish(
+                job,
+                errors=[
+                    dict(stage="ingestion", reason="ambiguous_article_identity", retryable=False)
+                ],
+            )
 
     def test_scope_checked_before_any_dispatch(self):
         from app.db import database

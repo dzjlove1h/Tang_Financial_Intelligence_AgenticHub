@@ -30,7 +30,7 @@ V1 = "weixinmp_v1"
 
 def _locked(cur, job: dict) -> dict | None:
     cur.execute(
-        """SELECT j.id FROM data.collector_jobs j JOIN data.sources s ON s.id=j.source_id
+        """SELECT j.id,j.attempt_limit FROM data.collector_jobs j JOIN data.sources s ON s.id=j.source_id
            JOIN data.source_accounts a ON a.id=s.account_id
            WHERE j.id=%s AND j.source_id=%s AND j.attempts=%s AND j.status='running'
            AND j.lease_until>now() AND NOT j.stop_requested AND j.collector_type='weixinmp_v1'
@@ -41,10 +41,14 @@ def _locked(cur, job: dict) -> dict | None:
            FOR UPDATE OF j,s""",
         (job["id"], job["source_id"], job["attempt"]),
     )
-    if not cur.fetchone():
+    lease = cur.fetchone()
+    if not lease:
         raise ValueError("wechat_lease_or_policy_lost")
     cur.execute("SELECT * FROM data.wechat_link_jobs WHERE job_id=%s FOR UPDATE", (job["id"],))
-    return cur.fetchone()
+    row = cur.fetchone()
+    if row:
+        row["last_attempt"] = job["attempt"] >= lease["attempt_limit"]
+    return row
 
 
 def _checkpoint(
@@ -82,17 +86,21 @@ def _quality(cur, job: dict, key: str, stored: bool) -> dict:
     row = cur.fetchone()
     if not row:
         raise ValueError("result_content_mismatch")
+    cur.execute("SELECT link FROM data.wechat_link_jobs WHERE job_id=%s", (job["id"],))
+    link = cur.fetchone()["link"]
+    error = link.get("detail_error")
     assets = row["media"] or []
     return dict(
         external_content_id=key,
         result="stored" if stored else "unchanged",
         body_chars=row["chars"] or 0,
         body_available=bool(row["chars"]),
-        export_body_chars=0,
+        export_body_chars=link.get("export_body_chars", 0),
         media_references=len(assets),
         image_references=sum(a["role"] == "image" for a in assets),
         images_ready=row["ready"],
-        media_status="extracted",
+        media_status="detail_unavailable" if error else "extracted",
+        detail_error=error,
     )
 
 
@@ -129,6 +137,27 @@ def _missing_for_existing(cur, source_id: str, target: dict) -> list[ArticleObje
     ]
 
 
+def _desktop_article(link: dict, rendered: dict) -> dict:
+    """Accept only the UIA body and minute. Link identity belongs to the selected card."""
+    if (
+        not isinstance(rendered, dict)
+        or set(rendered) != {"text", "publishedAt"}
+        or not isinstance(rendered["text"], str)
+    ):
+        raise ValueError("invalid_wechat_data")
+    article = observation({**link, **rendered}, link["account"], link["accountId"])
+    published = datetime.fromisoformat(article["published_at"]).astimezone(
+        ZoneInfo("Asia/Shanghai")
+    )
+    if (
+        article["published_precision"] != "minute"
+        or published.date().isoformat() != link["publishedAt"]
+    ):
+        raise ValueError("article_publication_mismatch")
+    article["detail_source"] = "discovery_export"
+    return article
+
+
 def handoff(job: dict, link: dict) -> dict:
     """Save a validated link before the next desktop lease. Never accept a pre-supplied page."""
     source = describe(job["source_id"])
@@ -137,10 +166,16 @@ def handoff(job: dict, link: dict) -> dict:
         raise ValueError("invalid_account_id")
     clean = {field: link[field] for field in ("account", "accountId", "title", "publishedAt")}
     clean["url"] = article["article_url"]
+    pending = None
+    if "rendered" in link:
+        pending = _desktop_article(clean, link["rendered"])
+        clean["export_body_chars"] = len(pending["public_text"])
     with database() as cur:
         row = _locked(cur, job)
         if row:
-            if row["link"] != clean:
+            if {k: v for k, v in row["link"].items() if k != "detail_error"} != clean or (
+                row["phase"] == "detail" and row["pending"] != pending
+            ):
                 raise ValueError("handoff_conflict")
             return {"phase": row["phase"], "link": row["link"]}
         cur.execute(
@@ -148,7 +183,7 @@ def handoff(job: dict, link: dict) -> dict:
                        VALUES (%s,'detail',%s,%s)""",
             (job["id"], Json(clean), job["attempt"]),
         )
-        _checkpoint(cur, job, "detail")
+        _checkpoint(cur, job, "detail", pending)
         return {"phase": "detail", "link": clean}
 
 
@@ -161,7 +196,7 @@ def precheck(job: dict) -> dict:
         phase = row["phase"]
         if phase == "detail":
             link = row["link"]
-            article = observation(link, link["account"], None)
+            article = row["pending"] or observation(link, link["account"], None)
             # A temporarily stale card must not advance the last successful sync.
             cur.execute(
                 """SELECT 1 FROM data.contents WHERE source_id=%s AND status='active'
@@ -171,7 +206,7 @@ def precheck(job: dict) -> dict:
             )
             if cur.fetchone():
                 raise ValueError("weixinmp_latest_unconfirmed")
-            match = resolve(cur, job["source_id"], article)
+            match = resolve(cur, job["source_id"], article, verified=bool(row["pending"]))
             if match and match["layout"]:
                 if "".join(match["title"].split()) != "".join(article["title"].split()):
                     raise ValueError("article_title_mismatch")
@@ -192,7 +227,12 @@ def precheck(job: dict) -> dict:
                         return dict(phase=phase, quality=_quality(cur, job, key, False))
         if phase == "done":
             return dict(phase=phase, quality=_quality(cur, job, row["result_key"], row["stored"]))
-        return dict(phase=phase, link=row["link"])
+        return dict(
+            phase=phase,
+            link=row["link"],
+            has_text=phase == "detail" and bool((row["pending"] or {}).get("public_text")),
+            last_attempt=row["last_attempt"],
+        )
 
 
 def parse_page(job: dict, page: str) -> None:
@@ -202,7 +242,14 @@ def parse_page(job: dict, page: str) -> None:
         row = _locked(cur, job)
         if not row or row["phase"] != "detail":
             raise ValueError("invalid_handoff_phase")
-        article = observation(row["link"], source["account"], source["external_account_id"])
+        article = row["pending"] or observation(
+            row["link"], source["account"], source["external_account_id"]
+        )
+        if (
+            source["external_account_id"]
+            and article["collector_account_id"] != source["external_account_id"]
+        ):
+            raise ValueError("account_id_mismatch")
         parsed = verified_detail(article, page)
         if (
             datetime.fromisoformat(parsed["published_at"])
@@ -212,7 +259,32 @@ def parse_page(job: dict, page: str) -> None:
             != row["link"]["publishedAt"]
         ):
             raise ValueError("article_publication_mismatch")
+        if article["public_text"] and not parsed["public_text"]:
+            raise ValueError("article_body_missing")
         _checkpoint(cur, job, "ingestion", parsed)
+
+
+def retain_text(job: dict, reason: str) -> None:
+    """Keep a verified desktop body on unavailable media. Reject identity and policy errors."""
+    from scripts.weixinmp_adapter import can_retain_text
+
+    with database() as cur:
+        row = _locked(cur, job)
+        if not row or row["phase"] != "detail" or not can_retain_text(reason, row["last_attempt"]):
+            raise ValueError("invalid_handoff_phase")
+        article = row["pending"]
+        if (
+            not article
+            or not article["public_text"]
+            or article.get("detail_source") != "discovery_export"
+        ):
+            raise ValueError("article_body_missing")
+        article.update(media_status="detail_unavailable", detail_error=reason)
+        cur.execute(
+            "UPDATE data.wechat_link_jobs SET link=link || %s::jsonb WHERE job_id=%s",
+            (Json({"detail_error": reason}), job["id"]),
+        )
+        _checkpoint(cur, job, "ingestion", article)
 
 
 def ingest(job: dict) -> None:
@@ -223,7 +295,7 @@ def ingest(job: dict) -> None:
             raise ValueError("invalid_handoff_phase")
         article = row["pending"]
         source_id = job["source_id"]
-        match = resolve(cur, source_id, article, verified=True)
+        match = resolve(cur, source_id, article, verified=True, reject_collision=True)
         if match and match["external_content_id"] != article["article_id"]:
             bind(cur, source_id, article["article_id"], match["id"])
             article = {
@@ -357,6 +429,9 @@ def dispatch(req: dict) -> dict:
         }
     if command == "detail":
         parse_page(job, req["page"])
+        return {}
+    if command == "retain_text":
+        retain_text(job, req["reason"])
         return {}
     if command == "ingestion":
         ingest(job)

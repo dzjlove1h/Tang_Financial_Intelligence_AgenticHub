@@ -91,6 +91,14 @@ class LocalSessionTests(unittest.TestCase):
         self.assertNotIn("--login", cmd)
         self.assertNotIn("DP_XHS_COOKIE", cmd)
 
+    def test_wechat_mouse_input_is_opt_in_for_v1(self):
+        job = dict(platform="wechat", source_id="s")
+        self.assertIn("--no-mouse", command_for(job, Path("."), "test"))
+        with patch.dict("os.environ", {"DP_WEIXINMP_INPUT": "mouse"}):
+            self.assertNotIn("--no-mouse", command_for(job, Path("."), "test"))
+            v2 = command_for({**job, "collector_type": "weixinmp_v2"}, Path("."), "test")
+        self.assertIn("--no-mouse", v2)
+
     def test_explicit_work_is_separate_from_latest(self):
         cmd = command_for(
             dict(platform="douyin", source_id="s", requested_work="url"), Path("."), "test"

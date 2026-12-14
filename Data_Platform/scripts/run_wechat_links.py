@@ -13,6 +13,7 @@ from uuid import UUID
 from scripts.collect_weixinmp import _latest
 from scripts.wechat_reading_export import reading_export
 from scripts.wechat_runtime import ROOT, compose_command, v1_python
+from scripts.weixinmp_adapter import can_retain_text
 
 PRINT_LOCK = threading.Lock()
 PERMANENT = {
@@ -22,6 +23,8 @@ PERMANENT = {
     "weixinmp_version_unsupported",
     "weixinmp_account_ambiguous",
     "weixinmp_account_not_found",
+    "weixinmp_no_exact_account",
+    "weixinmp_search_limited",
     "weixinmp_link_runtime_unavailable",
     "invalid_account_id",
     "weixinmp_verification_required",
@@ -160,15 +163,47 @@ class Attempt:
         with self.timed("discovery", "describe_ms"):
             source = self.store.call("describe", job=self.job)
         with self.timed("discovery", "desktop_ms"):
+            legacy = os.environ.get("DP_WECHAT_LINK_ONLY") == "1"
             data = _latest(
-                source["account"], "", no_mouse=True, link_only=True, timings=self.metrics
+                source["account"],
+                "",
+                no_mouse=True,
+                link_only=legacy,
+                rendered=not legacy,
+                timings=self.metrics,
             )
             link = json.loads(data)
+            if not legacy and "rendered" not in link:
+                raise RuntimeError("weixinmp_body_not_rendered")
         _event("released", **self.labels, desktop_ms=self.metrics["desktop_ms"])
         with self.timed("discovery", "handoff_ms"):
             self.store.call("handoff", job=self.job, link=link)
         self.phase = "detail"
         _event("handoff", **self.labels, ms=_ms(self.started))
+
+    def _detail(self, state: dict, cache: dict) -> None:
+        key = self.job["id"]
+        try:
+            if key not in cache:
+                with self.timed("detail", "fetch_ms"):
+                    doc = reading_export(state["link"], classify_verification=True)
+                    if doc.get("readingError"):
+                        raise RuntimeError(doc["readingError"])
+                    cache[key] = doc["readingPage"]
+            with self.timed("detail", "parse_ms"):
+                self.store.call("detail", job=self.job, page=cache[key])
+        except RuntimeError as exc:
+            reason = str(exc)
+            if can_retain_text(reason, True):
+                # An incomplete response is not reusable on the next HTTP attempt.
+                cache.pop(key, None)
+            if not state.get("has_text") or not can_retain_text(
+                reason, state.get("last_attempt", False)
+            ):
+                raise
+            with self.timed("detail", "retain_ms"):
+                self.store.call("retain_text", job=self.job, reason=reason)
+        cache.pop(key, None)
 
     def consume(self, cache: dict) -> None:
         """Never call the desktop here, even after a timeout or unresolved article."""
@@ -177,15 +212,7 @@ class Attempt:
                 state = self.store.call("precheck", job=self.job)
             phase = state["phase"]
             if phase == "detail":
-                if self.job["id"] not in cache:
-                    with self.timed("detail", "fetch_ms"):
-                        doc = reading_export(state["link"], classify_verification=True)
-                        if doc.get("readingError"):
-                            raise RuntimeError(doc["readingError"])
-                        cache[self.job["id"]] = doc["readingPage"]
-                with self.timed("detail", "parse_ms"):
-                    self.store.call("detail", job=self.job, page=cache[self.job["id"]])
-                cache.pop(self.job["id"], None)
+                self._detail(state, cache)
                 phase = "ingestion"
             if phase == "ingestion":
                 with self.timed("ingestion", "ingest_ms"):
