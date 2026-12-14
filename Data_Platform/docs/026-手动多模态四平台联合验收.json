@@ -1,0 +1,560 @@
+{
+  "date": "2026-12-14",
+  "timezone": "Asia/Shanghai",
+  "scope": "020-G8",
+  "implementation_commit": "e1c4d5299e410441f8f729ebb1e866a7a924c3ca",
+  "candidate_image": "tang-data-platform-api:020-g8-manual-ff860bcb77",
+  "image_id": "sha256:639482a36d25209c2bb564bcc0db64faa8f6e7f3b1fe36ff63ca4cc98495b293",
+  "release": "manual_preview_only",
+  "quality_gate": "hold",
+  "regression": {
+    "backend": [
+      61,
+      60,
+      88
+    ],
+    "backend_total": 209,
+    "reader": 159,
+    "passed": 159,
+    "failed": 0,
+    "skipped": 0,
+    "latency_test": 1,
+    "p95_ms": {
+      "n": 20,
+      "get": 36.1,
+      "post": 38.1
+    },
+    "timing": [
+      {
+        "seconds": 32,
+        "first_s": 4.705,
+        "rebind_s": 0.028,
+        "read_s": 0.011,
+        "object_reads": 1
+      },
+      {
+        "seconds": 548.4,
+        "first_s": 84.567,
+        "rebind_s": 0.029,
+        "read_s": 0.011,
+        "object_reads": 1
+      }
+    ],
+    "quality": {
+      "ocr": {
+        "state": "local_ocr_removed"
+      },
+      "alignment": {
+        "pairs": 100,
+        "merged": 100,
+        "conflicts": 100
+      },
+      "scenes": {
+        "changes": 12,
+        "hits": 12,
+        "max_error_ms": 400
+      },
+      "asr": {
+        "espeak": {
+          "chars": 22,
+          "edits": 86,
+          "cer": 3.9091
+        },
+        "prompts": {
+          "Dylan": {
+            "chars": 13,
+            "edits": 0,
+            "cer": 0
+          },
+          "Serena": {
+            "chars": 13,
+            "edits": 0,
+            "cer": 0
+          },
+          "Uncle_Fu": {
+            "chars": 13,
+            "edits": 0,
+            "cer": 0
+          },
+          "Vivian": {
+            "chars": 13,
+            "edits": 0,
+            "cer": 0
+          }
+        }
+      }
+    },
+    "raw_log_sha256": "f3ae6a7bfa24c8d9ad34c4b0fdcb6c75a25ddf7050adf874daef69d13b32a19d",
+    "command": "./scripts/check-multimodal.ps1 -Suite All",
+    "backend_groups": [
+      "manual_and_comparison",
+      "api",
+      "media"
+    ],
+    "legacy_enrichment": "pass",
+    "integration_scripts": 8,
+    "reader_cancelled": 0,
+    "reader_includes_worktree_test": "tests/pc/issues-read.test.mjs",
+    "reader_issues_read_ms": 72941.8989,
+    "synthetic_mobile_ms": {
+      "Pixel 7": {
+        "summary": 350,
+        "playback": 727
+      },
+      "iPhone 13": {
+        "summary": 374,
+        "playback": 546
+      }
+    },
+    "latency_case": "tests.check_fusion_d4.Jobs.test_authenticated_http_preview_and_citation",
+    "latency_includes_inference": false
+  },
+  "offline_versions": [
+    {
+      "sample": "faf33966",
+      "version": 1,
+      "body": 10387,
+      "old_summary": 251,
+      "counts": {
+        "runs": 2,
+        "voices": 9,
+        "transcripts": 0,
+        "manifests": 0,
+        "jobs": 0
+      },
+      "cloud_calls": 0,
+      "layout": "text",
+      "pages": 0,
+      "units": {
+        "paragraph": 269
+      },
+      "planned": [
+        "summary"
+      ],
+      "reused": 0,
+      "gaps": 0,
+      "offline": {
+        "summary_chars": 32,
+        "dropped": 10,
+        "chunks": 1,
+        "claims": 1,
+        "sources": 1,
+        "cited": {
+          "paragraph": 1
+        },
+        "state": "partial"
+      },
+      "state": "verified"
+    },
+    {
+      "sample": "981a3072",
+      "version": 1,
+      "body": 4693,
+      "old_summary": 210,
+      "counts": {
+        "runs": 1,
+        "voices": 0,
+        "transcripts": 15,
+        "manifests": 0,
+        "jobs": 0
+      },
+      "cloud_calls": 0,
+      "layout": "original",
+      "pages": 15,
+      "units": {
+        "paragraph": 95
+      },
+      "planned": [
+        "summary"
+      ],
+      "reused": 0,
+      "gaps": 15,
+      "offline": {
+        "summary_chars": 45,
+        "dropped": 3,
+        "chunks": 1,
+        "claims": 1,
+        "sources": 1,
+        "cited": {
+          "paragraph": 1
+        },
+        "state": "partial"
+      },
+      "state": "verified"
+    },
+    {
+      "sample": "faf45c42",
+      "version": 3,
+      "body": 18301,
+      "old_summary": 229,
+      "counts": {
+        "runs": 1,
+        "voices": 0,
+        "transcripts": 3,
+        "manifests": 0,
+        "jobs": 0
+      },
+      "cloud_calls": 0,
+      "layout": "original",
+      "pages": 3,
+      "units": {
+        "paragraph": 360
+      },
+      "planned": [
+        "extract",
+        "extract",
+        "summary"
+      ],
+      "reused": 0,
+      "gaps": 3,
+      "offline": {
+        "summary_chars": 25,
+        "dropped": 8,
+        "chunks": 2,
+        "claims": 1,
+        "sources": 1,
+        "cited": {
+          "paragraph": 1
+        },
+        "state": "partial"
+      },
+      "state": "verified"
+    },
+    {
+      "sample": "7b8a193b",
+      "version": 1,
+      "body": 4683,
+      "old_summary": 223,
+      "counts": {
+        "runs": 2,
+        "voices": 0,
+        "transcripts": 11,
+        "manifests": 0,
+        "jobs": 0
+      },
+      "cloud_calls": 0,
+      "verified_page": 9,
+      "display_page": 4,
+      "layout": "grouped",
+      "pages": 11,
+      "units": {
+        "paragraph": 67
+      },
+      "planned": [
+        "image",
+        "summary"
+      ],
+      "reused": 0,
+      "gaps": 11,
+      "offline": {
+        "summary_chars": 26,
+        "dropped": 2,
+        "chunks": 1,
+        "claims": 1,
+        "sources": 1,
+        "cited": {
+          "paragraph": 1
+        },
+        "state": "partial"
+      },
+      "state": "verified"
+    },
+    {
+      "sample": "3ac75d9a",
+      "version": 1,
+      "body": 0,
+      "old_summary": 271,
+      "counts": {
+        "runs": 2,
+        "voices": 13,
+        "transcripts": 20,
+        "manifests": 0,
+        "jobs": 0
+      },
+      "cloud_calls": 0,
+      "verified_page": 9,
+      "display_page": 9,
+      "layout": "gallery",
+      "pages": 20,
+      "units": {},
+      "planned": [
+        "image",
+        "summary"
+      ],
+      "reused": 0,
+      "gaps": 20,
+      "state": "verified"
+    },
+    {
+      "sample": "ba0699a5",
+      "version": 1,
+      "body": 413,
+      "old_summary": 0,
+      "counts": {
+        "runs": 0,
+        "voices": 0,
+        "transcripts": 0,
+        "manifests": 0,
+        "jobs": 0
+      },
+      "cloud_calls": 0,
+      "state": "denied",
+      "http": 403,
+      "media_reads": 0
+    },
+    {
+      "sample": "d5d61ab4",
+      "version": 2,
+      "body": 365,
+      "old_summary": 0,
+      "counts": {
+        "runs": 0,
+        "voices": 0,
+        "transcripts": 0,
+        "manifests": 0,
+        "jobs": 0
+      },
+      "cloud_calls": 0,
+      "state": "denied",
+      "http": 403,
+      "media_reads": 0
+    },
+    {
+      "sample": "d844a85f",
+      "version": 1,
+      "body": 519,
+      "old_summary": 190,
+      "counts": {
+        "runs": 2,
+        "voices": 4,
+        "transcripts": 1,
+        "manifests": 0,
+        "jobs": 0
+      },
+      "cloud_calls": 0,
+      "layout": "grouped",
+      "pages": 0,
+      "units": {
+        "paragraph": 1,
+        "screen_text": 11,
+        "speech": 12
+      },
+      "planned": [
+        "summary"
+      ],
+      "reused": 1,
+      "gaps": 1,
+      "archived": {
+        "frame": {
+          "kind": "frame",
+          "archived": 12,
+          "nonempty": 11,
+          "first_blank_ms": 39000
+        },
+        "speech": {
+          "kind": "speech",
+          "archived": 12,
+          "nonempty": 12,
+          "first_blank_ms": null
+        }
+      },
+      "video": {
+        "origin": "legacy",
+        "last_speech_ms": 548617,
+        "last_visual_ms": 41000,
+        "duration_known": false
+      },
+      "offline": {
+        "summary_chars": 276,
+        "dropped": 9,
+        "chunks": 1,
+        "claims": 3,
+        "sources": 3,
+        "cited": {
+          "paragraph": 1,
+          "screen_text": 1,
+          "speech": 1
+        },
+        "state": "partial"
+      },
+      "state": "verified"
+    }
+  ],
+  "live_check": {
+    "model": "deepseek-flash",
+    "source": "explicit_one_version_readonly",
+    "attempts": 3,
+    "images": 2,
+    "videos": 0,
+    "background": 0,
+    "retries": 0,
+    "price_source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+    "price_per_million_cny": {
+      "off_peak": {
+        "input": 1,
+        "cache_hit": 0.02,
+        "output": 4
+      },
+      "peak": {
+        "input": 2,
+        "cache_hit": 0.04,
+        "output": 8
+      }
+    },
+    "invoice_confirmed": false,
+    "coverage": {
+      "sample": "3ac75d9a",
+      "selected": [
+        9
+      ],
+      "total": 20,
+      "summary_input": "page_evidence_only"
+    }
+  },
+  "live_calls": [
+    {
+      "sample": "3ac75d9a",
+      "step": "image",
+      "submitted": "2026-12-14T18:43:29+08:00",
+      "ms": 1202,
+      "estimated_cny": "0.004958",
+      "prompt_tokens": 1315,
+      "completion_tokens": 291,
+      "prompt_cache_hit_tokens": 0,
+      "off_peak_cny": "0.00247900"
+    },
+    {
+      "sample": "3ac75d9a",
+      "step": "summary",
+      "submitted": "2026-12-14T18:43:30+08:00",
+      "ms": 566,
+      "estimated_cny": "0.002638",
+      "prompt_tokens": 771,
+      "completion_tokens": 137,
+      "prompt_cache_hit_tokens": 0,
+      "off_peak_cny": "0.00131900"
+    },
+    {
+      "sample": "7b8a193b",
+      "step": "image",
+      "submitted": "2026-12-14T18:43:38+08:00",
+      "ms": 1529,
+      "estimated_cny": "0.005690",
+      "prompt_tokens": 693,
+      "completion_tokens": 538,
+      "prompt_cache_hit_tokens": 0,
+      "off_peak_cny": "0.00284500"
+    }
+  ],
+  "image_review": {
+    "3ac75d9a": {
+      "sample": "3ac75d9a",
+      "page": 9,
+      "material": "evidence",
+      "tiles": 1,
+      "rows": 8,
+      "kind": {
+        "paragraph": 7,
+        "formula": 1
+      },
+      "uncertain": 0,
+      "comparison": {
+        "reference_chars": 238,
+        "actual_chars": 238,
+        "edits": 0,
+        "power_exact": true,
+        "sum_exact": true
+      }
+    },
+    "7b8a193b": {
+      "sample": "7b8a193b",
+      "page": 9,
+      "material": "evidence",
+      "tiles": 1,
+      "rows": 11,
+      "kind": {
+        "table_row": 11
+      },
+      "uncertain": 0,
+      "comparison": {
+        "exact": 66,
+        "count": 66,
+        "headers_exact": 6,
+        "companies_exact": 10,
+        "financial_exact": 50,
+        "unknown_preserved": 2,
+        "row_widths": [
+          6,
+          6,
+          6,
+          6,
+          6,
+          6,
+          6,
+          6,
+          6,
+          6,
+          6
+        ],
+        "mismatch_indices": []
+      }
+    }
+  },
+  "synthesis": [
+    {
+      "summary_chars": 180,
+      "dropped": 0,
+      "chunks": 1,
+      "claims": 7,
+      "sources": 7,
+      "cited": {
+        "image": 7
+      },
+      "state": "partial"
+    }
+  ],
+  "priced_cny": "0.006643",
+  "upper_cny": "0.013286",
+  "postflight": {
+    "default": "deepseek-flash",
+    "catalog": 12,
+    "providers": {
+      "deepseek": 2,
+      "glm": 4,
+      "moonshot": 3,
+      "minimax": 3
+    },
+    "manual_routes": 8,
+    "image": [
+      "deepseek-flash"
+    ],
+    "video": [
+      "glm-5.3-flash"
+    ],
+    "pinned": 5,
+    "paid": false,
+    "auto": false,
+    "mode": "manual_allowlist",
+    "video_out": false,
+    "questions": false,
+    "preview_voice": "local_qwen",
+    "bot": "off",
+    "implicit": false,
+    "local_ocr": false,
+    "limits": [
+      "0",
+      "0"
+    ],
+    "verified_gate": "manual_cloud_disabled",
+    "member_checks": {
+      "4181": 12,
+      "4182": 12
+    },
+    "enqueue_summary_trigger": "D",
+    "manual_v1_tasks": 0,
+    "manual_provider_usage_rows": 0,
+    "processing_runs_last_3h": 0,
+    "writeback": false,
+    "extra_video_storage": false
+  }
+}
