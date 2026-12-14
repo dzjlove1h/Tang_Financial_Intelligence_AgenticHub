@@ -209,8 +209,17 @@ def _wechat(value: str) -> dict:
     )
 
 
-def browser_locator(platform: str, value: str) -> str | None:
+def browser_locator(platform: str, value: str, *, nickname: bool = False) -> str | None:
     """Normalize an eligible public browser target. Raise Unavailable for invalid hosts."""
+    if platform == "x":
+        term = value.strip()
+        if not nickname and (
+            LINK.search(value) or term.startswith("@") or x_direct.HANDLE.fullmatch(term)
+        ):
+            return None
+        if not term.isprintable() or not 1 <= len(term) <= 64 or re.search(r"[/\\?#=&:%@]", term):
+            raise Unavailable("invalid_search_term")
+        return "x-search:" + term
     if platform == "xiaohongshu" and not LINK.search(value):
         term = value.removeprefix("@").strip()
         if re.fullmatch(red.NATIVE_ID, term):

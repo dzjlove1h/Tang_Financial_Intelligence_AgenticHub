@@ -83,6 +83,14 @@ def _douyin(page, url):
 def resolve(job: dict) -> dict:
     """Return public identity fields or a safe reason. Never open an interactive window."""
     try:
+        if job["platform"] == "x":
+            from scripts.x_session import search_accounts as x_search
+
+            if not job.get("use_session") or not job["url"].startswith("x-search:"):
+                raise ValueError("browser_reader_not_configured")
+            return dict(
+                state="ok", items=x_search(job["member"], job["url"].removeprefix("x-search:"))
+            )
         if job["platform"] == "xiaohongshu":
             from scripts.xiaohongshu_session import resolve_profile, search_accounts
 

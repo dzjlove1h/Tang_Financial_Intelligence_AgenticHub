@@ -34,12 +34,14 @@ class Input(BaseModel):
 class Resolve(Input):
     platform: Platform
     input: str = Field(min_length=1, max_length=2048)
+    candidate_id: UUID | None = None
 
 
 class Search(Input):
     platform: Platform
     query: str = Field(min_length=1, max_length=2048)
     mode: Literal["local", "external", "all"] = "all"
+    match: Literal["auto", "nickname"] = "auto"
     limit: int = Field(ge=1, le=50, default=20)
     cursor: UUID | None = None
 
@@ -84,6 +86,9 @@ def _settings(db, actor, platform):
 def capabilities(platform: Platform, actor: CurrentActor) -> dict:
     """Return the actual platform policy without exposing credentials."""
     xhs = platform == "xiaohongshu" and browser_lookups.authorized(actor)
+    x_people = platform == "x" and browser_lookups.session_enabled(
+        platform, f"{actor.org_id}/{actor.user_id}"
+    )
     with database() as db:
         return {
             "platform": platform,
@@ -91,9 +96,11 @@ def capabilities(platform: Platform, actor: CurrentActor) -> dict:
             "supports_schedule": platform != "douyin",
             "local_session_configured": xhs
             or browser_lookups.session_enabled(platform, f"{actor.org_id}/{actor.user_id}"),
-            "external_keyword_search": xhs,
+            "external_keyword_search": xhs or x_people,
             "external_input": "keyword_handle_id_or_link"
             if xhs
+            else "keyword_handle_or_link"
+            if x_people
             else "handle_or_link"
             if platform == "x"
             else "exact_cached_name_or_article"
@@ -181,7 +188,7 @@ def _get(db, actor, candidate_id):
     return row
 
 
-def _external(actor, platform, value):
+def _external(actor, platform, value, *, nickname=False, expected=None):
     if platform == "wechat" and not LINK.search(value):
         cached, state = wechat_lookups.request_profile(actor, value)
         if not cached:
@@ -189,13 +196,27 @@ def _external(actor, platform, value):
         with database() as db:
             return [_decorate(db, actor, cached)], "ok"
     try:
-        if browser_lookups.authorized(actor) and (url := browser_locator(platform, value)):
+        if nickname and (
+            platform != "x"
+            or not browser_lookups.session_enabled("x", f"{actor.org_id}/{actor.user_id}")
+        ):
+            return [], "browser_reader_not_configured"
+        if browser_lookups.authorized(actor) and (
+            url := browser_locator(platform, value, nickname=nickname)
+        ):
             rows, state = browser_lookups.request_profiles(actor, platform, url)
             if not rows:
                 return [], state
             with database() as db:
                 return [_decorate(db, actor, row) for row in rows], "ok"
         profile = lookup(platform, value)
+        if expected is not None:
+            if (
+                profile["external_account_id"] != expected["external_account_id"]
+                or profile["handle"].casefold() != expected["handle"].casefold()
+            ):
+                return [], "author_mismatch"
+            profile.update(reader="local_browser", session_bound=True)
     except Unavailable as error:
         return [], str(error)
     with database() as db:
@@ -211,7 +232,18 @@ def _external(actor, platform, value):
 @router.post("/accounts/resolve")
 def resolve(item: Resolve, actor: CurrentActor) -> dict:
     """Resolve a public locator. Return a diagnostic instead of a fabricated account."""
-    items, state = _external(actor, item.platform, item.input)
+    expected = None
+    if item.candidate_id:
+        with database() as db:
+            expected = _get(db, actor, item.candidate_id)["profile"]
+        if (
+            item.platform != "x"
+            or expected["platform"] != "x"
+            or expected.get("evidence_kind") != "user_search"
+            or item.input != expected["home_url"]
+        ):
+            raise HTTPException(409, "identity_conflict")
+    items, state = _external(actor, item.platform, item.input, expected=expected)
     return {"items": items, "external_status": state, "next_cursor": None}
 
 
@@ -220,7 +252,9 @@ def search(item: Search, actor: CurrentActor) -> dict:
     """Find visible subscriptions and independently query supported external locators."""
     items, state = [], "not_requested"
     if not item.cursor and item.mode != "local":
-        items, state = _external(actor, item.platform, item.query)
+        items, state = _external(
+            actor, item.platform, item.query, nickname=item.match == "nickname"
+        )
         items = items[: item.limit]
     local = []
     if item.mode != "external":

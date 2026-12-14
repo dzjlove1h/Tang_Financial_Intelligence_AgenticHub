@@ -37,6 +37,7 @@ FAILURES = {
     "network_error",
     "no_matching_users",
     "search_unconfirmed",
+    "invalid_search_term",
     "missing_profile_note_link",
 }
 
@@ -82,6 +83,8 @@ def request_profiles(actor: Actor, platform: str, url: str) -> tuple[list[dict],
     if not authorized(actor):
         return [], "browser_reader_not_configured"
     scope = _scope()
+    if platform == "x" and not session_enabled("x", "/".join(scope)):
+        return [], "browser_reader_not_configured"
     with _mailbox(scope) as queue:
         row = queue.execute(
             "SELECT * FROM requests WHERE url=? AND platform=?", (url, platform)
@@ -126,6 +129,21 @@ def _profile(request, reply):
         followers_count=reply.get("followers") if type(reply.get("followers")) is int else None,
         reader="local_browser",
     )
+    if platform == "x" and request["url"].startswith("x-search:"):
+        handle = p["handle"] or ""
+        if not re.fullmatch("[1-9][0-9]{0,19}", uid) or not re.fullmatch(
+            "[a-zA-Z0-9_]{1,15}", handle
+        ):
+            raise Unavailable("author_identity_unverified")
+        avatar = reply.get("avatar") or ""
+        if re.fullmatch(r"https://pbs\.twimg\.com/profile_images/[A-Za-z0-9_./-]{1,360}", avatar):
+            p["avatar_url"] = avatar
+        return dict(
+            **p,
+            home_url="https://x.com/" + handle,
+            evidence_kind="user_search",
+            reason_code="profile_check_required",
+        )
     if platform == "douyin" and re.fullmatch(SEC, uid):
         home = "https://www.douyin.com/user/" + uid
         if request["url"] == home:
@@ -185,7 +203,11 @@ def _finish(queue, scope, reply):
     candidate = None
     if code == "ok":
         try:
-            search = req["platform"] == "xiaohongshu" and req["url"].startswith("xhs-search:")
+            if req["platform"] == "x" and not session_enabled("x", "/".join(scope)):
+                raise Unavailable("browser_reader_not_configured")
+            search = (
+                req["platform"] == "xiaohongshu" and req["url"].startswith("xhs-search:")
+            ) or (req["platform"] == "x" and req["url"].startswith("x-search:"))
             items = reply.get("items") if search else [reply]
             if not isinstance(items, list) or not 1 <= len(items) <= 10:
                 raise Unavailable("search_unconfirmed")
@@ -223,7 +245,7 @@ def main() -> None:
     parser.add_argument("action", choices=("claim", "finish"))
     action = parser.parse_args().action
     scope = _scope()
-    reply = json.loads(sys.stdin.buffer.read(16384)) if action == "finish" else None
+    reply = json.loads(sys.stdin.buffer.read(65536)) if action == "finish" else None
     with _mailbox(scope) as queue:
         if action == "claim":
             row = queue.execute("""UPDATE requests SET state='reading' WHERE id=(
@@ -231,8 +253,8 @@ def main() -> None:
                 RETURNING id,platform,url""").fetchone()
             member = "/".join(scope)
             job = dict(row, member=member) if row else None
-            if job and job["platform"] == "douyin":
-                job["use_session"] = session_enabled("douyin", member)
+            if job and job["platform"] in ("x", "douyin"):
+                job["use_session"] = session_enabled(job["platform"], member)
             print(json.dumps(job))
         else:
             _finish(queue, scope, reply)

@@ -16,6 +16,31 @@ NOTE = "69f80c0100000000380353f0"
 
 
 class FollowAdapterTests(unittest.TestCase):
+    def test_x_people_preserves_exact_handle_and_limits_accepted_candidates(self):
+        for locator in ("Sonders", "@Sonders", "https://x.com/Sonders"):
+            self.assertIsNone(adapter.browser_locator("x", locator))
+        self.assertEqual(adapter.browser_locator("x", "Finance Team"), "x-search:Finance Team")
+        self.assertEqual(adapter.browser_locator("x", "Finance", nickname=True), "x-search:Finance")
+        for invalid in ("A" * 65, "https://example.org/", "from:Alice", "@alice"):
+            with self.assertRaises(adapter.Unavailable):
+                adapter.browser_locator("x", invalid, nickname=True)
+        request = dict(platform="x", url="x-search:Finance")
+        row = dict(
+            uid="123",
+            handle="Fin",
+            name="Finance",
+            avatar="https://example.org/avatar",
+            cookie="ignored",
+        )
+        candidate = browser_lookups._profile(request, row)
+        self.assertEqual(candidate["home_url"], "https://x.com/Fin")
+        self.assertEqual(candidate["reason_code"], "profile_check_required")
+        self.assertNotIn("cookie", candidate)
+        self.assertNotIn("avatar_url", candidate)
+        for invalid in (dict(row, uid="foo"), dict(row, handle="../../home")):
+            with self.assertRaises(adapter.Unavailable):
+                browser_lookups._profile(request, invalid)
+
     def test_author_binding_rejects_substituted_handles_and_profiles(self):
         x = dict(
             platform="x",

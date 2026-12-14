@@ -81,9 +81,19 @@
     b.onclick = run(b,fn);
     return b;
   }
-  let selectedNetwork = 0;
+  let selectedNetwork = 0, searchKind = "auto";
+  const peopleButton = button("按昵称查找",async()=>{
+    if (platform!=="x" || !input.reportValidity() || !input.value.trim()) return;
+    reset();
+    searchKind = "nickname";
+    await list();
+  });
+  peopleButton.hidden = true;
+  form.querySelector(".query-line").append(peopleButton);
   async function selectNetwork(p) {
     const selected = ++selectedNetwork;
+    searchKind = "auto";
+    peopleButton.hidden = true;
     platform = p;
     reset();
     for (const b of $("networks").children) b.setAttribute("aria-pressed",b.value===p);
@@ -96,6 +106,11 @@
     if (p==="x" || p==="douyin") {
       const access = await service("account-capabilities?platform="+p).catch(()=>null);
       if (selected!==selectedNetwork || !access) return;
+      if (p==="x" && access.external_keyword_search) {
+        peopleButton.hidden = false;
+        input.placeholder = "博主昵称、关键词、@账号、主页或推文链接";
+        $("entry-help").textContent="输入昵称或关键词可查找 X 用户。纯英文用户名用搜索，英文关键词用“按昵称查找”。选择后核对原站作者 ID。";
+      }
       if (!access.local_session_configured) {
         if (p==="douyin") $("entry-help").textContent+=" 公开链接可免登录试读，遇到验证即停止。";
         return;
@@ -125,13 +140,15 @@
   }
   form.onsubmit = run(form.querySelector(".query-line button"),async()=>{
     reset();
+    searchKind = "auto";
     if (input.value.trim()) await list();
   });
   async function list(cursor,polls=0) {
     const rev = revision;
     message.textContent = view==="search" ? "正在核对本地来源与原站身份…" : "正在读取关注…";
     const data = view==="search"
-      ? await service("accounts/search","POST",{platform,query:input.value.trim(),cursor,limit:10})
+      ? await service("accounts/search","POST",{platform,query:input.value.trim(),cursor,limit:10,
+        ...(platform==="x" && searchKind==="nickname"?{match:"nickname"}:{})})
       : await service("follows?state="+view+"&limit=10"+(cursor?"&cursor="+cursor:""));
     if (rev!==revision) return;
     const state = data.external_status;
@@ -161,9 +178,10 @@
   }
   async function checkedProfile(item,rev) {
     if (item.evidence_kind !== "user_search") return item;
-    message.textContent="正在核对所选账号的主页、资料和笔记作者…";
+    message.textContent="正在核对所选账号的主页与作者 ID…";
     for (let i=0; i<32 && rev===revision; i++) {
-      const result=await service("accounts/resolve","POST",{platform:"xiaohongshu",input:item.home_url});
+      const result=await service("accounts/resolve","POST",{platform:item.platform,input:item.home_url,
+        ...(item.platform==="x"?{candidate_id:item.candidate_id}:{})});
       if (rev!==revision) return null;
       if (result.external_status==="browser_lookup_pending") {
         await new Promise(resolve=>setTimeout(resolve,2500));
@@ -234,8 +252,9 @@
   function confirm(p) {
     panel.hidden = false;
     panel.replaceChildren(element("h3","关注 "+p.display_name),meta("个人关注",p.external_account_id));
-    if (p.platform==="xiaohongshu") {
-      panel.append(meta(p.handle?"小红书号 "+p.handle:"",p.followers_count!=null ? p.followers_count.toLocaleString("zh-CN")+" 位粉丝":"",
+    if (p.platform==="xiaohongshu" || p.platform==="x") {
+      panel.append(meta(p.handle?(p.platform==="x"?"@":"小红书号 ")+p.handle:"",p.verification===true?"已认证":"",
+        p.followers_count!=null ? p.followers_count.toLocaleString("zh-CN")+" 位粉丝":"",
         p.latest_published_at?"最近发布 "+stamp(p.latest_published_at):""));
       if (p.bio) panel.append(meta(p.bio));
     }

@@ -27,6 +27,50 @@ OTHER = f"{uuid4()}/{uuid4()}"
 
 
 class RenderedSessionTests(unittest.TestCase):
+    def test_people_uses_selected_search_and_never_sidebar_recommendations(self):
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            try:
+                real = browser.new_page()
+                real.route("**/*", lambda route: route.abort())
+                origin = "https://x.com/search?q=Finance+Team&f=user"
+                page = SimpleNamespace(
+                    url=origin,
+                    title=real.title,
+                    locator=real.locator,
+                    goto=MagicMock(return_value=SimpleNamespace(status=200)),
+                )
+                real.set_content(f'''<base href="https://x.com/"><main>
+                   <aside><div data-testid="UserCell">Other<br><a href="/Outside">@Outside</a>
+                   <button data-testid="999-follow">Follow</button></div></aside>
+                   <div data-testid="primaryColumn">
+                   <input data-testid="SearchBox_Search_Input" value="Finance Team">
+                   <a role="tab" aria-selected="true" href="{origin}">People</a>
+                   <div data-testid="UserCell">Finance Team<br><a href="/Fin">@Fin</a><br>
+                   <button data-testid="123-follow">Follow</button><br>Research</div>
+                   </div></main>''')
+                with patch.object(x_session, "reader_page") as read:
+                    read.return_value.__enter__.return_value = page
+                    result = x_session.search_accounts(MEMBER, "Finance Team")
+                    self.assertEqual([r["uid"] for r in result], ["123"])
+                    self.assertEqual(result[0]["bio"], "Research")
+                    real.locator("input").fill("different query")
+                    with self.assertRaisesRegex(session.SessionError, "search_unconfirmed"):
+                        x_session.search_accounts(MEMBER, "Finance Team")
+                self.assertEqual(real.url, "about:blank")
+            finally:
+                browser.close()
+
+    def test_people_deduplicates_and_rejects_conflicting_ids(self):
+        item = dict(handle="Fin", uid="123", path="/fin", name="Finance")
+        self.assertEqual(len(x_session._people([item, item])), 1)
+        for conflict in (dict(item, uid="124"), dict(item, path="/Other", handle="Other")):
+            with self.assertRaisesRegex(session.SessionError, "author_mismatch"):
+                x_session._people([item, conflict])
+        for bad in (dict(item, uid=""), dict(item, path="/someone"), dict(item, path=None)):
+            with self.assertRaisesRegex(session.SessionError, "search_unconfirmed"):
+                x_session._people([bad])
+
     def test_offline_rendered_navigation_and_visible_tweet(self):
         # The browser stays on about:blank. Supply a synthetic origin to the assertions only.
         with sync_playwright() as pw:
