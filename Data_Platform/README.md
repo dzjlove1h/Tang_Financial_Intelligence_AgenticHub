@@ -107,6 +107,20 @@
 
 ## 本地启动
 
+### Windows 主机 API
+
+当前本机采用[010 主机直连](docs/010-本地基础验收.md#主机直连)。已有数据库、对象存储和 Python 环境时，从 Data_Platform 目录用 PowerShell 7.4 运行以下命令。主 API 使用 Windows Python，仅监听 127.0.0.1，不需要转发容器。已运行时无需重复启动。
+
+```powershell
+docker compose -f compose.yaml -f compose.host.yaml up -d --no-deps --wait db objects
+./scripts/start-local-api.ps1
+Invoke-RestMethod -NoProxy http://127.0.0.1:18761/health
+```
+
+主机模式的存储维护命令保留两个 `-f` 参数，避免仅使用基础配置重建时丢失直连端口。参见[连接池配置及启动依赖](docs/010-本地基础验收.md#主机直连)和[稳定性验收](docs/026-本地验收与联调清单.md#010-主机直连与接口稳定性)。
+
+### 容器环境验收
+
 从 Data_Platform 目录执行以下 PowerShell 命令。初次启动需要 Docker、Compose 及可访问的镜像和 Python 包源。
 
 ```powershell

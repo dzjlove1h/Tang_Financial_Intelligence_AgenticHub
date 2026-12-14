@@ -194,7 +194,7 @@ def install_session_controls(app: FastAPI) -> None:
     async def session_controls(request: Request, call_next):
         try:
             response = await call_next(request)
-        except psycopg2.OperationalError:
+        except (psycopg2.OperationalError, psycopg2.InterfaceError):
             from .http_errors import error_response
 
             return error_response(503, "Service unavailable", "Service unavailable")
