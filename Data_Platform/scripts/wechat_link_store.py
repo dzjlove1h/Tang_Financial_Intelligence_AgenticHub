@@ -23,7 +23,7 @@ from scripts.persist_wechat_history import (
 from scripts.persist_weixinmp import describe
 from scripts.wechat_article_detail import verified_detail
 from scripts.wechat_identity import bind, resolve
-from scripts.weixinmp_adapter import observation
+from scripts.weixinmp_adapter import can_retain_text, observation
 
 V1 = "weixinmp_v1"
 
@@ -200,9 +200,15 @@ def precheck(job: dict) -> dict:
             # A temporarily stale card must not advance the last successful sync.
             cur.execute(
                 """SELECT 1 FROM data.contents WHERE source_id=%s AND status='active'
-                       AND published_at >= ((%s::date + 1)::timestamp AT TIME ZONE 'Asia/Shanghai')
+                       AND published_at >= coalesce(
+                           date_trunc('minute', %s::timestamptz) + interval '1 minute',
+                           (%s::date + 1)::timestamp AT TIME ZONE 'Asia/Shanghai')
                        AND published_at<=now() LIMIT 1""",
-                (job["source_id"], link["publishedAt"]),
+                (
+                    job["source_id"],
+                    article["published_at"] if row["pending"] else None,
+                    link["publishedAt"],
+                ),
             )
             if cur.fetchone():
                 raise ValueError("weixinmp_latest_unconfirmed")
@@ -261,13 +267,17 @@ def parse_page(job: dict, page: str) -> None:
             raise ValueError("article_publication_mismatch")
         if article["public_text"] and not parsed["public_text"]:
             raise ValueError("article_body_missing")
+        if "detail_error" in row["link"]:
+            # A manual retry can enrich a previously text-only archive.
+            cur.execute(
+                "UPDATE data.wechat_link_jobs SET link=link-'detail_error' WHERE job_id=%s",
+                (job["id"],),
+            )
         _checkpoint(cur, job, "ingestion", parsed)
 
 
 def retain_text(job: dict, reason: str) -> None:
     """Keep a verified desktop body on unavailable media. Reject identity and policy errors."""
-    from scripts.weixinmp_adapter import can_retain_text
-
     with database() as cur:
         row = _locked(cur, job)
         if not row or row["phase"] != "detail" or not can_retain_text(reason, row["last_attempt"]):

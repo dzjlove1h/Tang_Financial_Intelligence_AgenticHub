@@ -10,12 +10,10 @@ def _plain(value: str) -> str:
     return "".join(c for c in normalize("NFKC", value or "").casefold() if c.isalnum())
 
 
-def _same_slot(a: dict, b: dict) -> bool:
+def _same_minute_variants(a: dict, b: dict) -> bool:
     return (
         a["source_id"] == b["source_id"]
         and (":" in a["external_content_id"]) != (":" in b["external_content_id"])
-        and bool(_plain(a["title"]))
-        and _plain(a["title"]) == _plain(b["title"])
         and a["published_at"] is not None
         and b["published_at"] is not None
         and a["published_at"].replace(second=0, microsecond=0)
@@ -23,10 +21,39 @@ def _same_slot(a: dict, b: dict) -> bool:
     )
 
 
+def _same_title(a: dict, b: dict) -> bool:
+    title = _plain(a["title"])
+    return bool(title) and title == _plain(b["title"])
+
+
+def _possible_revision(a: dict, b: dict) -> bool:
+    """Hold a likely retitle for review. Similarity never authorizes an alias."""
+    if not _same_minute_variants(a, b):
+        return False
+    if _same_title(a, b):
+        return True
+    left, right = _plain(a["body_text"]), _plain(b["body_text"])
+    if min(len(left), len(right)) < 256 or min(len(left), len(right)) < 0.85 * max(
+        len(left), len(right)
+    ):
+        return False
+
+    # Bound the memory used for comparing very long documents. Eight-character
+    # shingles survive small edits and insertions, unlike positional comparisons.
+    def shingles(text: str) -> set[str]:
+        samples = (text,) if len(text) <= 8192 else (text[:4096], text[-4096:])
+        return {part[i : i + 8] for part in samples for i in range(len(part) - 7)}
+
+    x, y = shingles(left), shingles(right)
+    return len(x & y) >= 0.85 * len(x | y)
+
+
 def equivalent(a: dict, b: dict) -> bool:
     """Match long to short only with independent source, title, minute and body evidence."""
+    if not _same_minute_variants(a, b) or not _same_title(a, b):
+        return False
     body = _plain(a["body_text"])
-    return _same_slot(a, b) and len(body) >= 80 and body == _plain(b["body_text"])
+    return len(body) >= 80 and body == _plain(b["body_text"])
 
 
 def resolve(
@@ -88,7 +115,17 @@ def resolve(
         raise ValueError("ambiguous_article_identity")
     if matches and (matches[0]["layout"] or not exact):
         return matches[0]
-    if reject_collision and exact is None and any(_same_slot(evidence, r) for r in rows):
+    if (
+        reject_collision
+        and exact is None
+        and any(
+            r["status"] == "active"
+            and not r["body_erased_at"]
+            and r["visible"]
+            and _possible_revision(evidence, r)
+            for r in rows
+        )
+    ):
         # Same-minute lookalikes must not create a second record or overwrite old media.
         raise ValueError("ambiguous_article_identity")
     return exact

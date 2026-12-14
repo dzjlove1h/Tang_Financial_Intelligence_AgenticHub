@@ -59,6 +59,7 @@ BACKGROUND_FAILURES = (
     "weixinmp_title_mismatch",
     "weixinmp_no_article",
     "weixinmp_search_limited",
+    "weixinmp_search_stale",
     "weixinmp_no_exact_account",
     "weixinmp_card_changed",
     "weixinmp_body_not_rendered",

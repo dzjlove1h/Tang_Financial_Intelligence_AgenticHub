@@ -6,8 +6,10 @@
 
 import ctypes
 import json
+import re
 import sys
 import time
+from datetime import date, timedelta
 from importlib import import_module
 from urllib.parse import parse_qsl, urlsplit
 
@@ -100,6 +102,8 @@ class SerialReader(v1.WeixinAutomation):
                 cards.append((item, label))
         return cards
 
+    _card_day = staticmethod(v1.published_day)
+
     def newest_card(self, profile, article_title: str | None = None) -> tuple | None:
         """Keep the newest dated, enabled card using cached values from the same snapshot."""
         kind = self.element.ControlTypeProperty
@@ -112,7 +116,7 @@ class SerialReader(v1.WeixinAutomation):
             row = item.Cached
             label = (row.Name or "").strip()
             if row.ControlType == self.types.Text:
-                day = v1.published_day(label) or day
+                day = self._card_day(label) or day
             elif day and row.IsEnabled and label and label not in ("更多", "查看更多", "查看全部"):
                 if wanted is not None and v1.normalized_text(v1.card_title(label)) != wanted:
                     continue
@@ -217,7 +221,33 @@ class LinkReader(SerialReader):
 class RenderedReader(LinkReader):
     """Capture the verified article in the same owned tab before V1 releases it."""
 
+    @staticmethod
+    def _card_day(label: str, today: date | None = None) -> date | None:
+        # Recent entries have no numeric date. The article's publication minute must
+        # still agree with this calendar day before the worker accepts the handoff.
+        match = re.fullmatch(r"(?:星期|周)([一二三四五六日天])(?:\s+\d{1,2}:\d{2})?", label)
+        if not match:
+            return v1.published_day(label)
+        day = today or date.today()
+        weekday = "一二三四五六日".index(match[1].replace("天", "日"))
+        return day - timedelta(days=(day.weekday() - weekday) % 7)
+
+    @staticmethod
+    def _names(cards: list) -> frozenset[str]:
+        # Compare only public account names. Descriptions and update times can change.
+        return frozenset(
+            v1.normalized_text(v1.ACCOUNT_DESCRIPTION.split(label, maxsplit=1)[0]).casefold()
+            for _, label in cards
+        )
+
+    def submit_search(self, handle, window, field, query: str) -> None:
+        """Remember the previous results before V1 submits a new search. Propagate UI failures."""
+        old = self.find_page(window, v1.SEARCH_PAGE, type="51")
+        self._before = self._names(self.account_cards(old)) if old is not None else frozenset()
+        super().submit_search(handle, window, field, query)
+
     def _search_cards(self, query: str) -> tuple:
+        self._before = frozenset()
         handle, cards = super()._search_cards(query)
         prefix = query.casefold()
         if any(
@@ -227,15 +257,23 @@ class RenderedReader(LinkReader):
             return handle, cards
 
         # A new search URL can precede the replacement of the previous result list.
+        observed = self._names(cards)
+
         def refreshed():
+            nonlocal observed
             window = self.root(handle)
             for kind in ("51", "0"):
                 page = self.find_page(window, v1.SEARCH_PAGE, type=kind, query=query)
                 if page is None:
                     continue
-                matches = self.matching_account_cards(page, query)
-                if matches:
-                    return matches
+                current = self.account_cards(page)
+                if any(
+                    label.casefold() == prefix or label.casefold().startswith(prefix + " ")
+                    for _, label in current
+                ):
+                    return current
+                if kind == "51":
+                    observed = self._names(current)
                 for item in self.elements(page, self.types.Text):
                     message = (item.Current.Name or "").strip()
                     if message in ("请完成验证", "安全验证", "点击完成验证", "请完成安全验证"):
@@ -248,7 +286,9 @@ class RenderedReader(LinkReader):
 
         with measure_stage("wechat_search"):
             current = self.wait(refreshed, seconds=3.5)
-        if not current and cards:
+        if not current and self._before and observed == self._before:
+            raise RuntimeError("weixinmp_search_stale")
+        if not current and observed:
             raise RuntimeError("weixinmp_no_exact_account")
         return handle, current or []
 

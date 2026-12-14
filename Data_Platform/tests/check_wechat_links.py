@@ -55,6 +55,60 @@ class Offline(unittest.TestCase):
         r.close_tabs.assert_called_once()
         r.copy_link.assert_not_called()
 
+    def test_chinese_weekdays_take_precedence_over_older_numeric_cards(self):
+        today = datetime(2026, 12, 14).date()
+        parse = fast.RenderedReader._card_day
+        self.assertEqual(parse("星期四", today).isoformat(), "2026-12-10")
+        self.assertEqual(parse("星期二", today).isoformat(), "2026-12-08")
+        self.assertEqual(parse("星期天", today).isoformat(), "2026-12-13")
+        self.assertEqual(parse("周日 09:35", today).isoformat(), "2026-12-13")
+        self.assertIsNone(parse("星期四盘面", today))
+        self.assertEqual(parse("星期三", datetime(2026, 1, 1).date()).isoformat(), "2025-12-31")
+        reader = fast.RenderedReader.__new__(fast.RenderedReader)
+        reader._card_day = lambda label: parse(label, today)
+        reader.types = Obj(Text="text", Button="button")
+        reader.element = Obj(ControlTypeProperty=1)
+        reader.ui = Obj(OrCondition=lambda *args: None)
+        reader.condition = lambda x: x
+        reader._rows = lambda *args: [
+            Obj(Cached=Obj(Name=label, ControlType=kind, IsEnabled=True))
+            for kind, label in [
+                ("text", "置顶"),
+                ("button", "置顶旧稿"),
+                ("text", "星期四"),
+                ("button", "新稿"),
+                ("text", "星期二"),
+                ("button", "前期"),
+                ("text", "2026年12月7日"),
+                ("button", "旧稿"),
+            ]
+        ]
+        item, day = reader.newest_card(None)
+        self.assertEqual((item.Cached.Name, day.isoformat()), ("新稿", "2026-12-10"))
+
+    def test_search_distinguishes_stale_list_from_real_miss_and_delayed_hit(self):
+        reader = fast.RenderedReader.__new__(fast.RenderedReader)
+        previous = [(1, "旧账号 账号描述：示例")]
+
+        def first(query):
+            reader._before = reader._names(previous)
+            return 1, previous
+
+        reader.root = Mock(return_value=1)
+        reader.types = Obj(Text="text")
+        reader.elements = Mock(return_value=[])
+        reader.find_page = lambda root, prefix, **kw: 1 if kw["type"] == "51" else None
+        reader.wait = lambda probe, **kw: probe()
+        with patch.object(fast.LinkReader, "_search_cards", side_effect=first):
+            reader.account_cards = Mock(return_value=[(2, "旧账号 账号描述：动态变化")])
+            with self.assertRaisesRegex(RuntimeError, "weixinmp_search_stale"):
+                reader._search_cards(ACCOUNT)
+            reader.account_cards = Mock(return_value=[(2, "新候选 账号描述：示例")])
+            with self.assertRaisesRegex(RuntimeError, "weixinmp_no_exact_account"):
+                reader._search_cards(ACCOUNT)
+            reader.account_cards = Mock(return_value=[(3, ACCOUNT + " 账号描述：示例")])
+            self.assertEqual(reader._search_cards(ACCOUNT)[1][0][0], 3)
+
     def test_rendered_handoff_before_close(self):
         reader = fast.RenderedReader.__new__(fast.RenderedReader)
         reader.wait = lambda read, **kw: read()
@@ -142,6 +196,45 @@ class Offline(unittest.TestCase):
             dict(published_at=datetime(2026, 1, 1, 3, 6)),
         ]:
             self.assertFalse(equivalent(a, {**b, **changes}))
+
+    def test_retitle_blocks_insert_without_guessing_an_alias(self):
+        from scripts.wechat_identity import resolve
+
+        published = datetime.fromisoformat("2026-12-09T09:00:00+08:00")
+        body = "".join(f"第{i}期公开数据" for i in range(130))
+        original = dict(
+            id="known",
+            source_id="a",
+            external_content_id="short",
+            status="active",
+            title="修改前",
+            published_at=published,
+            body_text=body,
+            visible=True,
+            body_erased_at=None,
+            mapped=False,
+            layout=False,
+        )
+        cur = Mock()
+        cur.fetchall.return_value = [original]
+        changed = dict(
+            article_url=LONG,
+            article_id="ABC:32:1",
+            published_at=published.isoformat(),
+            published_precision="minute",
+            title="修改后",
+            public_text=body.replace("第32期", "第32期修订"),
+        )
+        self.assertIsNone(resolve(cur, "a", changed, verified=True))
+        with self.assertRaisesRegex(ValueError, "ambiguous_article_identity"):
+            resolve(cur, "a", changed, verified=True, reject_collision=True)
+        for different in [
+            dict(public_text="另一篇的正文" * 240),
+            dict(published_at="2026-12-09T09:01:00+08:00"),
+        ]:
+            self.assertIsNone(
+                resolve(cur, "a", {**changed, **different}, verified=True, reject_collision=True)
+            )
 
     def test_overlapping_fetch_and_next_desktop(self):
         jobs = [
@@ -315,6 +408,40 @@ class StoreTest(unittest.TestCase):
             )
             return cur.fetchone()["id"]
 
+    def test_manual_retry_discovery_delay_is_relative_to_new_budget(self):
+        from app.db import database
+        from scripts import wechat_link_store as db
+
+        sid, _ = self.fixture()
+        key = self.enqueue(sid)
+        with database() as cur:
+            cur.execute(
+                "UPDATE data.collector_jobs SET attempts=3,attempt_limit=6 WHERE id=%s", (key,)
+            )
+        for attempt, delay in [(4, 5), (5, 10), (6, None)]:
+            job = db.dispatch({"op": "claim", "ids": [key]})["job"]
+            self.assertEqual(job["attempt"], attempt)
+            receipt = db.dispatch(
+                dict(
+                    op="complete",
+                    payload=dict(
+                        job_id=key,
+                        attempt=attempt,
+                        collector_type="weixinmp_v1",
+                        errors=[dict(stage="discovery", reason="weixinmp_search_stale")],
+                    ),
+                )
+            )
+            self.assertEqual(receipt["status"], "retrying" if delay else "failed")
+            with database() as cur:
+                cur.execute(
+                    "SELECT extract(epoch FROM retry_at-finished_at) AS wait FROM data.collector_attempts WHERE job_id=%s AND attempt=%s",
+                    (key, attempt),
+                )
+                self.assertEqual(cur.fetchone()["wait"], delay)
+                if delay:
+                    cur.execute("UPDATE data.collector_jobs SET ready_at=now() WHERE id=%s", (key,))
+
     def test_desktop_checkpoint_retry_and_dedup(self):
         from app.db import database
         from scripts import wechat_link_store as db
@@ -401,6 +528,19 @@ class StoreTest(unittest.TestCase):
                 job,
                 errors=[
                     dict(stage="ingestion", reason="ambiguous_article_identity", retryable=False)
+                ],
+            )
+
+            key = self.enqueue(sid)
+            job = claim()
+            earlier = dict(link, rendered=dict(text=BODY, publishedAt="2026年12月9日 13:34"))
+            db.handoff(job, earlier)
+            with self.assertRaisesRegex(ValueError, "weixinmp_latest_unconfirmed"):
+                db.precheck(job)
+            finish(
+                job,
+                errors=[
+                    dict(stage="detail", reason="weixinmp_latest_unconfirmed", retryable=False)
                 ],
             )
 
@@ -500,7 +640,7 @@ class StoreTest(unittest.TestCase):
             self.assertNotIn("readingPage", db.precheck(j)["link"])
             t = claim(two)
             self.assertEqual(t["phase"], "discovery")
-            db.handoff(t, other)
+            db.handoff(t, dict(other, rendered=dict(text=BODY, publishedAt="2026年12月9日 15:35")))
             finish(j)
             j = claim(one)
             self.assertEqual(j["phase"], "detail")
@@ -553,6 +693,8 @@ class StoreTest(unittest.TestCase):
                 self.assertEqual(cur.fetchone()["n"], 0)
                 cur.execute("SELECT pending FROM data.wechat_link_jobs WHERE job_id=%s", (one,))
                 self.assertIsNone(cur.fetchone()["pending"])
+            with self.assertRaisesRegex(ValueError, "article_publication_mismatch"):
+                db.parse_page(t, page(other).replace("1796801700", "1796801760"))
             db.parse_page(t, page(other))
             db.ingest(t)
             other_id = finish(t, db.archive(t)["quality"])["content_id"]

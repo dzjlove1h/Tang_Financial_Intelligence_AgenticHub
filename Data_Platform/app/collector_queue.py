@@ -103,24 +103,26 @@ def finish_attempt(cursor: RealDictCursor, job: dict, item: Completion) -> dict:
             "SELECT first_attempt FROM data.wechat_link_jobs WHERE job_id=%s", (job["id"],)
         )
         handoff = cursor.fetchone()
+        # A manual retry also renews the discovery budget, before a handoff exists.
+        first = max(1, job["attempt_limit"] - ATTEMPT_LIMIT + 1)
         if handoff:
-            first = max(handoff["first_attempt"], job["attempt_limit"] - ATTEMPT_LIMIT + 1)
-            attempt = max(1, attempt - first + 1)
-            if status == "failed":
-                # No orphaned body or raw snapshot after a terminal error. A manual retry
-                # rechecks the link and skips objects that have already been archived.
-                cursor.execute(
-                    """UPDATE data.collection_runs r SET status='failed',finished_at=now(),
-                           error_reason='wechat_archive_incomplete'
-                       FROM data.wechat_link_jobs w WHERE w.job_id=%s AND w.phase='archive'
-                       AND r.id=(w.pending->>'run')::uuid AND r.status='running'""",
-                    (job["id"],),
-                )
-                cursor.execute(
-                    """UPDATE data.wechat_link_jobs SET phase='detail',pending=NULL
-                       WHERE job_id=%s AND pending IS NOT NULL""",
-                    (job["id"],),
-                )
+            first = max(handoff["first_attempt"], first)
+        attempt = max(1, attempt - first + 1)
+        if handoff and status == "failed":
+            # No orphaned body or raw snapshot after a terminal error. A manual retry
+            # rechecks the link and skips objects that have already been archived.
+            cursor.execute(
+                """UPDATE data.collection_runs r SET status='failed',finished_at=now(),
+                       error_reason='wechat_archive_incomplete'
+                   FROM data.wechat_link_jobs w WHERE w.job_id=%s AND w.phase='archive'
+                   AND r.id=(w.pending->>'run')::uuid AND r.status='running'""",
+                (job["id"],),
+            )
+            cursor.execute(
+                """UPDATE data.wechat_link_jobs SET phase='detail',pending=NULL
+                   WHERE job_id=%s AND pending IS NOT NULL""",
+                (job["id"],),
+            )
     seconds = min(300, 5 * 2 ** min(6, attempt - 1))
     cursor.execute(
         """UPDATE data.collector_attempts SET status=%s,finished_at=now(),errors=%s,
