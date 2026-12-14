@@ -1,6 +1,6 @@
 # PowerShell 7, Docker. Fixtures only. Never load the live Compose stack.
 param(
-    [Parameter(Mandatory)][ValidateSet('D1','D2','D3','D4','E1','E4')][string]$Stage,
+    [Parameter(Mandatory)][ValidateSet('D1','D2','D3','D4','E1','E3','E4')][string]$Stage,
     [string]$Image='tang-data-platform-media:020c-test',
     [switch]$ExportSchema
 )
@@ -10,7 +10,7 @@ $test='tests.check_fusion_'+$Stage.ToLowerInvariant()
 $flags=@('run','--rm','--pull','never','--entrypoint','python','-w','/srv',
     '-e','PYTHONDONTWRITEBYTECODE=1','-e','DP_ENV=local','-e','DP_MM_FUSION=simulation',
     '-v',"$root/app:/srv/app:ro",'-v',"$root/tests:/srv/tests:ro")
-if ($Stage -in 'D3','D4','E1','E4') {
+if ($Stage -in 'D3','D4','E1','E3','E4') {
     $oldFile=$env:COMPOSE_FILE
     $oldProject=$env:COMPOSE_PROJECT_NAME
     $group='dp-fusion-test-'+[guid]::NewGuid().ToString('N')
@@ -32,6 +32,12 @@ if ($Stage -in 'D3','D4','E1','E4') {
             & "$root/scripts/export-schema.ps1" -Check
         }
         $cases=@($test)
+        if ($Stage -eq 'E3') {
+            $cases=@('tests.check_fusion_d4.Jobs.test_authenticated_http_preview_and_citation',
+                'tests.check_fusion_d4.Jobs.test_cancel_only_own_subscription_and_release',
+                'tests.check_fusion_d4.Jobs.test_timeout_preserves_preview_blocks_replay',
+                'tests.check_fusion_d4.Jobs.test_max_attempts_and_manual_retry')
+        }
         if ($Stage -eq 'D4') {
             $flags+=@('-e','DP_VIDEO_TEST_ISOLATED=1')
             $cases+=@('tests.check_fusion_d2.FusionCheck.test_tail_synthesis_and_six_sections',

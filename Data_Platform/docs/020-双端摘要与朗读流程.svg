@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900" role="img" aria-labelledby="title desc">
-<title id="title">020 E · 双端摘要与朗读</title><desc id="desc">移动端与 PC 共享版本化摘要和证据查询，语音按修订重新授权。已验收 2 个子阶段。</desc>
+<title id="title">020 E · 双端摘要与朗读</title><desc id="desc">移动端与 PC 共享版本化摘要和证据查询，语音按修订重新授权。已验收 3 个子阶段。</desc>
 <defs><marker id="ar" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="#246861"/></marker></defs>
 <style>text{font-family:"Microsoft YaHei",sans-serif;text-anchor:middle;font-size:19px;fill:#103f46}.heading{font-size:23px;font-weight:700}.white{fill:white}.small{font-size:17px;fill:#3b5e64}</style>
 <rect width="1200" height="900" fill="#f4f8f8"/><rect width="1200" height="100" fill="#123e44"/>
-<text class="heading white" x="233" y="59">020 E　双端摘要与证据回查</text><text class="white" x="967" y="59">隔离增量验收　2 / 4　·　模拟上游</text>
+<text class="heading white" x="233" y="59">020 E　双端摘要与证据回查</text><text class="white" x="967" y="59">隔离增量验收　3 / 4　·　模拟上游</text>
 <rect x="51" y="130" width="1098" height="65" rx="13" fill="#fff" stroke="#93b6bc"/>
 <text class="heading" x="600" y="170">指定来源、文章、版本　·　成员可见性与留存授权　·　无自动加工</text>
 <path d="M397 195V230" stroke="#246861" stroke-width="2.5" marker-end="url(#ar)"/>
@@ -19,7 +19,7 @@
 <rect x="795" y="368" width="354" height="99" rx="12" fill="white" stroke="#b8cdd0"/>
 <text x="972" y="408" class="small">移动端摘要抽屉　·　PC 证据栏</text><text x="972" y="439" class="small">保留旧版摘要，禁止自动生成</text></g>
 <path d="M397 467V502" stroke="#246861" stroke-width="2.5" marker-end="url(#ar)"/>
-<g><rect x="51" y="504" width="694" height="99" rx="12" fill="#ebeef1" stroke="#afc2c6"/>
+<g><rect x="51" y="504" width="694" height="99" rx="12" fill="#dcf2e9" stroke="#409484"/>
 <text x="397" y="543" class="heading">E3　证据定位与手动作业</text><text x="397" y="578">点击引文回查段落、图页或视频时间</text>
 <path d="M745 554H790" stroke="#246861" stroke-width="2.5" stroke-dasharray="5 4" marker-end="url(#ar)"/>
 <rect x="795" y="504" width="354" height="99" rx="12" fill="white" stroke="#b8cdd0"/>

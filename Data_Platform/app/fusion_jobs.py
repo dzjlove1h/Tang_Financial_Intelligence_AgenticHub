@@ -190,6 +190,24 @@ def status(db, actor: Actor, cid: UUID, version: int) -> dict:
     source = material(db, actor, cid, version)
     published = store.revision(db, source)
     latest = _jobs(db, source)
+    active = latest and latest["state"] in ("queued", "running")
+    operation = None
+    if active:
+        db.execute(
+            """SELECT operation_id FROM data.analysis_requests WHERE task_id=%s
+            AND org_id=%s AND user_id=%s AND cancelled_at IS NULL ORDER BY operation_id LIMIT 1""",
+            (latest["id"], actor.org_id, actor.user_id),
+        )
+        row = db.fetchone()
+        if row:
+            operation = str(row["operation_id"])
+    db.execute(
+        """SELECT 1 FROM data.analysis_usage WHERE org_id=%s AND source_id=%s
+       AND content_id=%s AND version=%s AND state='unknown_charge'""",
+        (actor.org_id, *_scope(source)),
+    )
+    pending = bool(db.fetchone())
+    allowed = bool(source.units) and not active and not pending
     return {
         "target": "summary",
         "origin": "simulation",
@@ -198,7 +216,18 @@ def status(db, actor: Actor, cid: UUID, version: int) -> dict:
         "generation": view(db, latest) if latest else None,
         "coverage_detail": published["coverage_detail"] if published else source.coverage,
         "capabilities": {
-            "generate": bool(source.units),
+            "generate": allowed,
+            "refresh_summary": allowed and bool(published),
+            "retry_failed": bool(
+                allowed
+                and latest
+                and latest["state"] == "failed"
+                and latest["error_code"] != "cancelled"
+                and latest["plan_sha256"] == plan(source, latest["allow_partial"])
+            ),
+            "retry_allow_partial": latest["allow_partial"] if latest else True,
+            "cancel_operation_id": operation,
+            "unknown_charge": pending,
             "cloud": False,
             "can_publish_to_reader": False,
         },

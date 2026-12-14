@@ -16,4 +16,15 @@
 .fx-panel button:disabled {opacity:.6; cursor:wait}
 .fx-panel .fx-actions {padding-top:10px}
 .fx-panel button:hover {background:var(--sunk)}
+.fx-panel [hidden] {display:none!important}
+.fx-panel .fx-quote {flex-basis:100%;padding:10px;background:var(--sunk);border-radius:9px}
+.fx-panel .fx-quote label {display:block;padding:9px 0}
+.fx-claim button,.fx-source button {display:flex;margin:6px 0}
+.fx-source {border-top:1px solid var(--line);padding:14px 0}
+.fx-source strong {color:var(--ai)}
+.fx-panel video,.fx-image img {display:block;width:100%;height:auto}
+.fx-image {position:relative}
+.fx-image span {position:absolute;outline:2px solid var(--accent);background:#f6ca4329}
+.fx-anchor {outline:2px solid var(--accent);background:var(--accent-soft);scroll-margin:90px}
+.fx-panel .fx-actions[hidden] {display:none}
 .fx-panel button.fx-primary {background:var(--accent); color:var(--accent-ink); border-color:transparent}

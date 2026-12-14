@@ -203,10 +203,16 @@ class Jobs(base.FusionFixture):
         a, b = self.request(), self.request()
         jid = self.submit(a)["job_id"]
         self.submit(b)
+        self.assertIn(
+            self.state()["capabilities"]["cancel_operation_id"],
+            [str(a.operation_id), str(b.operation_id)],
+        )
         self.assert_error(404, "operation_unavailable", self.cancel, jid, self.request())
         self.assertEqual(self.cancel(jid, a)["state"], "queued")
+        self.assertEqual(self.state()["capabilities"]["cancel_operation_id"], str(b.operation_id))
         self.assertTrue(self.submit(a)["subscription_cancelled"])
         self.assertEqual(self.cancel(jid, b)["state"], "cancelled")
+        self.assertIsNone(self.state()["capabilities"]["cancel_operation_id"])
         self.assertEqual(self.cancel(jid, b)["usage"]["counts"], {"released": 2})
         self.assertFalse(worker.work_once(jid))
 
@@ -277,6 +283,7 @@ class Jobs(base.FusionFixture):
             self.ready(jid)
             self.assertTrue(worker.work_once(jid, upstream=reject))
         self.assertEqual(self.lookup(jid)["state"], "failed")
+        self.assertTrue(self.state()["capabilities"]["retry_failed"])
         self.assertFalse(worker.work_once(jid))
         self.assertEqual(self.estimate(action="retry_failed")["calls_estimate"], 1)
         new = self.submit(self.request("retry_failed"))
@@ -327,6 +334,8 @@ class Jobs(base.FusionFixture):
         last = self.state()
         self.assertEqual(last["published"]["revision_id"], rid)
         self.assertEqual(last["generation"]["error_code"], "unknown_charge")
+        self.assertTrue(last["capabilities"]["unknown_charge"])
+        self.assertFalse(last["capabilities"]["generate"])
         self.assertNotIn("untrusted payload", str(last))
         self.assertFalse(worker.work_once(jid))
         self.assert_error(409, "unknown_charge", self.submit, self.request("retry_failed"))

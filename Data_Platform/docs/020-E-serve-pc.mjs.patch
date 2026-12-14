@@ -8,7 +8,7 @@
  import { createServer } from "node:http";
  import { readFile } from "node:fs/promises";
  import { extname, resolve } from "node:path";
-@@ -90,8 +91,9 @@ async function readBody(request) {
+@@ -90,19 +91,22 @@ async function readBody(request) {
    return body;
  }
 
@@ -19,7 +19,12 @@
 
    async function proxy(request, response, url) {
      const media = url.pathname.includes("/media/");
-@@ -103,6 +105,7 @@ export function createPcServer({ upstream = "http://127.0.0.1:18761", token, fet
+     const sse = url.pathname === "/v1/flash-news/stream";
+     const headers = { Accept: sse ? "text/event-stream" : media ? "image/*, video/*" : "application/json" };
+     if (sse && request.headers["last-event-id"]) headers["Last-Event-ID"] = request.headers["last-event-id"];
++    if (media && !url.search && /^bytes=(?:\d+-\d*|-\d+)$/.test(request.headers.range || "")) headers.Range=request.headers.range;
+     if (token) headers.Authorization = `Bearer ${token}`;
+     let body;
      if (request.method !== "GET") {
        if (!/^application\/json(?:\s*;|$)/i.test(request.headers["content-type"] ?? "")) return answer(response, 415, "json_required");
        body = await readBody(request);
@@ -27,7 +32,16 @@
        headers["Content-Type"] = "application/json";
      }
      const abort = new AbortController();
-@@ -160,7 +163,13 @@ export function createPcServer({ upstream = "http://127.0.0.1:18761", token, fet
+@@ -114,7 +118,7 @@ export function createPcServer({ upstream = "http://127.0.0.1:18761", token, fet
+       });
+       if (sse) clearTimeout(timer);
+       const forwarded = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+-      for (const name of ["content-type", "content-length", "x-request-id", "retry-after", "x-accel-buffering"]) {
++      for (const name of ["content-type", "content-length", "content-range", "accept-ranges", "x-request-id", "retry-after", "x-accel-buffering"]) {
+         const value = upstreamResponse.headers.get(name);
+         if (value) forwarded[name] = value;
+       }
+@@ -160,7 +164,13 @@ export function createPcServer({ upstream = "http://127.0.0.1:18761", token, fet
      const path = url.pathname;
 
      if (path.startsWith("/v1/") || path.startsWith("/v2/")) {
@@ -42,7 +56,7 @@
        if (verdict === null) return answer(response, 404, "not_found");
        if (verdict === "method") return answer(response, 405, "method_not_allowed");
        if (verdict === "query") return answer(response, 400, "invalid_query");
-@@ -181,10 +190,12 @@ export function createPcServer({ upstream = "http://127.0.0.1:18761", token, fet
+@@ -181,10 +191,12 @@ export function createPcServer({ upstream = "http://127.0.0.1:18761", token, fet
      if (path === "/") file = new URL("index.html", pcRoot);
      else if (/^\/[a-z-]+\.(?:mjs|css)$/.test(path)) file = new URL(path.slice(1), pcRoot);
      else if (/^\/assets\/[a-z0-9-]+\.(?:svg|png)$/.test(path)) file = new URL(path.slice(1), pcRoot);

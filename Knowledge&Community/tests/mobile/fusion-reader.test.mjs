@@ -89,3 +89,85 @@ test("E2 explicit legacy path still reads the published summary",async t=>{
   await page.getByText("听摘要").waitFor();
   assert.equal(await page.locator(".fx-panel").count(),0);
 });
+
+import {execFileSync} from "node:child_process";
+
+for(const pc of [false,true])test("E3 "+(pc?"desktop":"mobile")+" anchors, original image region, seek and focus restoration",async t=>{
+  const raw=execFileSync("docker",["run","--rm","--network","none","--pull","never","--entrypoint","python",
+    "tang-data-platform-media:020c-test","-c","import subprocess,sys;subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','color=white:s=128x96:r=4','-t','3','-c:v','libvpx','/tmp/test.webm'],check=True);sys.stdout.buffer.write(open('/tmp/test.webm','rb').read())"]);
+  const f=await setup(t,pc),p=f.page;
+  await p.route("**/media/"+video,r=>{
+    const range=r.request().headers().range,start=Number(range?.match(/bytes=(\d+)-/)?.[1]||0);
+    return r.fulfill({status:range?206:200,headers:{"Accept-Ranges":"bytes",...(range&&{"Content-Range":"bytes "+start+"-"+(raw.length-1)+"/"+raw.length})},contentType:"video/webm",body:raw.subarray(start)});
+  });
+  f.intercept=async(route,path,req,url)=>{
+    if(!path.endsWith("/evidence")) return false;
+    assert(path.endsWith("/revisions/"+rev+"/evidence"));
+    await route.fulfill({json:{revision_id:rev,claim_id:url.searchParams.get("claim_id"),next_after:null,items:[
+      {kind:"paragraph",id:"a",text,location:{paragraph_id:"p1"}},
+      {kind:"image",id:"b",text:"图中数据",location:{page_no:3,object_id:media,bbox:[0.1,0.1,0.6,0.7]}},
+      {kind:"subtitle",id:"c",text:"字幕",location:{object_id:video,start_ms:1200,end_ms:1600}}]}});
+    return true;
+  };
+  const trigger=p.getByText("出处 3").first();
+  await trigger.click();
+  await p.getByText("查看原图").click();
+  await p.waitForFunction(()=>document.querySelector(".fx-image img")?.naturalWidth===320);
+  assert.equal(await p.locator(".fx-image span").evaluate(n=>n.style.width),"50%");
+  await p.getByText("跳到 00:01").click();
+  await p.waitForFunction(()=>Math.abs(document.querySelector(".fx-source video")?.currentTime-1.2)<0.01).catch(async e=>{
+    console.log(await p.locator(".fx-source").last().evaluate(n=>{const v=n.querySelector("video");return [n.textContent,v?.duration,v?.currentTime,v?.readyState,v?.seekable.length]}));throw e
+  });
+  await p.getByText("返回摘要").click();
+  assert(await trigger.evaluate(n=>document.activeElement===n));
+  await trigger.click();
+  await p.getByText("定位原段").click();
+  await p.locator('[data-pid="p1"].fx-anchor').waitFor();
+  assert.deepEqual(f.errors,[]);
+});
+
+test("E3 no invented destinations for mismatched evidence",async t=>{
+  const f=await setup(t);
+  f.intercept=async r=>{await r.fulfill({json:{revision_id:randomUUID(),items:[{text:"不应泄漏的引文"}]}});return true};
+  await f.page.getByText("出处 3").first().click();
+  await f.page.getByText("引用暂不可用").waitFor();
+  assert.doesNotMatch(await f.page.locator("body").innerText(),/不应泄漏/);
+});
+test("E3 quote, explicit retry, wait, cancel and old revision",async t=>{
+  const f=await setup(t),p=f.page;
+  const job=randomUUID(),op=randomUUID(),posts=[];
+  f.state.capabilities.retry_failed=true;
+  f.intercept=async (route,s,req,url)=>{
+    if(s.endsWith("/estimate")){
+      assert.equal(url.searchParams.get("action"),"retry_failed");
+      await route.fulfill({json:{origin:"simulation",action:"retry_failed",allow_partial:true,cost_ceiling_cny:"0.00",calls_estimate:1,external_calls:0,plan_hash:"e".repeat(64)}});
+    }else if(req.method()==="POST"){
+      const body=req.postDataJSON();posts.push(body);
+      if(s.endsWith("/cancel")){
+        assert.equal(body.operation_id,op);f.state.generation={state:"cancelled"};
+      }else {
+        assert.equal(body.action,"retry_failed");assert.equal(body.max_cost_cny,"0.00");
+        assert.equal(body.expected_plan_hash,"e".repeat(64));assert.match(body.operation_id,/^[a-f0-9-]{36}$/);
+        f.state.generation={state:"retry_wait",job_id:job,retry_at:new Date(Date.now()+30000).toISOString()};
+        f.state.capabilities.cancel_operation_id=op;
+      }
+      await route.fulfill({status:202,json:{job_id:job}});
+    }else return false;
+    return true;
+  };
+  await p.getByText("重新读取").click();
+  await p.getByText("重试未完成步骤").click();
+  await p.getByText("确认提交").waitFor();assert.equal(posts.length,0);
+  await p.getByText("确认提交").click();await p.getByText("取消本次请求").click();
+  await p.getByText(/已取消/).waitFor();assert.equal(posts.length,2);
+  assert.equal(await p.locator(".fx-lead").textContent(),text);
+  assert.deepEqual(f.errors,[]);
+});
+test("E3 blocked estimate cannot submit a billable route",async t=>{
+  const f=await setup(t);
+  f.intercept=async r=>{await r.fulfill({json:{origin:"simulation",external_calls:1,cost_ceiling_cny:"0.01"}});return true};
+  await f.page.getByText("使用新证据").click();
+  await f.page.getByText("返回摘要").waitFor();
+  assert.equal(await f.page.getByText("确认提交").count(),0);
+  assert.ok(f.calls.every(([,method])=>method==="GET"));
+});
