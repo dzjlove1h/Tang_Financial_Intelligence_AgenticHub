@@ -1,5 +1,29 @@
 # AI摘要实施文档
 
+## G8 成员电脑阅读入口
+
+使用本机独立成员登录，手机与 PC 各起一个进程，保留原运营台和共享预览。两个入口都只允许本机使用。未登录时引导至成员登录页，重新登录或切换账号后重新获取当前版本。电脑页复用现有阅读器和手动分析面板。只读正式摘要独立显示，费用开关关闭时只可估算，不提交任务。
+
+在 Knowledge&Community 根目录、已安装 Node.js 的 PowerShell 中分别执行。保持已配置的中台回环地址，禁止将共享预览凭据带入成员进程。
+
+```powershell
+# 手机阅读视图，http://localhost:4181/
+$env:MEMBER_LOCAL='1'
+$env:READER_FUSION='manual'
+$env:MEMBER_PORT='4181'
+$env:MEMBER_READER='mobile'
+node scripts/serve-members.mjs
+
+# 另一个终端，电脑阅读视图，http://localhost:4182/
+$env:MEMBER_LOCAL='1'
+$env:READER_FUSION='manual'
+$env:MEMBER_PORT='4182'
+$env:MEMBER_READER='pc'
+node scripts/serve-members.mjs
+```
+
+G8 浏览器及网关验收在 G7 的两个测试文件基础上加入 `tests/mobile/manual-desktop.test.mjs`，23/23 通过。模拟上游不使用浏览器真实凭据。电脑成员页不开放采集工具、独立模型密钥或隐式开发身份。详见[发布流程和限制](../../Data_Platform/docs/020-多模态手动分析与验收.md)。
+
 ## G7 手动多模态预览
 
 [实施与验收](../../Data_Platform/docs/020-多模态手动分析与验收.md) · [端到端流程图](../../Data_Platform/docs/020-多模态手动分析流程.svg) · [中台契约](../../Data_Platform/docs/008-数据中台API接口手册.md#手动摘要预览)

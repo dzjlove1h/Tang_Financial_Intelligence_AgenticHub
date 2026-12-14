@@ -121,7 +121,35 @@ class LayoutChecks(TestCase):
         self.assertEqual(
             set(paths["/v1/contents/{content_id}/versions/{version}/processing"]), {"get", "post"}
         )
-        self.assertEqual(len([p for p in paths if "/analysis" in p]), 7)
+        root = "/v2/contents/{content_id}/versions/{version}/analysis"
+        local = {
+            "": "get",
+            "/estimate": "get",
+            "/jobs": "post",
+            "/jobs/{job_id}": "get",
+            "/jobs/{job_id}/cancel": "post",
+            "/revisions/{revision_id}/evidence": "get",
+            "/evidence/{ordinal}": "get",
+        }
+        manual = {
+            "": "get",
+            "/estimate": "post",
+            "/jobs": "post",
+            "/jobs/{job_id}": "get",
+            "/jobs/{job_id}/cancel": "post",
+            "/revisions/{revision_id}/evidence": "get",
+            "/revisions/{revision_id}/speech": "post",
+            "/revisions/{revision_id}/speech/{job_id}": "get",
+        }
+        self.assertEqual(
+            {
+                path.removeprefix(root): set(methods)
+                for path, methods in paths.items()
+                if path.startswith(root)
+            },
+            {suffix: {method} for suffix, method in local.items()}
+            | {"/manual" + suffix: {method} for suffix, method in manual.items()},
+        )
         for field in [{"max_cost_cny": "0.01"}, {"execution": "cloud"}, {"model": "glm-5.3-flash"}]:
             with self.assertRaises(ValidationError):
                 evidence_api.EvidenceRequest(

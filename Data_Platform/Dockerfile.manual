@@ -1,0 +1,42 @@
+# 020 G8. Only for the pinned pre-G API. The regular full build remains Dockerfile.
+FROM tang-data-platform-api:020-no-ocr-502cbe75
+WORKDIR /srv
+USER 0
+# Fail rather than overwrite a concurrently updated API or register simulated routes.
+RUN python - <<'PY'
+import hashlib
+from pathlib import Path
+
+for name, expected in {
+    "main": "47cf4702a6eae9b2ff0fc700507dd0d56b20cfac6c38b1324f7e7ce814192cb1",
+    "agent_tools": "075d3d090be7ef64c4a0737ec3a1b92fcae458b80e2cdd75c703ee1dc67d8924",
+    "ai_providers": "3593e1ba8fb1a42d1dc2aefc8f7d8ce2bffcd330adf38079558e524d15c611e0",
+    "ai_gateway": "43e2202ed7a94e2400df4db6c4cf72f67de22b9d6c422a065fb9dc9007cb2dea",
+}.items():
+    if hashlib.sha256(Path("app", name + ".py").read_bytes()).hexdigest() != expected:
+        raise RuntimeError("unexpected API baseline")
+with Path("app/main.py").open("a") as f:
+    f.write("""
+from .ai_media import router as media_query_router
+from .manual_api import router as manual_router
+app.include_router(media_query_router)
+app.include_router(manual_router)
+""")
+PY
+COPY --from=tang-data-platform-media:020c-test /usr/local/lib/python3.12/site-packages/imageio_ffmpeg/binaries/ffmpeg-linux-x86_64-v7.0.2 /usr/local/bin/ffmpeg
+COPY --from=tang-data-platform-media:020c-test /usr/local/bin/ffprobe /usr/local/bin/ffprobe
+COPY app/agent_tools.py app/ai_gateway.py app/ai_providers.py app/ai_media.py app/analysis_manifest.py app/
+COPY app/evidence_api.py app/evidence_ocr.py app/evidence_search.py app/evidence_store.py app/
+COPY app/fusion_claims.py app/fusion_engine.py app/fusion_inputs.py app/fusion_jobs.py app/fusion_ledger.py app/fusion_store.py app/fusion_voice.py app/
+COPY app/video_audio.py app/video_cache.py app/video_frames.py app/video_probe.py app/video_text.py app/video_timeline.py app/
+COPY app/manual_*.py app/
+USER 65534:65534
+RUN python - <<'PY'
+from app.main import app
+from shutil import which
+paths = app.openapi()["paths"]
+if not (which("ffmpeg") and which("ffprobe")) or which("tesseract"):
+    raise RuntimeError("unexpected codec installation")
+if "/v1/ai/media/completions" not in paths or len([p for p in paths if "/analysis/manual" in p]) != 8:
+    raise RuntimeError("manual API incomplete")
+PY

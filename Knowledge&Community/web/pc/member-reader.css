@@ -1,0 +1,26 @@
+body { display: grid; grid-template-rows: auto minmax(0,1fr); }
+.member-bar, .member-bar nav, .member-title, #official form {
+  display: flex; align-items: center; gap: 18px;
+}
+.member-bar {
+  justify-content: space-between; padding: 14px clamp(18px, 3vw, 60px);
+  background: var(--raised); border-bottom: 1px solid var(--line);
+}
+.member-bar a { text-decoration: none; }
+.member-title { gap: 10px; font-weight: 650; font-size: 17px; color: var(--ink); }
+.member-title i { background: var(--accent); width: 27px; height: 27px; mask: url("/marks/tang-sail.svg") center/contain no-repeat; }
+.member-title span { border-left: 1px solid var(--line-strong); padding-left: 12px; font-size: 14px; font-weight: 400; color: var(--muted); }
+.member-bar nav { font-size: 13px; }
+.member-bar button { border: 0; background: transparent; padding: 4px; }
+.member-bar nav :is(a,button):hover { color: var(--accent); text-decoration: underline; }
+#account { overflow: hidden; max-width: 14em; text-overflow: ellipsis; white-space: nowrap; }
+#official { width: min(510px, 90vw); padding: 24px; }
+#official form { justify-content: space-between; margin-bottom: 20px; }
+#official p { font: 17px/1.9 var(--serif); overflow-wrap: anywhere; white-space: pre-wrap; }
+.t-reading :is(th, td):first-child { display: none; }
+.reader .margin { padding-top: 24px; }
+@media (max-width: 680px) {
+  .member-bar, .member-bar nav { gap: 6px; }
+  .member-title span, #refresh { display: none; }
+  #account { max-width: 6em; }
+}

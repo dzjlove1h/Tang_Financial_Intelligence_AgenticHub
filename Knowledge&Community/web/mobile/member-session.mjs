@@ -41,6 +41,10 @@ async function start() {
     if (reply.status === 401) stop();
     return reply;
   };
+  if (document.documentElement.dataset.memberReader === "pc") {
+    await import("/reader/member-reader.mjs");
+    return;
+  }
   try {
     const { createKnowledge } = await import("./knowledge.mjs");
     const style = document.createElement("link");
