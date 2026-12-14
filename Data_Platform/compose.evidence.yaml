@@ -12,6 +12,8 @@ services:
   api:
     environment:
       <<: *scope
+      DP_MM_EVIDENCE_TOOLS: ${DP_MM_EVIDENCE_TOOLS:-off}
+      DP_MM_EVIDENCE_GRANTS: ${DP_MM_EVIDENCE_GRANTS:-}
       DP_MM_PREVIEW_TTS: ${DP_MM_PREVIEW_TTS:-off}
   fusion-worker:
     profiles: ["fusion-preview"]

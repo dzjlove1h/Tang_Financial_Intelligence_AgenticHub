@@ -3,13 +3,14 @@
 from contextlib import contextmanager
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from .auth import Actor, CurrentActor
 from .contents import read, search
 from .db import database
 from .enrichment import enqueue, result
+from .evidence_search import EvidenceSearch, search_units
 from .http_errors import request_id
 
 router = APIRouter(prefix="/v1/tools", tags=["agent tools"])
@@ -56,6 +57,14 @@ class ContentRequest(BaseModel):
 def search_contents(request: SearchRequest, actor: CurrentActor) -> dict:
     with audited(actor, "search_contents"):
         return search(actor, request.query, request.platform, request.cursor, request.limit)
+
+
+@router.post("/search_evidence")
+def search_evidence(request: EvidenceSearch, actor: CurrentActor, response: Response) -> dict:
+    """Return short authorized excerpts. Disabled scopes raise 403. No jobs are submitted."""
+    response.headers["Cache-Control"] = "private, no-store"
+    with audited(actor, "search_evidence", request.content_id):
+        return search_units(actor, request)
 
 
 @router.post("/get_content")
