@@ -24,6 +24,9 @@ if (!origin || (!local && !/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(origin)) ||
 const root = new URL("../web/mobile/", import.meta.url);
 const manual = local && fusionAllowed(process.env.READER_FUSION === "manual",upstream);
 const fusion = local && fusionAllowed(process.env.READER_FUSION === "simulation", upstream);
+const desktop = process.env.MEMBER_READER === "pc";
+if (desktop && !manual) throw new Error("成员电脑阅读需要本机手动模式。");
+const pc = new URL("../web/pc/", import.meta.url);
 const routes = [
   ["PUT", /^\/v1\/sources\/[a-f\d-]{36}\/quote-permission$/],
   ["GET", /^\/v1\/references\/[a-f\d-]{36}\/status$/],
@@ -196,12 +199,14 @@ async function handle(req,res) {
     return res.end();
   }
   let asset;
-  if (path === "/") asset = new URL("index.html",root);
+  if (path === "/") asset = desktop ? new URL("member-reader.html",pc) : new URL("index.html",root);
+  else if (desktop && /^\/reader\/(?:(?:member-reader|reading|model|ui|boot|api)\.mjs|(?:member-reader|pc)\.css)$/.test(path)) asset = new URL(path.slice(8),pc);
+  else if (desktop && /^\/assets\/platform-(?:wechat|xiaohongshu|x|douyin)\.svg$/.test(path)) asset = new URL(path.slice(1),pc);
   else if (path === "/marks/tang-sail.svg") asset = new URL("../design-preview/mobile-plaza/marks/tang-sail.svg",import.meta.url);
   else if (/^\/mobile\/[a-z-]+\.(mjs|css)$/.test(path)) asset = new URL(path.slice(8),root);
   if (!asset) return reject(res,404,"not_found");
   let content = await readFile(asset,"utf8");
-  if (path === "/") content = content.replace('src="/mobile/app.mjs"', 'src="/mobile/member-session.mjs"')
+  if (path === "/" && !desktop) content = content.replace('src="/mobile/app.mjs"', 'src="/mobile/member-session.mjs"')
     .replaceAll("企业广场","观点广场").replace('class="demo-tag">演示数据','class="demo-tag">企业内部');
   if (path === "/" && (fusion || manual)) content = markAnalysis(content,manual);
   const types = {html:"text/html",mjs:"text/javascript",css:"text/css",svg:"image/svg+xml"};

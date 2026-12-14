@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN" data-member-reader="pc">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>成员阅读 · 领宽科技</title>
+  <link rel="icon" href="/marks/tang-sail.svg">
+  <script src="/reader/boot.mjs"></script>
+  <link rel="stylesheet" href="/reader/pc.css">
+  <link rel="stylesheet" href="/reader/member-reader.css">
+</head>
+<body>
+  <header class="member-bar">
+    <a href="#/reading" class="member-title"><i aria-hidden="true"></i>领宽科技<span>成员阅读</span></a>
+    <nav aria-label="成员操作">
+      <button type="button" id="refresh">刷新</button>
+      <button type="button" id="theme">切换主题</button>
+      <a href="/ui/account.html" id="account">我的账户</a>
+    </nav>
+  </header>
+  <main class="view" id="view" aria-label="文章阅读"></main>
+  <dialog id="official" aria-labelledby="official-heading">
+    <form method="dialog"><h2 id="official-heading">正式摘要</h2><button class="btn small">关闭</button></form>
+    <p role="status"></p>
+  </dialog>
+  <div class="tip" id="tip" hidden></div>
+  <script type="module" src="/mobile/member-session.mjs"></script>
+</body>
+</html>

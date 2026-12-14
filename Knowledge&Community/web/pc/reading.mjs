@@ -19,7 +19,7 @@ function bodyFacts(item) {
 }
 
 let token = 0;
-export async function readingList(view, rerender) {
+export async function readingList(view, rerender, { member = false } = {}) {
   const mine = ++token;
   view.className = "view";
   const key = `${reading.platform}|${reading.query}`;
@@ -37,7 +37,7 @@ export async function readingList(view, rerender) {
   const { items, cursor } = reading.list;
   const n = reading.checked.size;
   view.innerHTML = `<section class="pane">
-    <div class="head"><div><h1>阅读</h1><p class="sub">你能看到的全部内容，按时间倒序。勾选几篇可以带进 Tang-Bot。</p></div></div>
+    <div class="head"><div><h1>阅读</h1><p class="sub">${member ? "按时间倒序排列。打开文章后可查看正式摘要和手动分析范围。" : "你能看到的全部内容，按时间倒序。勾选几篇可以带进 Tang-Bot。"}</p></div></div>
     <div class="section-head" style="margin-bottom:12px">
       <div class="chips" role="group" aria-label="平台">${[["", "全部"], ...LIVE.map((p) => [p.id, p.name])].map(([k, l]) => `<button class="chip" data-rp="${k}" aria-pressed="${reading.platform === k}">${esc(l)}</button>`).join("")}</div>
       <div class="tools"><form class="field" data-search role="search">${icon("search")}<input id="rq" placeholder="搜索标题和正文" value="${esc(reading.query)}" aria-label="搜索内容"></form></div></div>
@@ -47,7 +47,7 @@ export async function readingList(view, rerender) {
         const label=document.querySelector('meta[name="reader-fusion"]') && a.analysis_preview?.origin==="simulation" ? a.analysis_preview:null;
         const [sm, smc] = label ? [esc("模拟 · "+label.coverage_label+(label.upgrade_available?" · 可更新":"")),"ai"] : SUMMARY[a.summary_status] ?? ["未生成", ""];
         return `<tr class="article-row" data-open="${a.id}" tabindex="0">
-          <td><input type="checkbox" data-pick="${a.id}" aria-label="选择《${esc(a.title)}》" ${reading.checked.has(a.id) ? "checked" : ""}></td>
+          <td>${member ? "" : `<input type="checkbox" data-pick="${a.id}" aria-label="选择《${esc(a.title)}》" ${reading.checked.has(a.id) ? "checked" : ""}>`}</td>
           <td class="main wrap"><span>${esc(a.title || "未命名内容")}</span><small class="pf-line">${pfIcon(a.platform, { size: "xs" })}${esc(a.author_name || "未知作者")} · ${esc(platformOf(a.platform).name)}</small></td>
           <td>${when(a.display_time || a.published_at || a.collected_at)}</td><td>${bodyFacts(a)}</td>
           <td><span class="state ${stc}">${esc(st)}</span></td><td>${smc ? `<span class="tag ${smc}">${sm}</span>` : `<span class="sample">${sm}</span>`}</td></tr>`;
@@ -123,7 +123,7 @@ function proseHtml(plan) {
   }).join("");
 }
 
-export async function reader(view, id) {
+export async function reader(view, id, { showOfficial } = {}) {
   const mine = ++token;
   view.className = "view";
   view.innerHTML = `<div class="reader"><section class="pane"><div class="article">${loading(10)}</div></section><aside class="margin">${loading(3)}</aside></div>`;
@@ -149,31 +149,34 @@ export async function reader(view, id) {
       <div class="byline"><span class="pf-line">${pfIcon(article.platform, { size: "sm" })}${esc(article.author || "未知作者")}</span><span>${esc(p.name)}</span>
         <span>${article.dateOnly ? esc(article.displayTime) : when(article.displayTime)}</span>${article.version ? `<span>第 ${article.version} 版</span>` : ""}${facts.map((f) => `<span>${f}</span>`).join("")}
         <span class="byline-tools">${article.sourceUrl ? `<a class="btn small" href="${esc(article.sourceUrl)}" target="_blank" rel="noopener noreferrer">${icon("out")}原文</a>` : ""}
-        <button class="btn small" disabled title="广场待开放">${icon("share")}转发文章</button></span></div>
+        ${showOfficial ? "" : `<button class="btn small" disabled title="广场待开放">${icon("share")}转发文章</button>`}</span></div>
       ${status && status[1] ? `<div class="version-note">${icon("alert")}<span>${esc(status[0])}：部分内容需要到原文查看。</span></div>` : ""}
       ${cover ? `<figure class="fig cover"><img src="${esc(cover.url)}" alt="" ${cover.width ? `width="${cover.width}" height="${cover.height}"` : ""}></figure>` : ""}
       <div class="prose" id="prose">${plan.length ? proseHtml(plan) : '<div class="empty"><b>这篇没有可显示的正文</b>去原文查看</div>'}</div>
     </article></section>
-    <aside class="margin" aria-label="划线与见解">
-      <h3>我的划线 <small>待开放</small></h3>
-      <div class="callout off"><b>划线、见解和转发还没开放</b>这些记录要存在知识社区后端，并和手机端用同一个登录身份。按 021 方案接入后，在正文里选中文字就能划线、写见解、转发到广场，重新打开会自动复现。</div>
+    <aside class="margin" aria-label="${showOfficial ? "摘要与出处" : "划线与见解"}">
+      ${showOfficial ? "" : `<h3>我的划线 <small>待开放</small></h3>
+      <div class="callout off"><b>划线、见解和转发还没开放</b>这些记录要存在知识社区后端，并和手机端用同一个登录身份。按 021 方案接入后，在正文里选中文字就能划线、写见解、转发到广场，重新打开会自动复现。</div>`}
       <dl class="facts"><dt>平台</dt><dd class="pf-line">${pfIcon(article.platform, { size: "xs" })}${esc(p.name)}</dd><dt>作者</dt><dd>${esc(article.author || "—")}</dd>
         <dt>版本</dt><dd>${article.version ? `第 ${article.version} 版` : "—"}</dd><dt>正文</dt><dd>${status ? esc(status[0]) : "—"}</dd>
         <dt>段落</dt><dd>${article.blocks.filter((b) => b.type === "paragraph").length} 段</dd></dl>
-      <a class="btn ai" href="#/bot" data-ask="${esc(article.id)}">${icon("bot")}带这篇去问 Tang-Bot</a>
+      ${showOfficial ? "" : `<a class="btn ai" href="#/bot" data-ask="${esc(article.id)}">${icon("bot")}带这篇去问 Tang-Bot</a>`}
     </aside></div>`;
   view.querySelectorAll("[data-jump]").forEach((a) => (a.onclick = (e) => {
     e.preventDefault();
     view.querySelector(`[data-pid="${CSS.escape(a.dataset.jump)}"]`)?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }));
-  view.querySelector("[data-ask]").onclick = () => sessionStorage.setItem(BOT_CONTEXT, JSON.stringify([{ id: article.id, title: article.title, platform: article.platform }]));
+  if (!showOfficial) view.querySelector("[data-ask]").onclick = () => sessionStorage.setItem(BOT_CONTEXT, JSON.stringify([{ id: article.id, title: article.title, platform: article.platform }]));
   if (document.querySelector('meta[name="reader-fusion"]') && article.version) {
     const host=document.createElement("div");
     host.style.flex="none";
     view.querySelector(".margin").prepend(host);
     const {mountFusion}=await import("/mobile/fusion-panel.mjs");
     if (mine!==token || !host.isConnected) return;
-    mountFusion(host,article,{article:view.querySelector("#reading-pane")});
+    mountFusion(host, article, {
+      article: view.querySelector("#reading-pane"),
+      legacy: showOfficial ? () => showOfficial(article) : undefined,
+    });
   }
   document.title = `${article.title || "阅读"} · 领宽科技 信息广场`;
 }
