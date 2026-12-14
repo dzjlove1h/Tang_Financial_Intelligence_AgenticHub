@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1160" viewBox="0 0 1200 1160" role="img" aria-labelledby="title desc" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<title id="title">三平台实时摘要单篇验收</title>
+<desc id="desc">在移动阅读页逐篇点按。小红书输入 20 张原图，抖音复用已有语音和画面文字，各由 DeepSeek Flash 生成一次。X 未获摘要用途授权，中台拒绝，无模型调用。三篇均未写入摘要。</desc>
+<defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#577e8b"/></marker></defs>
+<rect x="0" y="0" width="1200" height="1160" rx="0" fill="#f4f8f9" stroke="none" stroke-width="1.5"/>
+<rect x="0" y="0" width="1200" height="141" rx="0" fill="#132f48" stroke="none" stroke-width="1.5"/>
+<text x="52" y="45" fill="#8de1c8" font-size="21" font-weight="600" text-anchor="start">026   /   移动阅读验收</text>
+<text x="52" y="104" fill="#fff" font-size="40" font-weight="700" text-anchor="start">三篇真实内容，逐篇点按验证</text>
+<text x="1148" y="51" fill="#c3dde8" font-size="19" font-weight="400" text-anchor="end">2026.12.14</text>
+<text x="1148" y="102" fill="#8de1c8" font-size="26" font-weight="700" text-anchor="end">2 篇生成   /   1 篇拦截</text>
+<rect x="52" y="174" width="1096" height="96" rx="18" fill="#e0eef8" stroke="none" stroke-width="1.5"/>
+<text x="600" y="214" fill="#16334b" font-size="25" font-weight="700" text-anchor="middle">在 4173 阅读页点按「AI 摘要」</text>
+<text x="600" y="247" fill="#405a6e" font-size="19" font-weight="400" text-anchor="middle">只取当前第 1 版，先核验身份与来源权限。</text>
+<path d="M600 270 V300" fill="none" stroke="#577e8b" stroke-width="2.8" stroke-linejoin="round"/>
+<path d="M226 300 H974" fill="none" stroke="#577e8b" stroke-width="2.8" stroke-linejoin="round"/>
+<path d="M226 300 V327" fill="none" stroke="#577e8b" stroke-width="2.8" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M600 300 V327" fill="none" stroke="#577e8b" stroke-width="2.8" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M974 300 V327" fill="none" stroke="#577e8b" stroke-width="2.8" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="52" y="333" width="348" height="140" rx="17" fill="#fff" stroke="#cbdbe3" stroke-width="1.5"/><text x="75" y="377" fill="#16334b" font-size="26" font-weight="700" text-anchor="start">小红书  ·  纯图片笔记</text><text x="75" y="412" fill="#537083" font-size="19" font-weight="400" text-anchor="start">0 字正文，20 张图</text><text x="75" y="448" fill="#086856" font-size="19" font-weight="600" text-anchor="start">已获 DeepSeek 摘要授权</text>
+<rect x="426" y="333" width="348" height="140" rx="17" fill="#fff" stroke="#cbdbe3" stroke-width="1.5"/><text x="449" y="377" fill="#16334b" font-size="26" font-weight="700" text-anchor="start">抖音  ·  黄金视频</text><text x="449" y="412" fill="#537083" font-size="19" font-weight="400" text-anchor="start">1 段正文，1 个归档视频</text><text x="449" y="448" fill="#086856" font-size="19" font-weight="600" text-anchor="start">已获 DeepSeek 摘要授权</text>
+<rect x="800" y="333" width="348" height="140" rx="17" fill="#fff" stroke="#cbdbe3" stroke-width="1.5"/><text x="823" y="377" fill="#16334b" font-size="26" font-weight="700" text-anchor="start">X  ·  图文与视频</text><text x="823" y="412" fill="#537083" font-size="19" font-weight="400" text-anchor="start">413 字符，4 张图，1 个视频</text><text x="823" y="448" fill="#8a521c" font-size="19" font-weight="600" text-anchor="start">缺少摘要用途授权</text>
+<path d="M226 473 V515" fill="none" stroke="#577e8b" stroke-width="2.8" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M600 473 V515" fill="none" stroke="#577e8b" stroke-width="2.8" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M974 473 V515" fill="none" stroke="#577e8b" stroke-width="2.8" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="52" y="521" width="348" height="173" rx="17" fill="#fff" stroke="#cbdbe3" stroke-width="1.5"/><text x="75" y="561" fill="#16334b" font-size="23" font-weight="700" text-anchor="start">20 / 20 张原图按序输入</text><text x="75" y="599" fill="#405a6e" font-size="19" font-weight="400" text-anchor="start">逐张核验哈希与原文槽位</text><text x="75" y="631" fill="#405a6e" font-size="19" font-weight="400" text-anchor="start">不靠标题或历史摘要生成</text><text x="75" y="663" fill="#405a6e" font-size="19" font-weight="400" text-anchor="start">一次请求包含全部原图</text>
+<rect x="426" y="521" width="348" height="173" rx="17" fill="#fff" stroke="#cbdbe3" stroke-width="1.5"/><text x="449" y="561" fill="#16334b" font-size="23" font-weight="700" text-anchor="start">复用已有视频解析记录</text><text x="449" y="599" fill="#405a6e" font-size="19" font-weight="400" text-anchor="start">12 段语音，11 条画面文字</text><text x="449" y="631" fill="#405a6e" font-size="19" font-weight="400" text-anchor="start">画面文字只到 00:41</text><text x="449" y="663" fill="#405a6e" font-size="19" font-weight="400" text-anchor="start">不重传视频，不调用 GLM</text>
+<rect x="800" y="521" width="348" height="173" rx="18" fill="#faecd6" stroke="none" stroke-width="1.5"/>
+<text x="823" y="563" fill="#8a521c" font-size="24" font-weight="700" text-anchor="start">403  ·  停止</text>
+<text x="823" y="600" fill="#8a521c" font-size="19" font-weight="400" text-anchor="start">页面说明来源未授权</text><text x="823" y="632" fill="#8a521c" font-size="19" font-weight="400" text-anchor="start">未向模型发送正文或媒体</text><text x="823" y="664" fill="#8a521c" font-size="19" font-weight="400" text-anchor="start">未显示重试或朗读按钮</text>
+<path d="M226 694 V738" fill="none" stroke="#577e8b" stroke-width="2.8" stroke-linejoin="round" marker-end="url(#arrow)"/><rect x="241" y="703" width="155" height="28" rx="0" fill="#f4f8f9" stroke="none" stroke-width="1.5"/><text x="249" y="723" fill="#086856" font-size="17" font-weight="600" text-anchor="start">DeepSeek Flash</text>
+<path d="M600 694 V738" fill="none" stroke="#577e8b" stroke-width="2.8" stroke-linejoin="round" marker-end="url(#arrow)"/><rect x="615" y="703" width="155" height="28" rx="0" fill="#f4f8f9" stroke="none" stroke-width="1.5"/><text x="623" y="723" fill="#086856" font-size="17" font-weight="600" text-anchor="start">DeepSeek Flash</text>
+<rect x="52" y="744" width="348" height="178" rx="18" fill="#dcf1eb" stroke="none" stroke-width="1.5"/><text x="75" y="787" fill="#086856" font-size="27" font-weight="700" text-anchor="start">842 字符</text><text x="75" y="825" fill="#086856" font-size="19" font-weight="600" text-anchor="start">首显 2.90 秒  ·  完成 4.73 秒</text><text x="75" y="860" fill="#16334b" font-size="19" font-weight="400" text-anchor="start">8 条要点和观点，引用 14 页</text><text x="75" y="896" fill="#537083" font-size="19" font-weight="400" text-anchor="start">估值 0.045362 元</text>
+<rect x="426" y="744" width="348" height="178" rx="18" fill="#dcf1eb" stroke="none" stroke-width="1.5"/><text x="449" y="787" fill="#086856" font-size="27" font-weight="700" text-anchor="start">775 字符</text><text x="449" y="825" fill="#086856" font-size="19" font-weight="600" text-anchor="start">首显 0.90 秒  ·  完成 2.81 秒</text><text x="449" y="860" fill="#16334b" font-size="19" font-weight="400" text-anchor="start">引用 9 个时间点，提示部分覆盖</text><text x="449" y="896" fill="#537083" font-size="19" font-weight="400" text-anchor="start">估值 0.009502 元</text>
+<rect x="800" y="744" width="348" height="178" rx="17" fill="#fff9f0" stroke="#e4cda9" stroke-width="1.5"/>
+<text x="823" y="787" fill="#8a521c" font-size="26" font-weight="700" text-anchor="start">0 次云端调用</text>
+<text x="823" y="825" fill="#8a521c" font-size="19" font-weight="600" text-anchor="start">拒绝提示耗时 297 毫秒</text>
+<text x="823" y="860" fill="#405a6e" font-size="18" font-weight="400" text-anchor="start">真实生成仍待授权后复测</text><text x="823" y="896" fill="#405a6e" font-size="18" font-weight="400" text-anchor="start">获准路径由合成 X 样本验证</text>
+<rect x="52" y="963" width="1096" height="155" rx="18" fill="#132f48" stroke="none" stroke-width="1.5"/>
+<text x="80" y="1008" fill="#fff" font-size="24" font-weight="700" text-anchor="start">核对请求和写入</text>
+<text x="1120" y="1008" fill="#8de1c8" font-size="21" font-weight="700" text-anchor="end">共 2 次 DeepSeek  ·  估值 0.054864 元</text>
+<text x="80" y="1051" fill="#d9e7ee" font-size="20" font-weight="400" text-anchor="start">生成成功的两篇重开时只核验，刷新后清空。没有复用旧摘要，也没有覆盖旧结果。</text>
+<text x="80" y="1087" fill="#d9e7ee" font-size="20" font-weight="400" text-anchor="start">三篇均未新增摘要、媒体解析、任务或朗读记录。未开启自动生成。</text>
+</svg>

@@ -1,5 +1,6 @@
 """Incremental live-reader checks. Synthetic platform plus fake provider; never use live keys."""
 
+import base64
 import hashlib
 import json
 import os
@@ -14,13 +15,19 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi import HTTPException
+from PIL import Image
 
 from app import live_material, live_reader, live_stream
+from app.ai_media import Asset
+from app.analysis_manifest import build_manifest
 from app.db import database
+from app.fusion_inputs import assemble
+from app.manual_evidence import Scope
 from app.storage import Retention, set_policy
 from tests import check_ai_gateway as fixture
 from tests import check_g3
 from tests.check_deepseek_summary import sample_image
+from tests.check_local_evidence import sample
 from tests.manual_samples import allow, archive, response
 from tests.video_samples import render
 
@@ -86,6 +93,51 @@ class Transport(TestCase):
             live_reader._free(a)
         with self.assertRaises(HTTPException):
             live_reader._claim(a, op)
+
+
+class LiveGallery(TestCase):
+    """Exercise the zero-body path using synthetic pages, never a model or production data."""
+
+    def setUp(self):
+        row, assets = sample(20)
+        self.files = {}
+        pictures = []
+        for index, obj in enumerate(assets, start=1):
+            buf = BytesIO()
+            Image.new("RGB", (32, 32), (index, 0, 0)).save(buf, "PNG")
+            raw = self.files[str(index)] = buf.getvalue()
+            obj["sha256"] = sha = hashlib.sha256(raw).hexdigest()
+            pictures.append((sha, Asset(str(index), sha, "image/png")))
+        m = build_manifest(row, list(reversed(assets)))
+        scope = Scope(m, True, True, False, {})
+        self.doc = live_material.Snapshot(
+            scope, assemble(m, row["snapshot"], None, {}), tuple(pictures), None, True
+        )
+        client = self.enterContext(patch("app.ai_media.object_store.client")).return_value
+        client.get_object.side_effect = lambda **args: {"Body": BytesIO(self.files[args["Key"]])}
+
+    def test_empty_body_preserves_all_twenty_original_pages(self):
+        parts, info = live_material.prepare(self.doc, self.doc.material)
+        self.assertEqual((info["paragraphs"], info["images"], info["inline_images"]), (0, 20, 20))
+        self.assertEqual(info["coverage"], "完整")
+        self.assertEqual(len(parts), 42)
+        for n in range(1, 21):
+            self.assertTrue(parts[2 * n - 1]["text"].endswith(f"[[{n},{n}]]"))
+            url = parts[2 * n]["image_url"]["url"]
+            self.assertEqual(base64.b64decode(url.split(",", 1)[1]), self.files[str(n)])
+
+    def test_invalid_middle_page_keeps_numbers_and_title_alone_never_suffices(self):
+        self.files["9"] = b"broken"
+        parts, info = live_material.prepare(self.doc, self.doc.material)
+        self.assertEqual((info["images"], info["image_total"]), (19, 20))
+        self.assertIn("1 张图片未纳入", info["coverage"])
+        self.assertTrue(parts[17]["text"].endswith("[[10,10]]"))
+        for key in self.files:
+            self.files[key] = b"broken"
+        self.doc.material.header["title"] = "仅有标题"
+        with self.assertRaises(HTTPException) as blocked:
+            live_material.prepare(self.doc, self.doc.material)
+        self.assertEqual(blocked.exception.detail, "insufficient_material")
 
 
 class LiveHTTP(TestCase):
@@ -224,6 +276,52 @@ class LiveHTTP(TestCase):
         token = self.invoke()[-1]["receipt"]
         allow(self.case, "image")
         self.invoke({"action": "verify", "receipt": token}, 409)
+        self.send.assert_called_once()
+
+    def test_x_summary_disabled_stops_before_media_access(self):
+        for kind in ("image", "transcript"):
+            allow(self.case, kind)
+        archive(self.case, sample_image())
+        set_policy(
+            self.case.source,
+            "summary",
+            Retention(storage_allowed=False, export_allowed=False, basis="合成 X 不允许摘要"),
+            self.actor,
+        )
+        with patch("app.ai_media.get_asset") as get_asset:
+            reply = self.invoke(status=403)
+        self.assertEqual(reply["detail"], "retention_not_allowed")
+        self.send.assert_not_called()
+        get_asset.assert_not_called()
+
+    def test_x_dedicated_summary_uses_body_and_image_without_sending_video(self):
+        self.video()
+        allow(self.case, "image", export=False)
+        archive(self.case, sample_image())
+        set_policy(
+            self.case.source,
+            "summary",
+            Retention(
+                storage_allowed=True,
+                export_allowed=False,
+                deepseek_summary_allowed=True,
+                basis="合成 X 仅允许专用摘要",
+            ),
+            self.actor,
+        )
+        with patch("app.ai_media.clip_bytes") as clip, patch("app.ai_media.reader_visual") as glm:
+            events = self.invoke()
+        self.assertEqual(events[-1]["type"], "done")
+        info = next(e for e in events if e["type"] == "material")
+        self.assertEqual((info["images"], info["videos"], info["video_total"]), (1, 0, 1))
+        self.assertIn("视频没有可用证据", info["coverage"])
+        parts = json.loads(self.send.call_args.args[0].data)["messages"][-1]["content"]
+        self.assertIn("120", parts[0]["text"])
+        self.assertIn('"来源":"X"', parts[0]["text"])
+        self.assertEqual([p["type"] for p in parts if p["type"] != "text"], ["image_url"])
+        self.assertIsNone(self.case.read()["summary"])
+        clip.assert_not_called()
+        glm.assert_not_called()
         self.send.assert_called_once()
 
     def test_image_uses_original_no_second_model(self):
