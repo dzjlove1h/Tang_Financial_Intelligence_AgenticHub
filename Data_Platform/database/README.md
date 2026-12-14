@@ -55,3 +55,4 @@
 | 038 | [微信全名查询请求](migrations/038_wechat_profile_requests.sql) | 单成员授权、限时请求与只读索引的候选关联 |
 | 039 | [独立快讯、版本事件、运行、异常与位点](migrations/039_flash_news.sql) | [015.1 ER 图及字段](015-财经快讯.md) |
 | 040 | [快讯非空页提交回执](migrations/040_flash_receipts.sql) | 同一批次重放不重复计数，见[隔离验收](../docs/026-财经快讯验收.md) |
+| 041 | [融合任务、模拟修订、引文与用量](migrations/041_fusion_preview.sql) | [D 阶段表定义](020-多模态证据与摘要数据设计.md#d-模拟修订与费用) · [隔离验收](../docs/020-融合摘要与修订验收.md) |

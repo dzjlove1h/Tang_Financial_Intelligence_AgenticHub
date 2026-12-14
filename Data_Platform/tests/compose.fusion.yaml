@@ -1,0 +1,17 @@
+# For check-fusion.ps1 only. Unique project, no exposed ports, no host database or application secrets.
+services:
+  db:
+    image: postgres:16.16-bookworm
+    environment:
+      POSTGRES_DB: platform
+      POSTGRES_HOST_AUTH_METHOD: trust
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d platform"]
+      interval: 1s
+      timeout: 3s
+      retries: 45
+networks:
+  default:
+    internal: true
