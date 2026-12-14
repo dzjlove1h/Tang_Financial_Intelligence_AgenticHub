@@ -97,7 +97,31 @@ def finish_attempt(cursor: RealDictCursor, job: dict, item: Completion) -> dict:
             outcome = item.quality.result
     retry = any(error.retryable for error in item.errors) and job["attempts"] < job["attempt_limit"]
     status = "retrying" if retry else "failed" if item.errors else "succeeded"
-    seconds = min(300, 5 * 2 ** min(6, job["attempts"] - 1))
+    attempt = job["attempts"]
+    if job.get("collector_type") == "weixinmp_v1":
+        cursor.execute(
+            "SELECT first_attempt FROM data.wechat_link_jobs WHERE job_id=%s", (job["id"],)
+        )
+        handoff = cursor.fetchone()
+        if handoff:
+            first = max(handoff["first_attempt"], job["attempt_limit"] - ATTEMPT_LIMIT + 1)
+            attempt = max(1, attempt - first + 1)
+            if status == "failed":
+                # No orphaned body or raw snapshot after a terminal error. A manual retry
+                # rechecks the link and skips objects that have already been archived.
+                cursor.execute(
+                    """UPDATE data.collection_runs r SET status='failed',finished_at=now(),
+                           error_reason='wechat_archive_incomplete'
+                       FROM data.wechat_link_jobs w WHERE w.job_id=%s AND w.phase='archive'
+                       AND r.id=(w.pending->>'run')::uuid AND r.status='running'""",
+                    (job["id"],),
+                )
+                cursor.execute(
+                    """UPDATE data.wechat_link_jobs SET phase='detail',pending=NULL
+                       WHERE job_id=%s AND pending IS NOT NULL""",
+                    (job["id"],),
+                )
+    seconds = min(300, 5 * 2 ** min(6, attempt - 1))
     cursor.execute(
         """UPDATE data.collector_attempts SET status=%s,finished_at=now(),errors=%s,
               execution_ms=%s,stage_durations_ms=%s,quality=%s,
@@ -166,12 +190,22 @@ def complete(item: Completion) -> dict | None:
         return finish_attempt(cursor, job, item)
 
 
-def claim(platforms: list[str], *, supports_weixinmp_v2: bool = False) -> dict | None:
+def claim(
+    platforms: list[str],
+    *,
+    supports_weixinmp_v2: bool = False,
+    wechat_links: bool = False,
+    job_ids: list[str] | None = None,
+) -> dict | None:
     """Expire abandoned leases, enqueue the next due source and lease one eligible job."""
+    if (wechat_links and platforms != ["wechat"]) or (job_ids is not None and not wechat_links):
+        raise ValueError("invalid_wechat_scope")
+    if job_ids is not None:
+        job_ids = [str(UUID(key)) for key in job_ids]
     with database() as cursor:
-        # Serialize lease selection across hosts so each platform has at most one active process.
+        # Serialize selection across hosts. A durable handoff no longer owns the desktop.
         cursor.execute("SELECT pg_advisory_xact_lock(731020)")
-        if "wechat" in platforms:
+        if "wechat" in platforms and not wechat_links:
             cursor.execute(
                 """UPDATE data.collector_jobs j SET status='failed',finished_at=now()
                 WHERE j.status='queued' AND j.collector_type='weixinmp_v2'
@@ -184,7 +218,9 @@ def claim(platforms: list[str], *, supports_weixinmp_v2: bool = False) -> dict |
             )
         cursor.execute(
             """SELECT * FROM data.collector_jobs WHERE status='running' AND lease_until<=now()
-               FOR UPDATE"""
+               AND (NOT %s OR collector_type='weixinmp_v1')
+               AND (%s::uuid[] IS NULL OR id=ANY(%s::uuid[])) FOR UPDATE""",
+            (wechat_links, job_ids, job_ids),
         )
         for job in cursor.fetchall():
             finish_attempt(
@@ -202,6 +238,7 @@ def claim(platforms: list[str], *, supports_weixinmp_v2: bool = False) -> dict |
                    JOIN data.sources s ON s.id=q.source_id JOIN data.source_accounts a ON a.id=s.account_id
                    JOIN data.collector_platform_settings p ON p.org_id=s.org_id AND p.platform=a.platform
                    WHERE q.enabled AND q.next_run_at<=now() AND a.platform=ANY(%s) AND {ELIGIBLE}
+                     AND (NOT %s OR p.collector_type='weixinmp_v1')
                      AND a.platform<>'douyin'
                      AND (a.platform<>'wechat' OR p.collector_type='weixinmp_v2'
                        OR NOT EXISTS (SELECT 1 FROM data.follow_operations f WHERE f.source_id=s.id))
@@ -214,7 +251,7 @@ def claim(platforms: list[str], *, supports_weixinmp_v2: bool = False) -> dict |
                    ON CONFLICT DO NOTHING RETURNING source_id
                ) UPDATE data.collector_schedules q SET next_run_at=now()+make_interval(secs=>interval_seconds)
                  FROM enqueued e WHERE e.source_id=q.source_id""",
-            (platforms,),
+            (platforms if job_ids is None else [], wechat_links),
         )
         cursor.execute(
             f"""SELECT j.id,j.source_id,j.collector_type,a.platform,a.handle,
@@ -242,6 +279,9 @@ def claim(platforms: list[str], *, supports_weixinmp_v2: bool = False) -> dict |
                 JOIN data.source_accounts a ON a.id=s.account_id
                 JOIN data.collector_platform_settings p ON p.org_id=s.org_id AND p.platform=a.platform
                 WHERE j.status IN ('queued','retrying') AND j.ready_at<=now() AND a.platform=ANY(%s)
+                  AND (%s::uuid[] IS NULL OR (j.id=ANY(%s::uuid[]) AND j.trigger='manual'))
+                  AND (NOT %s OR j.collector_type='weixinmp_v1')
+                  AND (%s OR NOT EXISTS (SELECT 1 FROM data.wechat_link_jobs w WHERE w.job_id=j.id))
                   AND NOT j.stop_requested AND (a.platform<>'douyin' OR j.trigger='manual')
                   AND (a.platform<>'wechat' OR j.collector_type='weixinmp_v2'
                        OR NOT EXISTS (SELECT 1 FROM data.follow_operations f WHERE f.source_id=s.id))
@@ -249,9 +289,19 @@ def claim(platforms: list[str], *, supports_weixinmp_v2: bool = False) -> dict |
                   AND {ELIGIBLE}
                   AND NOT EXISTS(SELECT 1 FROM data.collector_jobs r JOIN data.sources rs ON rs.id=r.source_id
                                  JOIN data.source_accounts ra ON ra.id=rs.account_id
-                                 WHERE r.status='running' AND ra.platform=a.platform)
+                                 WHERE r.status='running' AND ra.platform=a.platform
+                                 AND NOT (%s AND EXISTS (
+                                     SELECT 1 FROM data.wechat_link_jobs w WHERE w.job_id=r.id)))
                 ORDER BY j.ready_at,j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED""",
-            (platforms, supports_weixinmp_v2),
+            (
+                platforms,
+                job_ids,
+                job_ids,
+                wechat_links,
+                wechat_links,
+                supports_weixinmp_v2,
+                wechat_links,
+            ),
         )
         job = cursor.fetchone()
         if job is None:

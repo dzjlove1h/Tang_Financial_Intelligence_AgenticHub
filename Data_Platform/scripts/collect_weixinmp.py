@@ -9,7 +9,7 @@ from pathlib import Path
 from uuid import UUID
 
 from scripts.collector_timing import WECHAT_STAGES, forward_timings, measure_stage
-from scripts.wechat_runtime import CONTAINER_ID, V1_PYTHON_ENV, compose_command
+from scripts.wechat_runtime import CONTAINER_ID, V1_PYTHON_ENV, compose_command, v1_python
 from scripts.weixinmp_adapter import MAX_BYTES
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -145,6 +145,8 @@ def _latest(
     no_mouse: bool = False,
     collector_type: str = "weixinmp_v1",
     desktop: dict | None = None,
+    link_only: bool = False,
+    timings: dict | None = None,
 ) -> bytes:
     package = PACKAGES[collector_type]
     no_mouse = no_mouse or collector_type == "weixinmp_v2"
@@ -153,6 +155,13 @@ def _latest(
     )
     python = os.environ.get(V1_PYTHON_ENV) if collector_type == "weixinmp_v1" and no_mouse else None
     args = [python, "-m", "scripts.weixinmp_fast", "latest"] if python else [str(exe), "latest"]
+    if link_only:
+        from scripts.collector_timing import TIMING_ENV
+
+        python = v1_python()
+        if collector_type != "weixinmp_v1" or not no_mouse or not python:
+            raise RuntimeError("weixinmp_link_runtime_unavailable")
+        args = [python, "-m", "scripts.weixinmp_fast", "--link-only", "latest"]
     if no_mouse:
         args.append("--no-mouse")
         if collector_type == "weixinmp_v2":
@@ -171,10 +180,15 @@ def _latest(
             timeout=120,
             check=False,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if no_mouse else 0,
+            **({"env": {**os.environ, TIMING_ENV: "1"}} if link_only else {}),
         )
     except FileNotFoundError as error:
         raise RuntimeError("weixinmp_package_missing") from error
-    if python:
+    if timings is not None and link_only:
+        from scripts.collector_timing import stage_durations_ms
+
+        timings.update(stage_durations_ms(proc.stderr, stages=WECHAT_STAGES))
+    elif python:
         forward_timings(proc.stderr, stages=WECHAT_STAGES)
     output = proc.stderr.decode("utf-8", errors="replace")
     if desktop is not None and collector_type == "weixinmp_v2":
@@ -183,9 +197,25 @@ def _latest(
         for line in output.splitlines():
             if line in BACKGROUND_FAILURES:
                 raise RuntimeError(line)
+        if link_only:
+            for line in output.splitlines():
+                if line.startswith("LINK_ERROR "):
+                    parts = line.split()
+                    if (
+                        len(parts) == 3
+                        and parts[1] in ("launch", "search", "profile", "card", "article")
+                        and parts[2].isascii()
+                        and parts[2].isidentifier()
+                    ):
+                        fallback = f"weixinmp_{parts[1]}_{parts[2]}"[:64]
+                        break
+            else:
+                fallback = "weixinmp_link_exit"
+        else:
+            fallback = f"weixinmp_exit_{proc.returncode}"
         reason = next(
             (code for phrase, code in WINDOWS_FAILURES.items() if phrase in output),
-            f"weixinmp_exit_{proc.returncode}",
+            fallback,
         )
         raise RuntimeError(reason)
     if len(proc.stdout) > MAX_BYTES:

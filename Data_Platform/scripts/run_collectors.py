@@ -483,9 +483,24 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--platform", choices=PLATFORMS, action="append")
     parser.add_argument("--once", action="store_true", help="claim at most one task")
+    parser.add_argument("--wechat-mode", choices=("full", "links"), default="full")
+    parser.add_argument(
+        "--job-id", action="append", help="Limit link processing to these manual jobs"
+    )
     parser.add_argument("--output", type=Path, default=ROOT / ".local/collectors")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
+    if args.wechat_mode == "links":
+        if args.platform != ["wechat"] or sys.platform != "win32":
+            parser.error("Link mode requires --platform wechat on the Windows host")
+        if not __package__:
+            sys.path.insert(0, str(ROOT))
+        from scripts.run_wechat_links import run
+
+        run(args.job_id, once=args.once)
+        return
+    if args.job_id:
+        parser.error("--job-id requires --wechat-mode links")
     filters = [item for platform in args.platform or PLATFORMS for item in ("--platform", platform)]
     workspace = WechatRuntime()
     try:

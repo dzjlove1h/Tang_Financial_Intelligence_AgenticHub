@@ -10,7 +10,14 @@ from time import perf_counter_ns
 TIMING_ENV = "DP_COLLECTOR_TIMING"
 PREFIX = b"DP_STAGE_NS "
 STAGES = {b"discovery", b"detail", b"ingestion", b"archive"}
-WECHAT_STAGES = {b"wechat_describe", b"wechat_search", b"wechat_profile", b"wechat_article"}
+WECHAT_STAGES = {
+    b"wechat_describe",
+    b"wechat_search",
+    b"wechat_profile",
+    b"wechat_article",
+    b"wechat_card",
+    b"wechat_close",
+}
 NS_PER_MS = 1_000_000
 
 

@@ -9,6 +9,7 @@ import json
 import sys
 import time
 from importlib import import_module
+from urllib.parse import parse_qsl, urlsplit
 
 if __name__ == "__main__" and sys.argv[1:] == ["--probe"]:
     # uv's script environment is reusable. Never initialize UI Automation during this probe.
@@ -120,18 +121,107 @@ class SerialReader(v1.WeixinAutomation):
         return best
 
 
+class LinkReader(SerialReader):
+    """V1 no-mouse discovery only. All full-article readers remain independent."""
+
+    step = "search"
+
+    def read_latest(self, query: str, subject: str, owned_tabs: list, **selection) -> dict:
+        """Identify the account and its latest link, or fail before reading any article body."""
+        host, cards = self.search(query, reuse_exact=True)
+        prefix = query.casefold()
+        matches = [
+            button
+            for button, label in cards
+            if (label.casefold() == prefix or label.casefold().startswith(prefix + " "))
+            and subject.casefold() in label.casefold()
+        ]
+        if not matches:
+            raise RuntimeError("weixinmp_account_not_found")
+        if len(matches) != 1:
+            raise RuntimeError("weixinmp_account_ambiguous")
+        self.step = "profile"
+        profile_host, profile = self.open_tab(
+            lambda: self.click(matches[0], host),
+            lambda: next(self.browser_pages(v1.PROFILE_PAGE, showName=query), None),
+            "weixinmp_profile_not_rendered",
+            owned_tabs,
+        )
+        account = dict(parse_qsl(urlsplit(self.value(profile)).query)).get("userName")
+        if not account:
+            raise RuntimeError("weixinmp_article_identity_mismatch")
+        self.step = "card"
+        with measure_stage("wechat_card"):
+            tab = self.wait(
+                lambda: self.find(profile, self.element.NameProperty, "文章", self.types.TabItem),
+                "weixinmp_article_card_missing",
+            )
+            self.click(tab, profile_host)
+            before = {
+                v1.public_article_url(self.value(doc))
+                for _, doc in self.browser_pages(v1.ARTICLE_PAGE)
+            }
+
+            def ready_card():
+                row = self.newest_card(profile)
+                if row and (
+                    self.clickable_bounds(row[0]) is not None
+                    or self.pattern(row[0], self.ui.InvokePattern.Pattern) is not None
+                ):
+                    title = v1.card_title(row[0].Current.Name or "")
+                    if title:
+                        return row[0], row[1], title
+                return None
+
+            card, day, title = self.wait(ready_card, "weixinmp_article_card_missing")
+
+        self.step = "article"
+
+        def locate():
+            for handle, doc in self.browser_pages(v1.ARTICLE_PAGE):
+                link = v1.public_article_url(self.value(doc))
+                if not link or link in before:
+                    continue
+                # A new address alone might belong to another window. Require the card title.
+                heading = self.find(
+                    doc, self.element.AutomationIdProperty, "activity-name", visible=False
+                )
+                actual = (heading.Current.Name or "").strip() if heading is not None else ""
+                if not actual or v1.normalized_text(actual) != v1.normalized_text(title):
+                    continue
+                return handle, link, actual
+            return None
+
+        _, link, actual = self.open_tab(
+            lambda: self.click(card, profile_host),
+            locate,
+            "weixinmp_article_link_not_exposed",
+            owned_tabs,
+        )
+        return dict(
+            account=query, accountId=account, title=actual, publishedAt=day.isoformat(), url=link
+        )
+
+    @measure_stage("wechat_close")
+    def close_tabs(self, owned_tabs: list) -> None:
+        """Only close the tabs identified by the original V1 ownership checks."""
+        super().close_tabs(owned_tabs)
+
+
 def main() -> int:
     """Run a single v1 latest command. No background, mouse or automatic second attempt."""
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")
-    args = v1.parse_args(sys.argv[1:])
+    link_only = sys.argv[1:2] == ["--link-only"]
+    args = v1.parse_args(sys.argv[2:] if link_only else sys.argv[1:])
     if args.command != "latest" or not args.no_mouse or sys.platform != "win32":
         return 1
     ole = ctypes.WinDLL("ole32")
     if ole.CoInitializeEx(None, 2) < 0:
         return 1
+    reader = None
     try:
-        reader = SerialReader(no_mouse=True)
+        reader = (LinkReader if link_only else SerialReader)(no_mouse=True)
         with reader.exclusive():
             result = reader.latest(
                 args.account,
@@ -142,6 +232,11 @@ def main() -> int:
         print(json.dumps(result, ensure_ascii=False))
         return 0
     except Exception as error:
+        if link_only:
+            print(
+                f"LINK_ERROR {getattr(reader, 'step', 'launch')} {type(error).__name__}",
+                file=sys.stderr,
+            )
         print((str(error) or type(error).__name__).splitlines()[0], file=sys.stderr)
         return 1
     finally:
