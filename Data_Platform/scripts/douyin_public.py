@@ -79,6 +79,58 @@ def profile_pages(page: Page, profile_id: str, max_pages: int):
         page.mouse.wheel(0, 850)
 
 
+def newest_visible(links: list[str], works: list[dict], profile_id: str) -> str:
+    """Pick one dated work from the author's visible cards. Raise ValueError on insufficient evidence."""
+    visible = dict(work_url(url) for url in links)
+    times = {}
+    for record in works:
+        key = str(record.get("aweme_id"))
+        if key not in visible:
+            continue
+        if (record.get("author") or {}).get("sec_uid") != profile_id:
+            raise ValueError("author_mismatch")
+        published = record.get("create_time")
+        if type(published) is not int or published <= 0 or times.get(key, published) != published:
+            raise ValueError("latest_unconfirmed")
+        times[key] = published
+    if (
+        times.keys() != visible.keys()
+        or not times
+        or list(times.values()).count(max(times.values())) != 1
+    ):
+        raise ValueError("latest_unconfirmed")
+    return visible[max(times, key=times.get)]
+
+
+def latest_page(page: Page, profile_id: str):
+    """Use the first visible Works page and the corresponding normal browser responses only."""
+    responses = []
+
+    def observe(response):
+        if (
+            response.status == 200
+            and response.url.split("?", 1)[0] == BASE + "/aweme/v1/web/aweme/post/"
+        ):
+            responses.append(response)
+
+    page.on("response", observe)
+    try:
+        links, state = next(profile_pages(page, profile_id, 1))
+        if state not in ("page_limit", "list_end_reported"):
+            raise ValueError(state)
+        works = []
+        for response in responses:
+            try:
+                batch = response.json().get("aweme_list")
+                if isinstance(batch, list):
+                    works.extend(row for row in batch if isinstance(row, dict))
+            except (ValueError, AttributeError, BrowserError):
+                continue
+        yield [newest_visible(links, works, profile_id)], state
+    finally:
+        page.remove_listener("response", observe)
+
+
 def read_work(page: Page, url: str, profile_id: str) -> dict:
     """Read one matched work and author. Raise ValueError on ambiguous attribution."""
     post_id, canonical = work_url(url)

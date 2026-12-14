@@ -2,6 +2,10 @@
 !requirements.txt
 !app/
 !app/**
+!scripts/
+!scripts/x_direct.py
+!scripts/x_public_io.py
+!scripts/probe_xiaohongshu_http.py
 !database/
 !database/migrations/
 !database/migrations/*.sql

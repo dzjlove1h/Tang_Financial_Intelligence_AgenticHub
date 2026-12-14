@@ -1,0 +1,5 @@
+# Optional local-only profile reader. Grant access to one org_id/user_id, never to every member.
+services:
+  api:
+    environment:
+      DP_WECHAT_LOOKUP_MEMBER: ${DP_WECHAT_LOOKUP_MEMBER:-}

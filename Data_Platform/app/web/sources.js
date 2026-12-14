@@ -14,8 +14,8 @@ function element(tag, text, className) {
   if (className) node.className = className;
   return node;
 }
-async function api(path, method="GET", body) {
-  const response = await fetch("/v1/" + path,{method,headers:{...(token ? {Authorization:"Bearer "+token} : {}),
+async function api(path, method="GET", body, base="/v1/") {
+  const response = await fetch(base + path,{method,headers:{...(token ? {Authorization:"Bearer "+token} : {}),
     ...(memberSession ? {"X-CSRF-Token":memberSession.csrf_token,"X-Session-ID":memberSession.session_id,"X-Session-Required":"1"} : {}),
     "Content-Type":"application/json"},body:body === undefined ? undefined : JSON.stringify(body)});
   if (response.status===401 && memberSession) location.replace("/ui/account.html");

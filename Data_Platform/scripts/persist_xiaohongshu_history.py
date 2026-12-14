@@ -29,6 +29,7 @@ from scripts.probe_xiaohongshu_http import (
     checked_page,
     checkpoint,
     fetch_note,
+    latest_note,
     probe,
     profile_notes,
 )
@@ -44,6 +45,7 @@ class Note(BaseModel):
     source_url: str
     title: str = ""
     body_text: str = ""
+    published_at: str | None = None
     images: list[str] = []
     videos: list[str] = []
     has_video_player: bool = False
@@ -114,6 +116,7 @@ def stage_note(cursor, source: dict, key: str, note: Note, basis: str) -> tuple[
         source_url=note.source_url,
         title=note.title,
         body_text=note.body_text,
+        published_at=note.published_at,
         retention_basis=basis,
     )
     payload = item.model_dump(mode="json")
@@ -319,7 +322,13 @@ def existing_notes(source_id: UUID, ids: list[str]) -> dict[str, str]:
 
 
 def collect_account(
-    name: str, source_id: UUID | None, cookie: str, limit: int, storage_basis: str | None = None
+    name: str,
+    source_id: UUID | None,
+    cookie: str,
+    limit: int,
+    storage_basis: str | None = None,
+    *,
+    latest_one: bool = False,
 ) -> dict:
     """Ingest eligible notes from the verified profile's first page and report partial failures."""
     with measure_stage("discovery"):
@@ -335,7 +344,16 @@ def collect_account(
         ):
             raise ValueError("author_mismatch")
         candidates = profile_notes(page)
+        if latest_one:
+            if basic.get("userId") != author:
+                raise ValueError("author_identity_unverified")
+            newest = latest_note(page, author)
+            candidates = {newest: candidates[newest]}
         known = existing_notes(target, list(candidates))
+        if latest_one and newest in known:
+            if known[newest] != "stored":
+                raise ValueError("withdrawn_note")
+            return {"latest_note_id": newest, "new_versions": 0, "attempted": 0, "failures": []}
     observations = {}
     articles = []
     failures = []
@@ -357,6 +375,9 @@ def collect_account(
             if status["state"] in STOP_STATES:
                 break
             continue
+        if latest_one and not observation.get("published_at"):
+            failures.append({"note_id": key, "state": "publication_time_missing"})
+            continue
         observations[key] = observation
         articles.append({**status, "source_url": observation["source_url"]})
     saved = (
@@ -369,6 +390,7 @@ def collect_account(
         "account": name,
         "source_id": target,
         "scope": "profile_first_page",
+        "latest_note_id": newest if latest_one else None,
         "discovered": len(candidates),
         "already_stored": sum(state == "stored" for state in known.values()),
         "withdrawn": sum(state == "withdrawn" for state in known.values()),
@@ -390,6 +412,9 @@ def main() -> int:
     parser.add_argument(
         "--limit", type=int, help="detail requests in account mode (default 5, 1–20)"
     )
+    parser.add_argument(
+        "--latest-one", action="store_true", help="require a single newest dated profile note"
+    )
     parser.add_argument("--enable-storage", action="store_true")
     parser.add_argument("--basis", default=DEFAULT_BASIS)
     args = parser.parse_args()
@@ -404,7 +429,12 @@ def main() -> int:
     try:
         if args.account is not None:
             result = collect_account(
-                args.account.strip(), args.source_id, cookie, args.limit or 5, basis
+                args.account.strip(),
+                args.source_id,
+                cookie,
+                args.limit or 5,
+                basis,
+                latest_one=args.latest_one,
             )
         else:
             path = args.checkpoint

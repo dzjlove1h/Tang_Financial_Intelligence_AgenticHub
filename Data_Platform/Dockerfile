@@ -36,6 +36,7 @@ CMD ["python","-m","app.media"]
 
 FROM runtime AS api
 COPY app/ app/
+COPY scripts/x_direct.py scripts/x_public_io.py scripts/probe_xiaohongshu_http.py scripts/
 COPY tools/WeixinMp-Python-Collector-Verify-Windows-x64/WeixinMp-Windows-x64/WeixinMpVerify.py tools/WeixinMp-Python-Collector-Verify-Windows-x64/WeixinMp-Windows-x64/
 COPY database/migrations/ database/migrations/
 USER 65534:65534

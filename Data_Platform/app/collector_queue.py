@@ -54,6 +54,8 @@ class ArticleQuality(BaseModel):
     image_references: int | None = Field(default=None, ge=0)
     images_ready: int | None = Field(default=None, ge=0)
     detail_error: Code | None = None
+    external_content_id: str | None = Field(default=None, min_length=1, max_length=500)
+    result: Literal["stored", "unchanged"] | None = None
 
 
 class Completion(BaseModel):
@@ -68,6 +70,30 @@ class Completion(BaseModel):
 
 def finish_attempt(cursor: RealDictCursor, job: dict, item: Completion) -> dict:
     """Finish a locked attempt and schedule its next retry in the same transaction."""
+    if job.get("stop_requested"):
+        item.errors = [Failure(stage="worker", reason="subscription_cancelled", retryable=False)]
+    outcome = None
+    content = {}
+    if (
+        not item.errors
+        and item.quality
+        and item.quality.external_content_id
+        and item.quality.result
+    ):
+        cursor.execute(
+            """SELECT c.id,c.version FROM data.contents c
+               JOIN data.source_contents sc ON sc.content_id=c.id
+               WHERE sc.source_id=%s AND c.external_content_id=%s AND c.status='active' LIMIT 2""",
+            (job["source_id"], item.quality.external_content_id),
+        )
+        rows = cursor.fetchall()
+        if len(rows) != 1:
+            item.errors = [
+                Failure(stage="ingestion", reason="result_content_mismatch", retryable=False)
+            ]
+        else:
+            content = rows[0]
+            outcome = item.quality.result
     retry = any(error.retryable for error in item.errors) and job["attempts"] < job["attempt_limit"]
     status = "retrying" if retry else "failed" if item.errors else "succeeded"
     seconds = min(300, 5 * 2 ** min(6, job["attempts"] - 1))
@@ -90,9 +116,19 @@ def finish_attempt(cursor: RealDictCursor, job: dict, item: Completion) -> dict:
     )
     cursor.execute(
         """UPDATE data.collector_jobs SET status=%s,lease_until=NULL,
+           result_state=%s,result_content_id=%s,result_version=%s,
            ready_at=CASE WHEN %s THEN now()+make_interval(secs=>%s) ELSE ready_at END,
            finished_at=CASE WHEN %s THEN NULL ELSE now() END WHERE id=%s RETURNING *""",
-        (status, retry, seconds, retry, job["id"]),
+        (
+            status,
+            outcome,
+            content.get("id"),
+            content.get("version"),
+            retry,
+            seconds,
+            retry,
+            job["id"],
+        ),
     )
     return cursor.fetchone()
 
@@ -144,6 +180,9 @@ def claim(platforms: list[str], *, supports_weixinmp_v2: bool = False) -> dict |
                    JOIN data.sources s ON s.id=q.source_id JOIN data.source_accounts a ON a.id=s.account_id
                    JOIN data.collector_platform_settings p ON p.org_id=s.org_id AND p.platform=a.platform
                    WHERE q.enabled AND q.next_run_at<=now() AND a.platform=ANY(%s) AND {ELIGIBLE}
+                     AND a.platform<>'douyin'
+                     AND (a.platform<>'wechat' OR p.collector_type='weixinmp_v2'
+                       OR NOT EXISTS (SELECT 1 FROM data.follow_operations f WHERE f.source_id=s.id))
                      AND NOT EXISTS(SELECT 1 FROM data.collector_jobs j WHERE j.source_id=s.id
                                     AND j.status IN ('queued','running','retrying'))
                    ORDER BY q.next_run_at,q.source_id LIMIT 1 FOR UPDATE OF q SKIP LOCKED
@@ -157,11 +196,15 @@ def claim(platforms: list[str], *, supports_weixinmp_v2: bool = False) -> dict |
         )
         cursor.execute(
             f"""SELECT j.id,j.source_id,j.collector_type,a.platform,a.handle,
+                       EXISTS(SELECT 1 FROM data.follow_operations f WHERE f.source_id=s.id) AS follow_flow,
                        coalesce(s.display_label,a.display_name) AS name
                 FROM data.collector_jobs j JOIN data.sources s ON s.id=j.source_id
                 JOIN data.source_accounts a ON a.id=s.account_id
                 JOIN data.collector_platform_settings p ON p.org_id=s.org_id AND p.platform=a.platform
                 WHERE j.status IN ('queued','retrying') AND j.ready_at<=now() AND a.platform=ANY(%s)
+                  AND NOT j.stop_requested AND (a.platform<>'douyin' OR j.trigger='manual')
+                  AND (a.platform<>'wechat' OR j.collector_type='weixinmp_v2'
+                       OR NOT EXISTS (SELECT 1 FROM data.follow_operations f WHERE f.source_id=s.id))
                   AND (%s OR j.collector_type IS DISTINCT FROM 'weixinmp_v2')
                   AND {ELIGIBLE}
                   AND NOT EXISTS(SELECT 1 FROM data.collector_jobs r JOIN data.sources rs ON rs.id=r.source_id

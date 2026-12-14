@@ -14,12 +14,12 @@ from playwright.sync_api import sync_playwright
 
 if __package__:
     from .collector_timing import TIMING_ENV, measure_stage
-    from .douyin_public import profile_pages, read_work, work_url
+    from .douyin_public import latest_page, profile_pages, read_work, work_url
     from .douyin_sources import BASE, FOLLOWED_DOUYIN, PROFILE_ID, DouyinSource, resolve_accounts
     from .x_public_io import ROOT, write_json
 else:
     from collector_timing import TIMING_ENV, measure_stage
-    from douyin_public import profile_pages, read_work, work_url
+    from douyin_public import latest_page, profile_pages, read_work, work_url
     from douyin_sources import BASE, FOLLOWED_DOUYIN, PROFILE_ID, DouyinSource, resolve_accounts
     from x_public_io import ROOT, write_json
 
@@ -47,6 +47,9 @@ def collect(page, account: DouyinSource, folder: Path, args) -> dict:
     if not PROFILE_ID.fullmatch(profile):
         raise ValueError("invalid_profile_id")
     path = folder / f"{profile}.json"
+    latest = getattr(args, "latest_one", False)
+    if latest and path.exists():
+        raise ValueError("fresh_output_required")
     state = (
         json.loads(path.read_text(encoding="utf-8"))
         if path.exists()
@@ -68,7 +71,7 @@ def collect(page, account: DouyinSource, folder: Path, args) -> dict:
         if source not in row["discovered_from"]:
             row["discovered_from"].append(source)
 
-    for post_id in account.sample_ids:
+    for post_id in () if latest else account.sample_ids:
         discover(f"{BASE}/video/{post_id}", "initial_list")
     for url in args.post_url:
         discover(url, "cli")
@@ -77,7 +80,12 @@ def collect(page, account: DouyinSource, folder: Path, args) -> dict:
     index.update(checked_at=datetime.now(UTC).isoformat(), index_url=profile_url)
     try:
         with measure_stage("discovery"):
-            for urls, result in profile_pages(page, profile, args.max_pages):
+            pages = (
+                latest_page(page, profile)
+                if latest
+                else profile_pages(page, profile, args.max_pages)
+            )
+            for urls, result in pages:
                 for url in urls:
                     discover(url, profile_url)
                 index["result"] = result
@@ -108,6 +116,8 @@ def collect(page, account: DouyinSource, folder: Path, args) -> dict:
         try:
             with measure_stage("detail"):
                 work = read_work(page, row["url"], profile)
+                if latest and not work.get("published_at"):
+                    raise ValueError("publication_time_missing")
         except (ValueError, BrowserError) as error:
             row["result"] = str(error) if isinstance(error, ValueError) else type(error).__name__
         else:
@@ -143,6 +153,9 @@ def main() -> None:
         "--max-pages", type=int, default=5, help="profile scroll batches per creator"
     )
     parser.add_argument("--max-posts", type=int, help="detail attempts per creator")
+    parser.add_argument(
+        "--latest-one", action="store_true", help="one confirmed newest work, no historical seeds"
+    )
     parser.add_argument("--post-url", action="append", default=[], help="extra official work URL")
     parser.add_argument("--resume", action="store_true", help="skip previously verified works")
     parser.add_argument(
@@ -151,6 +164,10 @@ def main() -> None:
         help="persist existing checkpoints without opening a browser",
     )
     args = parser.parse_args()
+    if args.latest_one and (
+        args.resume or args.archive_only or args.post_url or not args.source_id
+    ):
+        parser.error("--latest-one requires a single --source-id and a fresh read")
     if args.max_pages < 1 or (args.max_posts is not None and args.max_posts < 1):
         parser.error("limits must be positive")
     names = {name.casefold() for name in args.handle or ()}

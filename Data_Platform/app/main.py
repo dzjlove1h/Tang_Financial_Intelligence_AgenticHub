@@ -15,6 +15,7 @@ from .db import database
 from .deepseek import router as deepseek_router
 from .enrichment import router as enrichment_router
 from .events import router as events_router
+from .follows import router as follows_router
 from .http_errors import install_error_contract
 from .ingestion import router as ingestion_router
 from .local_access import install_local_access
@@ -40,6 +41,7 @@ install_local_access(app)
 app.include_router(login_router)
 app.include_router(accounts_router)
 app.include_router(sources_router)
+app.include_router(follows_router)
 app.include_router(imports_router)
 app.include_router(ingestion_router)
 app.include_router(contents_router)

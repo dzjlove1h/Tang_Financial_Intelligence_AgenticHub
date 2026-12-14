@@ -146,7 +146,7 @@ def _latest(instructions, handle, uid):
     return key
 
 
-def profile(handle: str) -> Profile:
+def profile(handle: str, *, fields: dict | None = None) -> Profile:
     """Verify the public identity and choose the newest main post. Raise PageError on ambiguity."""
     if not HANDLE.fullmatch(handle):
         raise PageError("x_source_handle_required")
@@ -179,6 +179,13 @@ def profile(handle: str) -> Profile:
             ),
             None,
         )
+        if fields is not None:
+            fields.update(
+                avatar_url=(user.get("avatar") or {}).get("image_url"),
+                bio=(user.get("profile_bio") or {}).get("description"),
+                verification=(user.get("verification") or {}).get("is_blue_verified"),
+                followers_count=(user.get("relationship_counts") or {}).get("followers"),
+            )
         if user["privacy"]["protected"]:
             return Profile(canonical, uid, name, None, "x_profile_protected")
         if not timeline:
@@ -288,6 +295,23 @@ def _media(tweet, handle, key):
     if not result and (cover := _card_cover(tweet)):
         result.append(cover)
     return result
+
+
+def verify_post_owner(account: Profile, key: str) -> None:
+    """Check a pasted post against its profile without fetching media. Raise PageError on mismatch."""
+    try:
+        for data in _data(_read(account.handle, key)):
+            if "tweet_result_by_rest_id" in data:
+                tweet = _result(data["tweet_result_by_rest_id"])
+                if tweet.get("__typename") != "Tweet" or tweet.get("rest_id") != key:
+                    raise PageError("x_post_mismatch")
+                _author(tweet, account.handle, account.user_id)
+                return
+        raise PageError("x_detail_unavailable")
+    except PageError:
+        raise
+    except (KeyError, AttributeError, TypeError, ValueError, RecursionError) as exc:
+        raise PageError("x_detail_format") from exc
 
 
 def detail(account: Profile) -> dict:

@@ -10,7 +10,14 @@ from unittest.mock import patch
 from playwright.sync_api import sync_playwright
 
 from scripts.collect_douyin_history import collect
-from scripts.douyin_public import BASE, merge_media, profile_pages, read_work, work_url
+from scripts.douyin_public import (
+    BASE,
+    merge_media,
+    newest_visible,
+    profile_pages,
+    read_work,
+    work_url,
+)
 from scripts.douyin_sources import DouyinSource, resolve_accounts
 
 PROFILE = "MS4wSampleAuthor"
@@ -126,6 +133,20 @@ class DouyinHistory(unittest.TestCase):
 
 
 class DouyinFollowTests(unittest.TestCase):
+    def test_latest_one_checks_every_visible_card_and_rejects_wrong_author(self):
+        second = str(int(POST) + 1)
+        links = [URL, f"{BASE}/video/{second}"]
+        works = [
+            {"aweme_id": POST, "author": {"sec_uid": PROFILE}, "create_time": 10},
+            {"aweme_id": second, "author": {"sec_uid": PROFILE}, "create_time": 20},
+        ]
+        self.assertEqual(newest_visible(links, works, PROFILE), links[1])
+        with self.assertRaisesRegex(ValueError, "latest_unconfirmed"):
+            newest_visible(links, works[:1], PROFILE)
+        works[1]["author"]["sec_uid"] = "MS4wAnotherAuthor"
+        with self.assertRaisesRegex(ValueError, "author_mismatch"):
+            newest_visible(links, works, PROFILE)
+
     def test_database_homepage_adds_a_creator_and_does_not_inherit_another_authors_samples(self):
         source = {
             "id": "new-source",

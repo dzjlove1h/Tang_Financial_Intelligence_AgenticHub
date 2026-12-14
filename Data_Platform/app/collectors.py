@@ -18,6 +18,7 @@ from .collector_queue import (
     WechatCollector,
 )
 from .db import database
+from .follow_storage import check_follow_storage
 from .sources import visible_source
 
 router = APIRouter(prefix="/v1", tags=["platform collection"])
@@ -46,6 +47,7 @@ class CollectionSchedule(Switch):
 
 class Trigger(BaseModel):
     operation_id: UUID
+    storage_days: int | None = Field(default=None, ge=1, le=36500)
     collector_type: WechatCollector | None = None
 
 
@@ -129,8 +131,23 @@ def get_schedule(source_id: UUID, actor: CurrentActor) -> dict:
 def configure_schedule(source_id: UUID, schedule: CollectionSchedule, actor: CurrentActor) -> dict:
     with database() as cursor:
         visible_source(cursor, actor, source_id, write=True)
+        if schedule.enabled:
+            check_follow_storage(cursor, actor, str(source_id))
+        return save_schedule(cursor, source_id, schedule)
+
+
+def save_schedule(cursor: RealDictCursor, source_id: UUID, schedule: CollectionSchedule) -> dict:
+    """Persist an authorized schedule or raise HTTP 422 for manual-only platforms."""
+    if schedule.enabled:
         cursor.execute(
-            """INSERT INTO data.collector_schedules(source_id,enabled,interval_seconds,next_run_at)
+            """SELECT a.platform FROM data.sources s JOIN data.source_accounts a
+                       ON a.id=s.account_id WHERE s.id=%s""",
+            (str(source_id),),
+        )
+        if cursor.fetchone()["platform"] == "douyin":
+            raise HTTPException(422, "douyin_manual_only")
+    cursor.execute(
+        """INSERT INTO data.collector_schedules(source_id,enabled,interval_seconds,next_run_at)
                VALUES (%s,%s,%s,now()+make_interval(secs=>%s))
                ON CONFLICT(source_id) DO UPDATE SET enabled=excluded.enabled,
                interval_seconds=excluded.interval_seconds,
@@ -138,14 +155,14 @@ def configure_schedule(source_id: UUID, schedule: CollectionSchedule, actor: Cur
                                     IS DISTINCT FROM (excluded.enabled,excluded.interval_seconds)
                                 THEN excluded.next_run_at ELSE collector_schedules.next_run_at END
                RETURNING *""",
-            (
-                str(source_id),
-                schedule.enabled,
-                schedule.interval_seconds,
-                schedule.interval_seconds,
-            ),
-        )
-        return cursor.fetchone()
+        (
+            str(source_id),
+            schedule.enabled,
+            schedule.interval_seconds,
+            schedule.interval_seconds,
+        ),
+    )
+    return cursor.fetchone()
 
 
 def require_eligible(cursor: RealDictCursor, source_id: UUID) -> dict:
@@ -168,28 +185,37 @@ def require_eligible(cursor: RealDictCursor, source_id: UUID) -> dict:
 def trigger_collection(source_id: UUID, request: Trigger, actor: CurrentActor) -> dict:
     with database() as cursor:
         visible_source(cursor, actor, source_id, write=True)
-        key = (str(source_id), str(request.operation_id))
-        cursor.execute(
-            "SELECT * FROM data.collector_jobs WHERE source_id=%s AND operation_id=%s", key
-        )
-        existing = cursor.fetchone()
-        if existing:
-            if request.collector_type and request.collector_type != existing["collector_type"]:
-                raise HTTPException(409, "Operation already submitted with another collector")
-            return existing
-        settings = require_eligible(cursor, source_id)
-        selected = _collector_type(
-            settings["platform"], request.collector_type or settings["collector_type"]
-        )
-        cursor.execute(
-            """INSERT INTO data.collector_jobs(source_id,operation_id,trigger,attempt_limit,collector_type)
-               VALUES (%s,%s,'manual',%s,%s) ON CONFLICT DO NOTHING RETURNING *""",
-            (*key, ATTEMPT_LIMIT, selected),
-        )
-        job = cursor.fetchone()
-        if not job:
-            raise HTTPException(409, "A collection job is already active for this source")
-        return job
+        check_follow_storage(cursor, actor, str(source_id), request.storage_days)
+        return enqueue(cursor, source_id, request)
+
+
+def enqueue(cursor: RealDictCursor, source_id: UUID, request: Trigger) -> dict:
+    """Queue one authorized source inside the caller's transaction, or raise HTTP 409."""
+    key = (str(source_id), str(request.operation_id))
+    cursor.execute("SELECT * FROM data.collector_jobs WHERE source_id=%s AND operation_id=%s", key)
+    existing = cursor.fetchone()
+    if existing:
+        if request.collector_type and request.collector_type != existing["collector_type"]:
+            raise HTTPException(409, "Operation already submitted with another collector")
+        return existing
+    settings = require_eligible(cursor, source_id)
+    selected = _collector_type(
+        settings["platform"], request.collector_type or settings["collector_type"]
+    )
+    if selected == "weixinmp_v1":
+        cursor.execute("SELECT 1 FROM data.follow_operations WHERE source_id=%s LIMIT 1", (key[0],))
+        if cursor.fetchone():
+            raise HTTPException(409, "background_only")
+    attempts = 1 if settings["platform"] == "douyin" else ATTEMPT_LIMIT
+    cursor.execute(
+        """INSERT INTO data.collector_jobs(source_id,operation_id,trigger,attempt_limit,collector_type)
+           VALUES (%s,%s,'manual',%s,%s) ON CONFLICT DO NOTHING RETURNING *""",
+        (*key, attempts, selected),
+    )
+    job = cursor.fetchone()
+    if not job:
+        raise HTTPException(409, "A collection job is already active for this source")
+    return job
 
 
 def query_jobs(cursor: RealDictCursor, actor: Actor, filters: JobFilters) -> list[dict]:
@@ -297,11 +323,23 @@ def redrive(source_id: UUID, job_id: UUID, actor: CurrentActor) -> dict:
                 raise HTTPException(404, "Collection job not found")
             if previous["status"] != "failed":
                 raise HTTPException(409, "Only a failed collection job can be retried")
-            require_eligible(cursor, source_id)
+            settings = require_eligible(cursor, source_id)
+            if previous["stop_requested"]:
+                raise HTTPException(409, "job_cancelled")
+            check_follow_storage(cursor, actor, str(source_id))
+            if previous["collector_type"] == "weixinmp_v1":
+                cursor.execute(
+                    "SELECT 1 FROM data.follow_operations WHERE source_id=%s LIMIT 1",
+                    (str(source_id),),
+                )
+                if cursor.fetchone():
+                    raise HTTPException(409, "background_only")
+            if settings["platform"] == "douyin" and previous["trigger"] != "manual":
+                raise HTTPException(409, "douyin_manual_only")
             cursor.execute(
                 """UPDATE data.collector_jobs SET status='retrying',ready_at=now(),finished_at=NULL,
                    attempt_limit=attempts+%s WHERE id=%s AND status='failed' RETURNING *""",
-                (ATTEMPT_LIMIT, str(job_id)),
+                (1 if settings["platform"] == "douyin" else ATTEMPT_LIMIT, str(job_id)),
             )
             job = cursor.fetchone()
             if not job:

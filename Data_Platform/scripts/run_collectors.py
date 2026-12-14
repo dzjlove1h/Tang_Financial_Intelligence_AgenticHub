@@ -19,6 +19,14 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORMS = ("x", "wechat", "douyin", "xiaohongshu")
 PERMANENT = {
+    "rate_limited",
+    "cross_origin_redirect",
+    "verification_required",
+    "latest_unconfirmed",
+    "publication_time_missing",
+    "withdrawn_note",
+    "x_lease_cancelled",
+    "platform_error",
     "access_denied",
     "account_not_configured",
     "active_followed_source_does_not_match",
@@ -125,8 +133,8 @@ def command_for(job: dict, output: Path, container_name: str) -> list[str]:
             "--max-pages",
             "1",
             "--max-posts",
-            "5",
-            "--resume",
+            "1",
+            "--latest-one",
         ]
     compose = [
         "docker",
@@ -157,6 +165,7 @@ def command_for(job: dict, output: Path, container_name: str) -> list[str]:
             job["name"],
             "--source-id",
             source,
+            *(["--latest-one"] if job.get("follow_flow") else []),
         ]
     ca = Path(os.environ.get("DP_X_CA_FILE") or ROOT / ".local/x-ca.pem")
     if ca.is_file():
@@ -165,6 +174,8 @@ def command_for(job: dict, output: Path, container_name: str) -> list[str]:
         )
     elif os.environ.get("DP_X_CA_FILE"):
         raise ValueError("x_ca_file_missing")
+    if job.get("id") and job.get("attempt"):
+        compose.extend(["-e", f"DP_COLLECTOR_LEASE={job['id']}/{job['attempt']}"])
     return [
         *compose,
         "-e",
@@ -282,23 +293,53 @@ def execute(job: dict, root: Path) -> tuple[list[dict], dict[str, int], dict | N
     """Return code-based diagnostics, measured stage durations and optional article quality."""
     output = root / job["source_id"]
     platform = job["platform"]
+    if platform == "douyin":
+        output = output / f"{job['id']}-{job['attempt']}"
     name = f"dp-collect-{job['id']}-{job['attempt']}"
     stderr = b""
     quality = None
     try:
         output.mkdir(parents=True, exist_ok=True)
-        if platform == "douyin":
-            for report in ("summary-selected.json", "archive-selected.json"):
-                (output / report).unlink(missing_ok=True)
         if platform == "wechat" and sys.platform != "win32":
             return [failure("launch", "unsupported_host")], {}, None
         result = run_command(command_for(job, output, name), job["timeout_seconds"])
         stderr = result.stderr
         errors = get_errors(platform, result, output)
+        if job.get("follow_flow"):
+            for error in errors:
+                if error["reason"] == "x_http_429":
+                    error["retryable"] = False
         if platform == "wechat":
             report = read_report(result.stdout)
             quality = wechat_quality(report)
             if not errors and (not quality or "body_chars" not in quality):
+                errors = [failure("worker", "collector_result_unavailable")]
+        if not errors and not result.returncode:
+            report = read_report(result.stdout)
+            key = report.get(
+                {"x": "external_id", "wechat": "article_id", "xiaohongshu": "latest_note_id"}.get(
+                    platform
+                )
+            )
+            changed = report.get("inserted" if platform == "x" else "new_versions")
+            if platform == "douyin":
+                path = output / "archive-selected.json"
+                archive = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+                records = [
+                    r
+                    for group in archive.values()
+                    for r in group
+                    if r["source_id"] == job["source_id"]
+                ]
+                if len(records) == 1:
+                    key, changed = records[0]["post_id"], records[0]["changed"]
+            if key and changed is not None:
+                quality = {
+                    **(quality or {}),
+                    "external_content_id": str(key),
+                    "result": "stored" if changed else "unchanged",
+                }
+            elif job.get("follow_flow") or platform == "douyin":
                 errors = [failure("worker", "collector_result_unavailable")]
         if result.returncode and not errors:
             errors = [failure("launch", f"collector_exit_{abs(result.returncode)}")]
