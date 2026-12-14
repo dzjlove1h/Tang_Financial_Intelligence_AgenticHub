@@ -1,6 +1,6 @@
 # PowerShell 7, Docker. Fixtures only. Never load the live Compose stack.
 param(
-    [Parameter(Mandatory)][ValidateSet('D1','D2','D3','D4','E1','E3','E4')][string]$Stage,
+    [Parameter(Mandatory)][ValidateSet('D1','D2','D3','D4','E1','E3','E4','F1')][string]$Stage,
     [string]$Image='tang-data-platform-media:020c-test',
     [switch]$ExportSchema
 )
@@ -14,7 +14,7 @@ $test='tests.check_fusion_'+$Stage.ToLowerInvariant()
 $flags=@('run','--rm','--pull','never','--entrypoint','python','-w','/srv',
     '-e','PYTHONDONTWRITEBYTECODE=1','-e','DP_ENV=local','-e','DP_MM_FUSION=simulation',
     '-v',"$root/app:/srv/app:ro",'-v',"$root/tests:/srv/tests:ro")
-if ($Stage -in 'D3','D4','E1','E3','E4') {
+if ($Stage -in 'D3','D4','E1','E3','E4','F1') {
     $oldFile=$env:COMPOSE_FILE
     $oldProject=$env:COMPOSE_PROJECT_NAME
     $group='dp-fusion-test-'+[guid]::NewGuid().ToString('N')
@@ -36,6 +36,12 @@ if ($Stage -in 'D3','D4','E1','E3','E4') {
             & "$root/scripts/export-schema.ps1" -Check
         }
         $cases=@($test)
+        if ($Stage -eq 'F1') {
+            $model=(Resolve-Path -LiteralPath "$root/.local/models/paraformer-zh-onnx").Path
+            $flags+=@('-e','DP_VIDEO_TEST_ISOLATED=1','-e','OMP_THREAD_LIMIT=1',
+                '-e','OMP_NUM_THREADS=1','-v',"${model}:/models/paraformer:ro")
+            $cases=@("$test.Timing.test_short","$test.Timing.test_long","$test.Timing.test_partial")
+        }
         if ($Stage -eq 'E4') {
             # Mount just the import dependencies of app.main, matching the API Dockerfile.
             foreach ($path in @('scripts/probe_xiaohongshu_http.py','scripts/x_direct.py','scripts/x_public_io.py',
