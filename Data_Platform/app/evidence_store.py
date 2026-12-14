@@ -26,7 +26,7 @@ def load_manifest(
     """Recheck original source, version, policy and object lifetimes. Raise 404/403 when unavailable."""
     db.execute(
         """SELECT c.id,c.source_id,c.author_name,c.platform,v.version,v.content_hash,
-          v.snapshot,v.created_at,i.imported_at,s.scope,s.business_status,
+          v.snapshot,v.created_at,i.imported_at,s.scope,s.business_status,s.access_status,
           (v.body_erased_at IS NULL AND data.body_visible(c.source_id,c.id,v.version)) AS visible
         FROM data.contents c JOIN data.content_versions v ON c.id=v.content_id
         JOIN data.manual_inputs i ON i.id=v.input_id
@@ -49,8 +49,8 @@ def load_manifest(
             raise HTTPException(403, "live_disabled")
         db.execute(
             """SELECT 1 FROM identity.memberships
-               WHERE org_id=%s AND user_id=%s AND status='active'""",
-            (actor.org_id, actor.user_id),
+               WHERE org_id=%s AND user_id=%s AND role=%s AND status='active'""",
+            (actor.org_id, actor.user_id, actor.role),
         )
         if not db.fetchone():
             raise HTTPException(403, "member_login_required")
@@ -68,15 +68,28 @@ def load_manifest(
     )
     policies = db.fetchall()
     allowed = {p["kind"] for p in policies if p["storage_allowed"] and p["active"]}
-    if (
-        row["business_status"] == "archived"
-        or not row["visible"]
-        or not {"body", "summary"} <= allowed
-    ):
+    if row["business_status"] == "archived" or not row["visible"] or "body" not in allowed:
         raise HTTPException(403, "retention_not_allowed")
-    row["image_allowed"] = {"image", "transcript"} <= allowed
+    # Only source managers can be offered an ephemeral grant. A policy that exists,
+    # including one that is denied or expired, always wins. No other caller can opt in.
+    present = {p["kind"] for p in policies}
+    offer = (
+        realtime
+        and row["platform"] == "x"
+        and "summary" not in present
+        and os.getenv("DP_LIVE_X_ONCE") in {"deepseek", "deepseek_glm"}
+        and row["business_status"] == "active"
+        and row["access_status"] not in ("restricted", "unavailable")
+        and (row["scope"] == "personal" or actor.role == "admin")
+    )
+    if "summary" not in allowed and not offer:
+        raise HTTPException(403, "retention_not_allowed")
+    originals_only = offer and "transcript" not in present
+    row["image_allowed"] = "image" in allowed and (originals_only or "transcript" in allowed)
     row["video_mode"] = video
-    row["video_allowed"] = video and {"video", "transcript"} <= allowed
+    row["video_allowed"] = (
+        video and "video" in allowed and (originals_only or "transcript" in allowed)
+    )
     row["policy_revision"] = digest(
         [(p["kind"], p["storage_allowed"], p["retention_days"], p["changed_at"]) for p in policies]
     )
@@ -91,20 +104,29 @@ def load_manifest(
                      o.created_at+make_interval(days=>t.retention_days)) AS until_at
           FROM data.content_objects o
           JOIN data.retention_policies p ON p.source_id=%s AND p.kind=o.kind AND p.storage_allowed
-          JOIN data.retention_policies t ON t.source_id=p.source_id AND t.kind='transcript' AND t.storage_allowed
+          LEFT JOIN data.retention_policies t ON t.source_id=p.source_id AND t.kind='transcript'
           WHERE o.content_id=%s AND o.version=%s AND o.kind IN ('image','video')
+            AND (t.storage_allowed OR (%s AND t.kind IS NULL))
             AND o.status IN ('reference','pending','ready')
             AND (o.expires_at IS NULL OR o.expires_at>now())
             AND (p.retention_days IS NULL OR o.created_at+make_interval(days=>p.retention_days)>now())
             AND (t.retention_days IS NULL OR o.created_at+make_interval(days=>t.retention_days)>now())
           ORDER BY (o.presentation->>'position')::int NULLS LAST,o.created_at,o.id"""
-            + (" FOR SHARE OF o,p,t" if write else ""),
-            (source, str(content_id), version),
+            # The policy query above already locks all participating policies for writes.
+            + (" FOR SHARE OF o,p" if write else ""),
+            (source, str(content_id), version, originals_only),
         )
         objects = db.fetchall()
         expiries.extend(o["until_at"] for o in objects if o["until_at"])
     row["expires_at"] = min(expiries, default=None)
-    return build_manifest(row, objects)
+    manifest = build_manifest(row, objects)
+    if offer:
+        manifest.metadata["x_once"] = {
+            "reuse": "transcript" in allowed,
+            "visual": os.getenv("DP_LIVE_X_ONCE") == "deepseek_glm"
+            and os.getenv("DP_LIVE_VIDEO") == "true",
+        }
+    return manifest
 
 
 def cached(db, manifest: Manifest) -> dict[str, dict]:

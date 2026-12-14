@@ -3,6 +3,7 @@
 param(
     [ValidateSet('mobile','members')][string]$Server='mobile',
     [ValidateSet('Detect','Live','Published')][string]$Mode='Detect',
+    [switch]$ParallelReader,
     [switch]$CheckOnly
 )
 $ErrorActionPreference='Stop'
@@ -14,7 +15,9 @@ Push-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 try {
     $env:READER_SUMMARY='published'
     $env:DP_LIVE_READER_KEY=$null
-    $url='http://127.0.0.1:18769'
+    $readerPort=if($ParallelReader){'18770'}else{'18769'}
+    $readerName=if($ParallelReader){'tang-020-live-reader-2'}else{'tang-020-live-reader-1'}
+    $url="http://127.0.0.1:$readerPort"
     $health=$null
     if ($Mode -ne 'Published') {
         try {
@@ -27,10 +30,10 @@ try {
         if ($health.status -ne 'ready' -or !$health.manual -or $health.persistent -ne $false) {
             throw 'Unknown reader configuration'
         }
-        $container=(docker inspect tang-020-live-reader-1 | ConvertFrom-Json)[0]
+        $container=(docker inspect $readerName | ConvertFrom-Json)[0]
         $binding=@($container.NetworkSettings.Ports.'8000/tcp')
         if (!$container.State.Running -or !$container.HostConfig.ReadonlyRootfs -or
-            $binding.Count -ne 1 -or $binding[0].HostIp -ne '127.0.0.1' -or $binding[0].HostPort -ne '18769' -or
+            $binding.Count -ne 1 -or $binding[0].HostIp -ne '127.0.0.1' -or $binding[0].HostPort -ne $readerPort -or
             'DP_LIVE_SUMMARY=manual' -notin $container.Config.Env) {throw 'Check reader binding and mode'}
         $entry=@($container.Config.Env | Where-Object { $_ -cmatch '^DP_LIVE_READER_KEY=[A-Fa-f0-9]{64}$' })
         if ($entry.Count -ne 1) {throw 'Missing server credential'}

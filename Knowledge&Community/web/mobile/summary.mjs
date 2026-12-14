@@ -3,6 +3,21 @@ import { liveEnabled, summaryRun } from "./summary-live.mjs";
 import { failedView, materialLine, renderSections, waitingView } from "./summary-view.mjs";
 import { button, displayTitle, el, icon, platformBadge, platforms, sheet } from "./ui.mjs";
 
+// During the local rollout keep member and operator identities on separate sites.
+// Navigation passes only a content/version fragment. Never forward a session or a grant.
+export function alternateXReader(origin, run) {
+  const { item } = run;
+  if (!run.live || item.platform !== "x" || run.errorCode !== "retention_not_allowed" ||
+      !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(item.id) ||
+      !Number.isSafeInteger(item.version) || item.version < 1) return null;
+  const url = new Map([
+    ["http://127.0.0.1:4173", "http://127.0.0.1:4184"],
+    ["http://127.0.0.1:4183", "http://127.0.0.1:4184"],
+    ["http://localhost:4180", "http://localhost:4185"],
+  ]).get(origin);
+  return url ? `${url}/#/a/${item.id}/v/${item.version}` : null;
+}
+
 export function createSummary(dialog, { onListenSummary, onReadOriginal }) {
   const status = el("small", "sum-status");
   const head = el("div", "sheet-head", el("h2", null, el("span", "ai-badge", icon("spark")), "AI 摘要", status));
@@ -33,6 +48,23 @@ export function createSummary(dialog, { onListenSummary, onReadOriginal }) {
       run.live ? (streaming ? "生成中" : "实时") : (streaming && run.text ? "读取中" : "");
     const stopLabel = run.live ? "停止生成" : "停止读取";
     const read = button("btn ghost", [icon("doc"), "读原文"], () => { drawer.close(); onReadOriginal(item); });
+    if (run.status === "consent") {
+      status.textContent = "待确认";
+      const { images, reuse, visual } = run.consent;
+      const inputs = ["帖子信息和正文"];
+      if (images) inputs.push(`最多 ${images} 张原图`);
+      if (reuse) inputs.push("已有视频解析结果");
+      if (visual) inputs.push("视频画面分析结果");
+      const box = el("div", "gen", el("span", "ai-badge", icon("spark")),
+        el("strong", null, "仅为这篇 X 帖子生成摘要"),
+        visual ? el("p", null, "GLM-5.3-Flash 分析一个视频开头最多 18 秒的静音画面。") : null,
+        el("p", null, `DeepSeek Flash 将综合${inputs.join("、")}生成摘要。${visual ? "" : "不上传视频。"}`),
+        el("p", null, `${visual ? "两个模型各" : "模型"}最多调用一次，可能计费。摘要仅本页可见，不更改来源权限。`));
+      box.setAttribute("role", "status");
+      body.replaceChildren(reference(item), box);
+      foot.replaceChildren(button("btn ai", "仅本次生成", () => start(item, { live: true, explicit: true, confirm: run })), read);
+      return;
+    }
     if (!run.text && run.status === "stopped") {
       body.replaceChildren(reference(item), el("div", "gen", el("strong", null, "已停止生成"),
         button("btn ai small", "重新生成", () => start(item, { live: true, explicit: true, renew: true }))));
@@ -45,6 +77,16 @@ export function createSummary(dialog, { onListenSummary, onReadOriginal }) {
       return;
     }
     if (run.status === "failed" && !run.text) {
+      const target = alternateXReader(location.origin, run);
+      if (target) {
+        const link = el("a", "btn ai", "打开新版阅读页");
+        link.href = target;
+        link.rel = "noreferrer";
+        body.replaceChildren(reference(item), el("div", "gen", el("strong", null, "此入口没有本帖的摘要权限"),
+          el("p", null, "可在新版阅读页点「AI 摘要」核对单篇授权。打开原文不会调用模型。")));
+        foot.replaceChildren(link, read);
+        return;
+      }
       const denied = ["summary_export_denied", "retention_not_allowed", "content_unavailable", "platform_auth_required"].includes(run.errorCode);
       body.replaceChildren(reference(item), failedView(run.error, denied ? null :
         () => start(item, { live: run.live, explicit: true, renew: true }), run));

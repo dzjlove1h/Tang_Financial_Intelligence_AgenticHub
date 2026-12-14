@@ -367,7 +367,9 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
     const fusion = document.querySelector('meta[name="reader-fusion"]')?.content;
     if (document.querySelector('meta[name="reader-summary"]')?.content === "live") {
       const video = item.blocks?.some(block => block.type === "video") || item.videoCount > 0;
-      entry.querySelector("small").textContent = video
+      entry.querySelector("small").textContent = item.platform === "x"
+        ? "点击实时生成 · 按本帖权限使用材料"
+        : video
         ? "点击实时生成 · 复用转写，必要时分析授权画面"
         : "点击实时生成 · 仅本页可见，不保存";
     } else if (fusion === "manual") {

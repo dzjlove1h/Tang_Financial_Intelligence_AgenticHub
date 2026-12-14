@@ -10,10 +10,10 @@
 <text x="1148" y="96" fill="#ccdae6" font-size="20" font-weight="400" text-anchor="end">不自动调用模型，也不保存摘要和音频</text>
 <rect x="52" y="175" width="730" height="121" rx="18" fill="#e2f1fb" stroke="none" stroke-width="1.5"/>
 <rect x="79" y="197" width="38" height="34" rx="9" fill="#d9f3eb" stroke="none" stroke-width="1.5"/><text x="98" y="221" fill="#086856" font-size="18" font-weight="700" text-anchor="middle">01</text><text x="131" y="223" fill="#16334b" font-size="26" font-weight="700" text-anchor="start">点按「AI 摘要」</text>
-<text x="80" y="266" fill="#16334b" font-size="22" font-weight="400" text-anchor="start">核对用户身份、文章版本、有效期和来源授权。</text>
+<text x="80" y="266" fill="#16334b" font-size="22" font-weight="400" text-anchor="start">核对身份、版本和来源权限。X 可由管理者确认单篇范围。</text>
 <path d="M782 235 H832" fill="none" stroke="#577e8b" stroke-width="2.8" stroke-linejoin="round" marker-end="url(#arrow)"/>
 <rect x="838" y="175" width="310" height="121" rx="18" fill="#fcefdc" stroke="none" stroke-width="1.5"/>
-<text x="864" y="218" fill="#8a521c" font-size="23" font-weight="700" text-anchor="start">权限不足就停止</text>
+<text x="864" y="218" fill="#8a521c" font-size="23" font-weight="700" text-anchor="start">拒绝或失效就停止</text>
 <text x="864" y="258" fill="#8a521c" font-size="20" font-weight="400" text-anchor="start">不外发，不重试</text>
 <path d="M417 296 V329" fill="none" stroke="#577e8b" stroke-width="2.8" stroke-linejoin="round"/>
 <path d="M226 329 H974" fill="none" stroke="#577e8b" stroke-width="2.8" stroke-linejoin="round"/>
@@ -29,7 +29,7 @@
 <path d="M226 614 H974" fill="none" stroke="#577e8b" stroke-width="2.8" stroke-linejoin="round"/>
 <path d="M600 614 V642" fill="none" stroke="#577e8b" stroke-width="2.8" stroke-linejoin="round" marker-end="url(#arrow)"/>
 <rect x="52" y="648" width="1096" height="108" rx="18" fill="#e2f3ed" stroke="none" stroke-width="1.5"/>
-<rect x="79" y="664" width="38" height="34" rx="9" fill="#d9f3eb" stroke="none" stroke-width="1.5"/><text x="98" y="688" fill="#086856" font-size="18" font-weight="700" text-anchor="middle">02</text><text x="131" y="690" fill="#16334b" font-size="26" font-weight="700" text-anchor="start">按原顺序合并有效材料</text>
+<rect x="79" y="664" width="38" height="34" rx="9" fill="#d9f3eb" stroke="none" stroke-width="1.5"/><text x="98" y="688" fill="#086856" font-size="18" font-weight="700" text-anchor="middle">02</text><text x="131" y="690" fill="#16334b" font-size="26" font-weight="700" text-anchor="start">按原顺序合并正文、原图和视频分析材料</text>
 <text x="80" y="733" fill="#086856" font-size="21" font-weight="400" text-anchor="start">去重，跳过疑读或冲突数据，标明实际覆盖范围。没有可用材料时停止。</text>
 <path d="M600 756 V790" fill="none" stroke="#577e8b" stroke-width="2.8" stroke-linejoin="round" marker-end="url(#arrow)"/>
 <rect x="52" y="796" width="1096" height="119" rx="18" fill="#fff" stroke="#cfdee4" stroke-width="1.5"/>
@@ -47,13 +47,13 @@
 <text x="642" y="1059" fill="#405a6e" font-size="20" font-weight="400" text-anchor="start">核验文本与朗读权限，交给本机 Qwen。</text><text x="642" y="1092" fill="#405a6e" font-size="20" font-weight="400" text-anchor="start">内存播放，不创建任务或音频文件。</text>
 <rect x="52" y="1149" width="1096" height="289" rx="16" fill="#132f48" stroke="none" stroke-width="1.5"/>
 <text x="80" y="1196" fill="#fff" font-size="23" font-weight="700" text-anchor="start">单篇实测</text>
-<text x="1120" y="1196" fill="#d4e3ea" font-size="18" font-weight="400" text-anchor="end">2026.12.14   /   公众号与三平台分两轮验证</text>
+<text x="1120" y="1196" fill="#d4e3ea" font-size="18" font-weight="400" text-anchor="end">2026.12.14   /   四平台逐篇验证，X 从单篇确认后计时</text>
 <text x="80" y="1237" fill="#8de1c8" font-size="18" font-weight="600" text-anchor="start">平台及输入</text>
 <text x="680" y="1237" fill="#8de1c8" font-size="18" font-weight="600" text-anchor="end">首次显示</text>
-<text x="910" y="1237" fill="#8de1c8" font-size="18" font-weight="600" text-anchor="end">完成或拦截</text>
+<text x="910" y="1237" fill="#8de1c8" font-size="18" font-weight="600" text-anchor="end">完成</text>
 <text x="1120" y="1237" fill="#8de1c8" font-size="18" font-weight="600" text-anchor="end">云端请求</text>
 <text x="80" y="1281" fill="#eef6f8" font-size="20" font-weight="400" text-anchor="start">公众号        正文 202 段</text><text x="680" y="1281" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">0.85 秒</text><text x="910" y="1281" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">2.70 秒</text><text x="1120" y="1281" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">1 次</text>
 <text x="80" y="1321" fill="#eef6f8" font-size="20" font-weight="400" text-anchor="start">小红书        20 页纯图片</text><text x="680" y="1321" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">2.90 秒</text><text x="910" y="1321" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">4.73 秒</text><text x="1120" y="1321" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">1 次</text>
 <text x="80" y="1361" fill="#eef6f8" font-size="20" font-weight="400" text-anchor="start">抖音            复用 1 份视频转写及画面文字</text><text x="680" y="1361" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">0.90 秒</text><text x="910" y="1361" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">2.81 秒</text><text x="1120" y="1361" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">1 次</text>
-<text x="80" y="1401" fill="#fbd39b" font-size="20" font-weight="400" text-anchor="start">X                 4 图及 1 视频，来源未授权</text><text x="680" y="1401" fill="#fbd39b" font-size="20" font-weight="500" text-anchor="end">未生成</text><text x="910" y="1401" fill="#fbd39b" font-size="20" font-weight="500" text-anchor="end">0.30 秒提示</text><text x="1120" y="1401" fill="#fbd39b" font-size="20" font-weight="500" text-anchor="end">0 次</text>
+<text x="80" y="1401" fill="#eef6f8" font-size="20" font-weight="400" text-anchor="start">X                 4 张原图及 18 秒静音画面</text><text x="680" y="1401" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">51.69 秒</text><text x="910" y="1401" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">53.53 秒</text><text x="1120" y="1401" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">2 次</text>
 </svg>

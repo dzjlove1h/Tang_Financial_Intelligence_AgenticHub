@@ -1,12 +1,17 @@
 #requires -Version 7.4
 # 020 Local reader. No batch, model discovery or inference on startup.
 [CmdletBinding()]
-param([switch]$CheckOnly)
+param(
+    [switch]$CheckOnly,
+    [ValidateSet('off','deepseek','deepseek_glm')][string]$XOnce='off',
+    [switch]$ParallelReader
+)
 $ErrorActionPreference='Stop'
 $OutputEncoding=[Text.UTF8Encoding]::new($false)
 $root=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $image='tang-data-platform-api:020-live'
-$name='tang-020-live-reader-1'
+$name=if($ParallelReader){'tang-020-live-reader-2'}else{'tang-020-live-reader-1'}
+$port=if($ParallelReader){18770}else{18769}
 $network='tang-data-platform_default'
 $baseline=(docker inspect tang-data-platform-api-1 | ConvertFrom-Json)[0]
 if (!$baseline -or $baseline.Config.Image -ne 'tang-data-platform-api:020-no-ocr-502cbe75' -or
@@ -37,6 +42,7 @@ if (!$path.StartsWith($root+[IO.Path]::DirectorySeparatorChar,[StringComparison]
 }
 $settings=@{
     DP_LIVE_SUMMARY='manual'; DP_LIVE_VIDEO='true'; DP_LIVE_READER_ACCOUNT=$live.DP_LOCAL_DEV_MEMBER
+    DP_LIVE_X_ONCE=$XOnce
     DP_LIVE_READER_KEY=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
     DP_MM_MODE='off'; DP_MM_ALLOW_PAID='false'; DP_MM_AUTO_UPGRADE='false'
     DP_MM_NATIVE_VIDEO='false'; DP_MM_MEDIA_API='false'
@@ -77,7 +83,7 @@ try {
     $checks | docker @run --rm -i $id sh -c ($prefix+'-')
     if ($LASTEXITCODE) {throw 'Preflight failed'}
     if ($CheckOnly) {return}
-    $launch=$run+@('--name',$name,'--restart','unless-stopped','-d','-p','127.0.0.1:18769:8000',
+    $launch=$run+@('--name',$name,'--restart','unless-stopped','-d','-p',"127.0.0.1:${port}:8000",
         $id,'sh','-c',($prefix+'-m uvicorn app.live_reader:app --host 0.0.0.0 --port 8000 --no-access-log --no-proxy-headers'))
     $new=docker @launch
     if ($LASTEXITCODE -or $new -notmatch '^[a-f0-9]{64}$') {throw 'Cannot start local reader. Check existing deployments.'}
@@ -90,7 +96,7 @@ try {
                 throw 'Reader process exited before readiness'
             }
             try {
-                $health=Invoke-RestMethod 'http://127.0.0.1:18769/health' -TimeoutSec 3 -NoProxy -MaximumRedirection 0
+                $health=Invoke-RestMethod "http://127.0.0.1:$port/health" -TimeoutSec 3 -NoProxy -MaximumRedirection 0
                 if ($health.status -eq 'ready' -and $health.manual -and !$health.persistent) { $ready=$true; break }
             } catch [System.Net.Http.HttpRequestException], [System.IO.IOException], [System.Threading.Tasks.TaskCanceledException] {
                 if ($attempt -eq 11) { throw }
@@ -98,7 +104,7 @@ try {
             Start-Sleep -Milliseconds 850
         }
         if(!$ready){throw 'Reader did not become ready'}
-        Write-Output 'Live reader ready on 127.0.0.1:18769. No model called.'
+        Write-Output "Live reader ready on 127.0.0.1:$port. No model called."
     } catch {
         # Only the newly created, exact container ID may be removed.
         if ((docker inspect --format '{{.Id}}' $name) -eq $new) {docker rm -f $new | Out-Null}

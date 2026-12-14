@@ -50,6 +50,11 @@ class Snapshot:
     speech: bool
 
     @property
+    def requires_consent(self) -> bool:
+        """True for a proposal only. The reader must verify a single-use approval before I/O."""
+        return "x_once" in self.scope.manifest.metadata
+
+    @property
     def stamp(self) -> str:
         """Bind a page receipt to the active source, evidence, policies and archived media."""
         return digest([self.scope.stamp, self.material.fingerprint])
@@ -60,7 +65,17 @@ def snapshot(actor: Actor, content_id: UUID, version: int) -> Snapshot:
     with database() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         m = load_manifest(db, actor, content_id, version, video=True, realtime=True)
-        scope = manual_evidence.authorized_scope(db, m)
+        if proposal := m.metadata.get("x_once"):
+            # This plan is signed and requires explicit confirmation at the stream endpoint.
+            scope = manual_evidence.Scope(
+                m,
+                allow_images=True,
+                allow_transcript=proposal["reuse"],
+                allow_native=proposal["visual"],
+                prior=manual_video.existing(db, m) if proposal["reuse"] else {},
+            )
+        else:
+            scope = manual_evidence.authorized_scope(db, m)
         material = manual_evidence.collect(db, scope)
         served = {
             p["ordinal"]
@@ -199,7 +214,18 @@ def prepare(article: Snapshot, material: Material) -> tuple[str | list[dict], di
         gaps.append(f"有 {len(pictures) - nimages} 张图片未纳入")
     if nvideos < len(videos):
         gaps.append(f"有 {len(videos) - nvideos} 段视频没有可用证据")
-    if nvideos:
+    clip_end = next(
+        (
+            window["end_ms"]
+            for v in videos
+            if v["ordinal"] in included
+            for window in v.get("coverage", {}).get("visual_windows", [])
+        ),
+        0,
+    )
+    if clip_end:
+        gaps.append(f"视频取样仅含开头 {clip_end / 1000:g} 秒静音画面")
+    if nvideos and (not clip_end or article.scope.prior):
         gaps.append("视频仅覆盖已有转写或局部画面")
     header = material.header
     summary = {

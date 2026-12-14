@@ -209,7 +209,7 @@ def store(db, scope: Scope, mid: str, ref: ImageRef, result: manual_image.Vision
 def collect(db, scope: Scope, visual: list[tuple[VideoRef, list[dict]]] | None = None) -> Material:
     """Join live image checkpoints and pre-existing video results in the version's original order."""
     m = scope.manifest
-    files = hits(db, scope, rows=True)
+    files = hits(db, scope, rows=True) if scope.allow_transcript else {}
     supplements = {}
     for ref, events in visual or []:
         if not scope.allow_native or m.videos.get(ref.sha256) != str(ref.object_id):

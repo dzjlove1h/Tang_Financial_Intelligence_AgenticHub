@@ -39,7 +39,9 @@ _signing = secrets.token_bytes(32)
 _guard = threading.Lock()
 _active = set()
 _attempts = {}
+_offers: dict[UUID, tuple[float, bytes]] = {}
 WINDOW = 1800
+CONSENT_WINDOW = 300
 
 
 class Intent(BaseModel):
@@ -101,7 +103,40 @@ def _proof(actor: Actor, stamp: str, sha: str, timestamp: int, session: str) -> 
     return prefix + "." + hmac.new(_signing, data.encode(), hashlib.sha256).hexdigest()
 
 
-def _claim(actor: Actor, operation: UUID) -> None:
+def _binding(actor: Actor, article: live_material.Snapshot, session: str) -> bytes:
+    """Bind one plan to current rights, evidence, providers and the authenticated reader."""
+    data = json.dumps(
+        [
+            actor.org_id,
+            actor.user_id,
+            actor.role,
+            session,
+            article.stamp,
+            DEFAULT_MODEL,
+            [GLM_ALIAS, ai_media.MAX_CLIP_MS] if article.video else None,
+        ]
+    )
+    return hashlib.sha256(data.encode()).digest()
+
+
+def _offer(binding: bytes) -> UUID:
+    # Reserve application-specific UUIDv8 for confirmations. An expired or unknown
+    # confirmation must never fall through to a normal generation, even after restart.
+    raw = bytearray(secrets.token_bytes(16))
+    raw[6] = (raw[6] & 0x0F) | 0x80
+    raw[8] = (raw[8] & 0x3F) | 0x80
+    confirmation = UUID(bytes=bytes(raw))
+    now = time.monotonic()
+    with _guard:
+        for key in [k for k, (t, _) in _offers.items() if now - t >= CONSENT_WINDOW]:
+            del _offers[key]
+        if len(_offers) >= 4096:
+            raise HTTPException(429, "rate_limited")
+        _offers[confirmation] = (now, binding)
+    return confirmation
+
+
+def _claim(actor: Actor, operation: UUID, binding: bytes | None = None) -> None:
     key = (actor.org_id, actor.user_id)
     now = time.monotonic()
     with _guard:
@@ -113,6 +148,16 @@ def _claim(actor: Actor, operation: UUID) -> None:
             raise HTTPException(429, "live_busy")
         if len(_attempts) >= 4096:
             raise HTTPException(429, "rate_limited")
+        if operation.version == 8 or binding is not None:
+            pending = _offers.get(operation)
+            if (
+                not pending
+                or not binding
+                or now - pending[0] >= CONSENT_WINDOW
+                or not hmac.compare_digest(pending[1], binding)
+            ):
+                raise HTTPException(409, "material_changed")
+            del _offers[operation]
         _active.add(key)
         _attempts[key, operation] = now
 
@@ -286,7 +331,23 @@ def live(request: Request, content_id: UUID, version: int, intent: Intent) -> Re
             headers=HEADERS,
         )
     ai_media.resolve(DEFAULT_MODEL, "text", live_stream.OUTPUT_LIMIT)
-    _claim(actor, intent.request_id)
+    operation = intent.request_id
+    binding = None
+    if article.requires_consent:
+        binding = _binding(actor, article, request.headers.get("x-session-id", ""))
+        if operation.version != 8:
+            if not article.pictures and not article.material.units and not article.video:
+                raise HTTPException(422, "insufficient_material")
+            proposal = {
+                "type": "consent",
+                "version": version,
+                "images": len(article.pictures),
+                "reused_videos": len(article.scope.prior),
+                "visual_ms": ai_media.MAX_CLIP_MS if article.video else 0,
+                "confirm_id": str(_offer(binding)),
+            }
+            return Response(_encode(proposal), media_type="application/x-ndjson", headers=HEADERS)
+    _claim(actor, operation, binding)
     return StreamingResponse(
         _stream(request, actor, article), media_type="application/x-ndjson", headers=HEADERS
     )

@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { after, before, test } from "node:test";
 import { createMobileServer } from "../../scripts/serve-mobile.mjs";
+import { alternateXReader } from "../../web/mobile/summary.mjs";
 
 const {chromium}=createRequire(import.meta.url)(process.env.MOBILE_PLAYWRIGHT || "playwright");
 const id=randomUUID(), other=randomUUID(), key="a".repeat(64);
@@ -27,14 +28,16 @@ let browser;
 before(async()=>{browser=await chromium.launch({args:["--no-proxy-server","--autoplay-policy=no-user-gesture-required"]})});
 after(async()=>browser?.close());
 
-async function fixture(t,{width=390}={}){
+async function fixture(t,{width=390,xPlan=null}={}){
   const f={generated:0,speech:[],checks:0,other:[],delayed:false,revoke:false,bad:false};
+  const confirmId="cccccccc-cccc-8ccc-8ccc-cccccccccccc";
+  const items=xPlan?[{...inputs[0],platform:"x"},inputs[1]]:inputs;
   const upstream=await start(t,createServer(async (req,res)=>{
     const path=new URL(req.url,"http://test").pathname;
     const json=(o,status=200)=>{res.writeHead(status,{"Content-Type":"application/json"});res.end(JSON.stringify(o))};
-    if(path==="/v1/contents")return json({items:inputs,next_cursor:null});
+    if(path==="/v1/contents")return json({items,next_cursor:null});
     if(path==="/v1/speech/models/qwen3-tts")return json({enabled:true,default_voice:"Serena",voices:[{id:"Serena",label:"女声"},{id:"Dylan",label:"男声"}]});
-    if(path.startsWith("/v2/contents/"))return json(inputs.find(x=>path.includes(x.id)));
+    if(path.startsWith("/v2/contents/"))return json(items.find(x=>path.includes(x.id)));
     let data="";for await (const chunk of req)data+=chunk;
     if(path==="/tts/live"){
       const voice=JSON.parse(data);
@@ -59,7 +62,13 @@ async function fixture(t,{width=390}={}){
       if(f.revoke)return json({detail:"retention_not_allowed"},403);
       return json({version:1,summary_sha256:sha,speech:true,title:"自有测试",author:"合成作者"});
     }
-    assert.deepEqual(Object.keys(intent).sort(),["action","request_id"]);
+    if(xPlan && intent.action==="generate" && intent.request_id!==confirmId){
+      f.request=intent.request_id;
+      res.writeHead(200,{"Content-Type":"application/x-ndjson"});
+      return res.end(nd({type:"consent",version:1,images:4,visual_ms:0,reused_videos:0,confirm_id:confirmId,...xPlan}));
+    }
+    if(xPlan)assert.deepEqual(intent,{action:"generate",request_id:confirmId});
+    else assert.deepEqual(Object.keys(intent).sort(),["action","request_id"]);
     f.generated++;
     res.writeHead(200,{"Content-Type":"application/x-ndjson"});
     res.write(nd({type:"stage",stage:"collecting"})+nd({type:"material",version:1,realtime:true,paragraphs:1,coverage:"完整"})+
@@ -110,6 +119,60 @@ test("one explicit live click streams before completion, reopens after verificat
   await f.page.reload();
   await f.entry.waitFor();
   assert.equal(f.generated,2);
+});
+
+test("X local upgrade link keeps reader type and original version, without credentials",()=>{
+  const run={item:{id,platform:"x",version:2},live:true,errorCode:"retention_not_allowed"};
+  for (const port of [4173,4183]) {
+    assert.equal(alternateXReader("http://127.0.0.1:"+port,run),"http://127.0.0.1:4184/#/a/"+id+"/v/2");
+  }
+  assert.equal(alternateXReader("http://localhost:4180",run),"http://localhost:4185/#/a/"+id+"/v/2");
+  for(const origin of ["http://localhost:4185","https://example.invalid","http://127.0.0.1:4184"]){
+    assert.equal(alternateXReader(origin,run),null);
+  }
+  for(const override of [{live:false},{errorCode:"summary_export_denied"},{item:{...run.item,platform:"wechat"}},
+    {item:{...run.item,id:"../"}}]){
+    assert.equal(alternateXReader("http://127.0.0.1:4173",{...run,...override}),null);
+  }
+});
+
+test("X approval is explicit, per request, and never repeated on reopen",async t=>{
+  const f=await fixture(t,{width:320,xPlan:{visual_ms:18000}});
+  await f.open();
+  assert(!f.request);
+  await f.entry.click();
+  await f.button("仅本次生成").waitFor();
+  await f.sheet.getByText(/GLM-5.3-Flash.*18 秒/).waitFor();
+  await f.sheet.getByText(/DeepSeek Flash.*4 张原图.*视频画面分析结果/).waitFor();
+  assert(await f.sheet.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  assert.equal(f.generated,0);
+  const before=f.request;
+  await f.button("关闭摘要").click();
+  await f.entry.click();await f.button("仅本次生成").waitFor();
+  assert.notEqual(f.request,before);
+  assert.equal(f.generated,0);
+  await f.button("仅本次生成").click();await f.button("听摘要").waitFor();
+  assert.equal(f.generated,1);
+  await f.button("关闭摘要").click();await f.entry.click();await f.button("听摘要").waitFor();
+  assert.equal(f.checks,1);
+  await f.button("重新生成").click();await f.button("仅本次生成").waitFor();
+  assert.equal(f.generated,1);
+  assert(!await f.page.evaluate(()=>[localStorage,sessionStorage].some(s=>JSON.stringify(s).includes("cccccccc-cccc-8ccc-8ccc-cccccccccccc"))));
+  await f.page.reload();await f.entry.waitFor();
+  assert.equal(f.generated,1);
+});
+
+test("X omits GLM when reusing transcripts and rejects mismatched consent scopes",async t=>{
+  const plan={reused_videos:1};
+  const f=await fixture(t,{xPlan:plan});
+  await f.open();await f.entry.click();
+  await f.sheet.getByText(/已有视频解析结果.*不上传视频/).waitFor();
+  assert.equal(await f.sheet.getByText(/GLM/).count(),0);
+  await f.button("关闭摘要").click();
+  plan.visual_ms=19000;
+  await f.entry.click();await f.sheet.locator(".fail-icon").waitFor();
+  assert.equal(await f.button("仅本次生成").count(),0);
+  assert.equal(f.generated,0);
 });
 
 test("spoken live text is signed and never uses saved narration, replays or automatic next billing",async t=>{
@@ -176,6 +239,8 @@ test("invalid source, extra fields and forged speech are rejected before dispatc
   for(const extra of [{version:0},{version:true},{model:"external"},{url:"https://invalid.example"},{text:"bad"},{content_id:"other"}]){
     assert.equal(await send({...valid,...extra}),422);
   }
+  assert.equal(await send({...valid,confirm_id:randomUUID()}),422);
+  assert.equal(await send({...valid,video:true}),422);
   assert.equal(await send({action:"speak",receipt,content_id:id,version:1,summary:"forged",voice:"Dylan"}),409);
   assert.deepEqual(f.speech,[]);
   assert.equal(f.generated,0);

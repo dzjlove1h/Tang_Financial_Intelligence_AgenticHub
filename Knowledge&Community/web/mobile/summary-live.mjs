@@ -81,7 +81,7 @@ async function sha256(text) {
   return Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, "0")).join("");
 }
 
-function createRun(item, live, previous, explicit) {
+function createRun(item, live, previous, explicit, approval) {
   const listeners = new Set();
   const controller = new AbortController();
   const run = {
@@ -104,7 +104,8 @@ function createRun(item, live, previous, explicit) {
         return run;
       }
       if (live && !explicit) throw Object.assign(new Error(), { code: "material_changed" });
-      const response = live ? await liveRequest(item, { action: "generate", request_id: crypto.randomUUID() }, controller.signal)
+      const intent = live && (approval || { action: "generate", request_id: crypto.randomUUID() });
+      const response = live ? await liveRequest(item, intent, controller.signal)
         : await fetch("/bridge/summary/stream", {
         method: "POST", signal: controller.signal,
         headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
@@ -114,14 +115,33 @@ function createRun(item, live, previous, explicit) {
         const code = await response.json().then((body) => body.code, () => "");
         throw Object.assign(new Error(code), { code });
       }
+      let consent;
       for await (const event of ndjson(response.body)) {
-        if (live && run.meta) throw Object.assign(new Error(), { code: "incomplete_summary" });
+        if (live && (run.meta || consent)) throw Object.assign(new Error(), { code: "incomplete_summary" });
+        if (live && event.type === "consent") {
+          if (approval || item.platform !== "x" || run.material || run.text || event.version !== item.version ||
+              !Number.isSafeInteger(event.images) || event.images < 0 || event.images > 20 ||
+              !Number.isSafeInteger(event.reused_videos) || event.reused_videos < 0 || ![0,18000].includes(event.visual_ms) ||
+              !/^[a-f0-9]{8}-[a-f0-9]{4}-8[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(event.confirm_id || "")) {
+            throw Object.assign(new Error(), { code: "material_changed" });
+          }
+          consent = { request_id: event.confirm_id, images: event.images,
+            reuse: event.reused_videos > 0, visual: event.visual_ms > 0 };
+          continue;
+        }
         if (event.type === "stage") run.stage = event.stage;
         else if (event.type === "material") run.material = event;
         else if (event.type === "delta" && typeof event.text === "string") { run.stage = "writing"; run.text += event.text; }
         else if (event.type === "done") run.meta = event;
         else if (event.type === "error") throw Object.assign(new Error(event.code), { code: event.code });
         emit();
+      }
+      if (consent) {
+        controller.signal.throwIfAborted();
+        if (owner(item) !== run.owner) throw Object.assign(new Error(), { code: "material_changed" });
+        Object.assign(run, { status: "consent", consent, error: "请在原文的 AI 摘要中确认本次使用范围" });
+        emit();
+        return run;
       }
       if (!run.text.trim() || run.meta?.version !== item.version || !/^[a-f0-9]{64}$/.test(run.meta?.summary_sha256 ?? "")) {
         throw Object.assign(new Error("incomplete"), { code: "version_mismatch" });
@@ -146,11 +166,20 @@ function createRun(item, live, previous, explicit) {
   return run;
 }
 
-export function summaryRun(item, { live = liveEnabled(), explicit = false, renew = false, previous } = {}) {
+export function summaryRun(item, { live = liveEnabled(), explicit = false, renew = false, previous, confirm } = {}) {
   if (!live) return createRun(item, false);
   const existing = previous?.live && previous.owner === owner(item) ? previous : memory;
   const same = !renew && existing?.owner === owner(item);
   if (same && existing.status === "running") return existing;
+  if (confirm) {
+    if (!same || !explicit || existing !== confirm || confirm.status !== "consent" || !confirm.consent) {
+      return createRun(item, true, null, false);
+    }
+    const { request_id } = confirm.consent;
+    confirm.consent = null;
+    memory = createRun(item, true, null, true, { action: "generate", request_id });
+    return memory;
+  }
   const cached = same && existing.status === "done" ? existing : null;
   memory = createRun(item, true, cached, explicit);
   return memory;

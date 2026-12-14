@@ -324,6 +324,220 @@ class LiveHTTP(TestCase):
         glm.assert_not_called()
         self.send.assert_called_once()
 
+    def missing_x_policy(self):
+        # Reproduce a local-reading subscription in the disposable acceptance DB only.
+        self.enterContext(patch.dict(os.environ, {"DP_LIVE_X_ONCE": "deepseek"}))
+        allow(self.case, "body", export=False)
+        with patch.dict(os.environ, {"PGUSER": "postgres"}), database() as db:
+            db.execute(
+                "DELETE FROM data.retention_policies WHERE source_id=%s AND kind='summary'",
+                (str(self.case.source),),
+            )
+            self.assertEqual(db.rowcount, 1)
+
+    def propose(self, headers=None):
+        request = {"action": "generate", "request_id": str(uuid4())}
+        with (
+            patch("app.ai_media.read_image") as raw,
+            patch("app.live_reader.charge_member") as charge,
+            patch("app.manual_evidence.hits") as cached,
+        ):
+            (proposal,) = self.invoke(request, headers=headers)
+        self.assertEqual(proposal["type"], "consent")
+        self.assertEqual(proposal["version"], 1)
+        charge.assert_not_called()
+        raw.assert_not_called()
+        cached.assert_not_called()
+        self.send.assert_not_called()
+        return {**request, "request_id": proposal["confirm_id"]}, proposal["images"]
+
+    def test_x_missing_policy_requires_opt_in_and_signed_single_use(self):
+        self.missing_x_policy()
+        allow(self.case, "image", export=False)
+        archive(self.case, sample_image())
+        with patch.dict(os.environ, {"DP_LIVE_X_ONCE": "off"}):
+            self.invoke(status=403)
+        with patch("app.ai_media.reader_visual") as glm:
+            confirm, n = self.propose()
+            self.assertEqual(n, 1)
+            self.invoke({**confirm, "request_id": "00000000-0000-8000-8000-000000000000"}, 409)
+            self.invoke({**confirm, "ticket": "forged"}, 422)
+            self.invoke({**confirm, "action": "verify"}, 422)
+            self.invoke({**confirm, "video": True}, 422)
+            self.send.assert_not_called()
+            events = self.invoke(confirm)
+            self.assertEqual(events[-1]["type"], "done")
+            self.assertEqual(events[1]["inline_images"], 1)
+            self.invoke(confirm, 409)
+            receipt = {"action": "verify", "receipt": events[-1]["receipt"]}
+            self.invoke(receipt)
+            with patch.dict(os.environ, {"DP_LIVE_X_ONCE": "off"}):
+                self.invoke(receipt, 403)
+            glm.assert_not_called()
+        self.send.assert_called_once()
+        payload = json.loads(self.send.call_args.args[0].data)
+        self.assertEqual(payload["model"], "deepseek-flash")
+        self.assertIn("120", payload["messages"][-1]["content"][0]["text"])
+        self.assertIsNone(self.case.read()["summary"])
+        with database() as db:
+            db.execute(
+                "SELECT kind FROM data.retention_policies WHERE source_id=%s ORDER BY kind",
+                (str(self.case.source),),
+            )
+            self.assertEqual([r["kind"] for r in db.fetchall()], ["body", "image"])
+
+    def test_x_no_ticket_after_expiry_material_change_or_explicit_denial(self):
+        self.missing_x_policy()
+        confirm, n = self.propose()
+        self.assertEqual(n, 0)
+        with patch("app.live_reader.CONSENT_WINDOW", 0):
+            self.invoke(confirm, 409)
+        allow(self.case, "image", export=False)
+        self.invoke(confirm, 409)
+        confirm, _ = self.propose()
+        set_policy(
+            self.case.source,
+            "summary",
+            Retention(storage_allowed=False, basis="拒绝摘要"),
+            self.actor,
+        )
+        self.invoke(confirm, 403)
+        self.invoke(status=403)
+        allow(self.case, "summary", export=False)
+        self.assertEqual(self.invoke(status=403)["detail"], "summary_export_denied")
+        allow(self.case, "body")
+        allow(self.case, "summary")
+        # Even a later standing grant cannot convert an old confirmation into a new call.
+        self.invoke(confirm, 409)
+        self.send.assert_not_called()
+
+    def test_x_consent_session_and_organization_admin_required(self):
+        self.missing_x_policy()
+        with patch.dict(os.environ, {"PGUSER": "postgres"}), database() as db:
+            db.execute(
+                "UPDATE data.sources SET scope='organization',owner_id=NULL WHERE id=%s",
+                (str(self.case.source),),
+            )
+        headers = {
+            **self.headers,
+            **self.local,
+            "Origin": f"http://127.0.0.1:{self.live_port}",
+            "X-Live-Reader": "member",
+            "X-Session-Id": self.call("/v1/auth/session", 200)["session_id"],
+        }
+        confirm, _ = self.propose(headers)
+        self.invoke(confirm, 409)
+        self.invoke(confirm, 403, headers={**headers, "X-CSRF-Token": "no"})
+        with patch.dict(os.environ, {"PGUSER": "postgres"}), database() as db:
+            db.execute(
+                "UPDATE identity.memberships SET role='member' WHERE org_id=%s AND user_id=%s",
+                (self.actor.org_id, self.actor.user_id),
+            )
+        self.invoke(status=403)
+        self.invoke(confirm, 403)
+        self.send.assert_not_called()
+
+    def test_x_denied_originals_stay_out_and_body_revocation_blocks(self):
+        self.missing_x_policy()
+        allow(self.case, "image", export=False)
+        archive(self.case, sample_image())
+        set_policy(
+            self.case.source,
+            "transcript",
+            Retention(storage_allowed=False, basis="拒绝分析"),
+            self.actor,
+        )
+        confirm, n = self.propose()
+        self.assertEqual(n, 0)
+        set_policy(
+            self.case.source, "body", Retention(storage_allowed=False, basis="停止阅读"), self.actor
+        )
+        self.invoke(confirm, 403)
+        self.invoke(status=403)
+        self.send.assert_not_called()
+
+    def test_x_video_proposal_is_bound_to_glm_and_ds_routes(self):
+        self.missing_x_policy()
+        allow(self.case, "image", export=False)
+        archive(self.case, sample_image())
+        allow(self.case, "video", export=False)
+        with TemporaryDirectory() as tmp:
+            archive(
+                self.case,
+                render(
+                    Path(tmp) / "sample.mp4", audio="sine=frequency=330", subs=True
+                ).read_bytes(),
+                "video",
+            )
+        request = {"action": "generate", "request_id": str(uuid4())}
+        with patch("app.ai_media.clip_bytes") as clip:
+            (text_only,) = self.invoke(request)
+            self.assertEqual(text_only["visual_ms"], 0)
+            self.enterContext(patch.dict(os.environ, {"DP_LIVE_X_ONCE": "deepseek_glm"}))
+            self.invoke({**request, "request_id": text_only["confirm_id"]}, 409)
+            (plan,) = self.invoke(request)
+            self.assertEqual(
+                (plan["images"], plan["visual_ms"], plan["reused_videos"]), (1, 18000, 0)
+            )
+            clip.assert_not_called()
+            self.send.assert_not_called()
+        confirm = {**request, "request_id": plan["confirm_id"]}
+        reply = response(
+            json.dumps(
+                {
+                    "events": [
+                        dict(
+                            kind="caption",
+                            start_ms=50,
+                            end_ms=650,
+                            text="图表字幕",
+                            quality="candidate",
+                        )
+                    ]
+                }
+            )
+        )
+        with patch("app.ai_media.request_json", return_value=reply) as glm:
+            events = self.invoke(confirm)
+            self.assertEqual(events[-1]["type"], "done")
+            self.assertEqual(
+                [r["model"] for r in events[-1]["usage"]], ["glm-5.3-flash", "deepseek-flash"]
+            )
+            material = next(e for e in events if e["type"] == "material")
+            self.assertEqual((material["images"], material["videos"]), (1, 1))
+            self.assertIn("秒静音画面", material["coverage"])
+            self.invoke(confirm, 409)
+            glm.assert_called_once()
+            payload = glm.call_args.args[2]["messages"][0]["content"]
+            self.assertEqual([p["type"] for p in payload], ["video_url", "text"])
+            self.assertNotIn("测试甲公司", payload[1]["text"])
+        self.send.assert_called_once()
+        parts = json.loads(self.send.call_args.args[0].data)["messages"][-1]["content"]
+        self.assertIn("图表字幕", parts[0]["text"])
+        self.assertIn("120", parts[0]["text"])
+        self.assertEqual([p["type"] for p in parts if p["type"] != "text"], ["image_url"])
+
+    def test_x_consent_reuses_permitted_prior_instead_of_sending_clip(self):
+        self.missing_x_policy()
+        self.video()
+        check_g3.VisualTest.transcript(self, "授权转写", [("speech", 4000, 7000, "授权转写")])
+        request = {"action": "generate", "request_id": str(uuid4())}
+        with (
+            patch.dict(os.environ, {"DP_LIVE_X_ONCE": "deepseek_glm"}),
+            patch("app.ai_media.reader_visual") as glm,
+            patch("app.ai_media.clip_bytes") as clip,
+        ):
+            (plan,) = self.invoke(request)
+            self.assertEqual((plan["visual_ms"], plan["reused_videos"]), (0, 1))
+            events = self.invoke({**request, "request_id": plan["confirm_id"]})
+            self.assertEqual(events[-1]["type"], "done")
+            self.assertIn(
+                "授权转写", json.loads(self.send.call_args.args[0].data)["messages"][-1]["content"]
+            )
+            clip.assert_not_called()
+            glm.assert_not_called()
+        self.send.assert_called_once()
+
     def test_image_uses_original_no_second_model(self):
         for kind in ("image", "transcript"):
             allow(self.case, kind)

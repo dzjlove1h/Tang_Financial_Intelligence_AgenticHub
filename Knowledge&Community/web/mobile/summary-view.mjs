@@ -57,7 +57,7 @@ export function renderSections(textIn, streaming) {
 const stageText = {
   reading: ["正在读取已发布摘要", "核对文章版本和访问权限"],
   collecting: ["正在核对原文与材料", "只处理当前文章版本"],
-  visual: ["正在分析视频画面", "GLM 仅查看已授权的静音片段"],
+  visual: ["正在分析视频画面", "GLM 正在查看已授权的静音片段，可能需要几十秒"],
   transcribing: ["正在把视频转成文字", "视频内容会稍久一些"],
   waiting_media: ["正在等待视频素材", "视频归档后自动继续"],
   writing: ["正在提炼要点", ""],
