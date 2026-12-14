@@ -1,0 +1,37 @@
+FROM python:3.12-slim-bookworm AS dependencies
+WORKDIR /build
+COPY requirements.txt .
+RUN --mount=type=secret,id=platform_ca \
+    if [ -s /run/secrets/platform_ca ]; then \
+        cat /etc/ssl/certs/ca-certificates.crt /run/secrets/platform_ca >/tmp/platform-ca.pem; \
+        export PIP_CERT=/tmp/platform-ca.pem; \
+    fi && grep -E '^(pydantic|psycopg2-binary)==' requirements.txt > worker.txt \
+    && pip install --no-cache-dir --prefix=/install -r worker.txt playwright==1.65.3
+
+FROM python:3.12-slim-bookworm
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 DP_FLASH_BROWSER=/usr/bin/chromium \
+    DP_FLASH_SPOOL=/var/lib/flash HOME=/home/worker
+WORKDIR /srv
+RUN --mount=type=secret,id=platform_ca \
+    if [ -s /run/secrets/platform_ca ]; then \
+        cat /etc/ssl/certs/ca-certificates.crt /run/secrets/platform_ca >/tmp/platform-ca.pem; \
+        echo 'Acquire::https::CaInfo "/tmp/platform-ca.pem";' >/etc/apt/apt.conf.d/89platform-ca; \
+    fi \
+    && sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
+    && apt-get -o Acquire::Retries=2 -o APT::Update::Error-Mode=any update \
+    && apt-get install -y --no-install-recommends chromium fonts-noto-cjk \
+    && rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/89platform-ca /tmp/platform-ca.pem \
+    && useradd --create-home --uid 10001 worker && install -d -o worker -g worker -m 700 /var/lib/flash
+# Playwright's bundled Node driver also needs libatomic on Debian slim.
+RUN --mount=type=secret,id=platform_ca \
+    if [ -s /run/secrets/platform_ca ]; then \
+        cat /etc/ssl/certs/ca-certificates.crt /run/secrets/platform_ca >/tmp/platform-ca.pem; \
+        echo 'Acquire::https::CaInfo "/tmp/platform-ca.pem";' >/etc/apt/apt.conf.d/89platform-ca; \
+    fi \
+    && apt-get -o Acquire::Retries=2 -o APT::Update::Error-Mode=any update \
+    && apt-get install -y --no-install-recommends libatomic1 \
+    && rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/89platform-ca /tmp/platform-ca.pem
+COPY --from=dependencies /install /usr/local
+COPY app/flash/ app/flash/
+USER worker
+ENTRYPOINT ["python", "-m", "app.flash.worker"]

@@ -37,13 +37,15 @@ async function proxyContents(request, response, upstreamUrl, authorization) {
   const signal = new AbortController();
   response.once("close", () => signal.abort());
   const streaming = upstreamUrl.pathname.endsWith("/stream");
-  const accepts = streaming ? "application/x-ndjson"
+  const flashStream = upstreamUrl.pathname === "/v1/flash-news/stream";
+  const accepts = flashStream ? "text/event-stream" : streaming ? "application/x-ndjson"
     : upstreamUrl.pathname.includes("/images/") ? "image/*"
     : upstreamUrl.pathname.includes("/media/") ? "image/*, video/*, audio/*" : "application/json, audio/*";
   // 音频与 /v2 媒体（图片、视频）需要透传 Range 和长度，便于拖动播放。缩略图不支持 Range（中台返回 416），不转发。
   const audio = /\/speech\/[0-9a-f-]{36}$|^\/v1\/speech\/prompts\//i.test(upstreamUrl.pathname) || v2Media.test(upstreamUrl.pathname);
   const thumbnail = v2Media.test(upstreamUrl.pathname) && upstreamUrl.search === "?variant=thumbnail";
   const headers = { Accept: accepts };
+  if (flashStream && request.headers["last-event-id"]) headers["last-event-id"] = request.headers["last-event-id"];
   if (authorization) headers.Authorization = authorization;
   if (audio && !thumbnail && /^bytes=(?:\d+-\d*|-\d+)$/.test(request.headers.range ?? "")) headers.Range = request.headers.range;
 
@@ -99,6 +101,7 @@ const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 // /v2：当前版本详情、指定版本详情、媒体文件。只代理这三种路径，不代理任意外链。
 const v2Detail = new RegExp(`^/v2/contents/${UUID}(?:/versions/[1-9]\\d{0,8})?$`, "i");
 const v2Media = new RegExp(`^/v2/contents/${UUID}/versions/[1-9]\\d{0,8}/media/${UUID}$`, "i");
+const flashPath = new RegExp(`^/v1/flash-news(?:/(?:changes|stream|stats|${UUID}(?:/versions)?))?$`, "i");
 const contentsPath = /^\/v1\/contents(?:\/[0-9a-f-]{36}(?:\/images\/[0-9a-f-]{36})?)?$/i;
 const v2Query = (path, search) => search === "" || (v2Media.test(path) && search === "?variant=thumbnail");
 const listeningPath = /^\/v1\/contents\/[0-9a-f-]{36}\/versions\/[1-9]\d*(?:\/processing|\/listen\/prepare|\/speech(?:\/[0-9a-f-]{36}|\/jobs\/[0-9a-f-]{36}(?:\/stream)?)?)?$/i;
@@ -148,7 +151,8 @@ export function createMobileServer({ upstream = "http://127.0.0.1:18761", previe
     const v2Read = v2Detail.test(path) || v2Media.test(path);
     // 媒体只允许无查询或唯一的缩略图参数，详情不带查询。
     if (v2Read && !v2Query(path, url.search)) return answer(response, 400, "invalid_query");
-    const contentRead = contentsPath.test(path) || v2Read;
+    const flashRead = flashPath.test(path);
+    const contentRead = contentsPath.test(path) || v2Read || flashRead;
     const listening = listeningPath.test(path) || audioPromptPath.test(path) || path === "/v1/speech/models/qwen3-tts";
     if (contentRead || listening) {
       const prepares = path.endsWith("/listen/prepare");
@@ -158,7 +162,8 @@ export function createMobileServer({ upstream = "http://127.0.0.1:18761", previe
         return answer(response, 405, "method_not_allowed");
       }
       const listenList = path === "/v1/contents" && url.searchParams.get("listen") === "true";
-      const localUpstream = (listening || listenList) ? localListen : localFeed;
+      // 快讯只读主 API，预览信息流的共享密钥没有快讯权限。
+      const localUpstream = flashRead ? null : (listening || listenList) ? localListen : localFeed;
       const localKey = localUpstream ? localFeedKey : localRequest && previewToken;
       const authorization = localKey ? `Bearer ${localKey}` : request.headers.authorization;
       await proxyContents(request, response, new URL(path + url.search, localUpstream?.origin ?? upstreamOrigin), authorization);

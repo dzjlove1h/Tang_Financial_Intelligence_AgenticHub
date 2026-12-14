@@ -22,6 +22,7 @@ if (!origin || (!local && !/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(origin)) ||
 
 const root = new URL("../web/mobile/", import.meta.url);
 const routes = [
+  ["GET", /^\/v1\/flash-news(?:\/(?:changes|stream|stats|[a-f\d-]{36}(?:\/versions)?))?$/],
   ["POST", /^\/v1\/contents\/[a-f\d-]{36}\/anchors\/resolve$/],
   ["GET", /^\/ui\/(?:index\.html|account\.(?:css|html|js)|sources\.js|styles\.css)?$/],
   ["GET", /^\/v1\/(?:auth\/sessions?|me|members\/[a-f\d-]{36}\/(?:profile|avatar)|admin\/(?:members|audit-events)|monitoring|sources(?:\/[a-f\d-]{36}\/runs(?:\/[a-f\d-]{36})?)?)$/],
@@ -95,6 +96,8 @@ async function bridge(req, res, path, headers) {
 
 async function proxy(req,res,url,headers,destination=upstream) {
   const controller = new AbortController();
+  const flashStream = url.pathname === "/v1/flash-news/stream";
+  if (flashStream && req.headers["last-event-id"]) headers["last-event-id"] = req.headers["last-event-id"];
   res.once("close",() => controller.abort());
   for (const key of ["content-type","if-match","range","accept"]) {
     if (req.headers[key]) headers[key] = req.headers[key];
@@ -114,9 +117,9 @@ async function proxy(req,res,url,headers,destination=upstream) {
   }
   const reply = await fetch(destination.origin+url.pathname+url.search, {
     method:req.method, headers, body, redirect:"error", cache:"no-store",
-    signal:AbortSignal.any([controller.signal, AbortSignal.timeout(300000)])
+    signal:flashStream ? controller.signal : AbortSignal.any([controller.signal, AbortSignal.timeout(300000)])
   });
-  for (const key of ["content-type","etag","content-range","accept-ranges","x-request-id","retry-after","set-cookie"]) {
+  for (const key of ["content-type","etag","content-range","accept-ranges","x-request-id","retry-after","set-cookie","x-accel-buffering"]) {
     const value = reply.headers.get(key);
     if (value) res.setHeader(key,value);
   }

@@ -1,0 +1,37 @@
+x-flash: &flash
+  image: ${DP_FLASH_IMAGE:-tang-flash:015}
+  build:
+    context: .
+    dockerfile: Dockerfile.flash
+  init: true
+  restart: unless-stopped
+  stop_grace_period: 45s
+  shm_size: 512mb
+  security_opt: ["no-new-privileges:true"]
+  environment:
+    PGHOST: db
+    PGDATABASE: platform
+    PGUSER: dp_app
+    PGPASSWORD: ${APP_DB_PASSWORD:?run scripts/init-local.ps1}
+    DP_FLASH_ORG_ID: ${DP_FLASH_ORG_ID:?set operator organization UUID}
+    DP_FLASH_LOG_LEVEL: ${DP_FLASH_LOG_LEVEL:-INFO}
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+
+services:
+  api:
+    environment:
+      DP_FLASH_ORG_ID: ${DP_FLASH_ORG_ID:?set operator organization UUID}
+  flash-cls:
+    <<: *flash
+    command: ["cls"]
+    volumes: ["cls-spool:/var/lib/flash"]
+  flash-jin10:
+    <<: *flash
+    command: ["jin10"]
+    volumes: ["jin10-spool:/var/lib/flash"]
+
+volumes:
+  cls-spool:
+  jin10-spool:

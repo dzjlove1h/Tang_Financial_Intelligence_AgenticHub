@@ -1,0 +1,370 @@
+"""Read immutable versions and replay the same committed events over JSON or SSE."""
+
+import asyncio
+import json
+import time
+from collections.abc import AsyncIterator
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import StreamingResponse
+from pydantic import AwareDatetime, BaseModel, Field, model_validator
+
+from ..auth import CurrentActor, bearer, current_actor
+from ..db import database
+from .models import FlashPlatform, utc
+from .statistics import statistics
+
+router = APIRouter(prefix="/v1/flash-news", tags=["flash news"])
+Cursor = Annotated[int, Field(ge=0, le=9223372036854775807)]
+Limit = Annotated[int, Query(ge=1, le=200)]
+JOIN = """ FROM data.flash_news n JOIN data.flash_versions v ON n.id=v.news_id """
+CURRENT = JOIN + " AND n.version=v.version "
+TIMING = """v.dom_seen_at,v.received_at,v.parsed_at,v.validation_ms,v.written_at,v.committed_at,
+            v.write_ms,v.first_sent_at,v.compensated,
+            extract(epoch FROM v.parsed_at-v.received_at)*1000 AS parse_ms,
+            extract(epoch FROM v.committed_at-v.received_at)*1000 AS ingest_ms,
+            extract(epoch FROM v.first_sent_at-v.committed_at)*1000 AS push_ms,
+            extract(epoch FROM v.received_at-(v.snapshot->>'official_published_at')::timestamptz)*1000 AS source_ms,
+            extract(epoch FROM v.committed_at-(v.snapshot->>'official_published_at')::timestamptz)*1000 AS total_ingest_ms,
+            extract(epoch FROM v.first_sent_at-(v.snapshot->>'official_published_at')::timestamptz)*1000 AS total_push_ms"""
+
+
+class News(BaseModel):
+    id: UUID
+    platform: FlashPlatform
+    message_key: str
+    external_id: str | None
+    key_basis: str
+    version: int
+    published_at: AwareDatetime
+    time_precision: str
+    time_inferred: bool
+    official_published_at: AwareDatetime | None
+    source_updated_at: AwareDatetime | None
+    first_received_at: AwareDatetime
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
+    title: str | None
+    body: str
+    category: str | None
+    important: bool
+    important_hint: bool
+    importance_basis: str
+    link: str | None
+    status: Literal["active", "withdrawn"]
+    content_hash: str
+
+
+class Page(BaseModel):
+    items: list[News]
+    next_cursor: UUID | None
+    event_cursor: int
+
+
+class Revision(BaseModel):
+    event_id: int
+    event_type: str
+    snapshot: News
+    dom_seen_at: AwareDatetime
+    received_at: AwareDatetime
+    parsed_at: AwareDatetime
+    validation_ms: float
+    written_at: AwareDatetime
+    committed_at: AwareDatetime | None
+    write_ms: float | None
+    first_sent_at: AwareDatetime | None
+    compensated: bool
+    parse_ms: float
+    ingest_ms: float | None
+    push_ms: float | None
+    source_ms: float | None
+    total_ingest_ms: float | None
+    total_push_ms: float | None
+
+
+class Versions(BaseModel):
+    items: list[Revision]
+    next_cursor: int | None
+
+
+class Change(BaseModel):
+    event_id: int
+    type: Literal["created", "updated", "withdrawn", "removed"]
+    id: UUID
+    version: int
+    platform: FlashPlatform
+    occurred_at: AwareDatetime
+    item: News | None
+
+
+class Changes(BaseModel):
+    items: list[Change]
+    cursor: int
+    has_more: bool
+
+
+class Filters(BaseModel):
+    platform: FlashPlatform | None = None
+    important_only: bool = False
+    keyword: str = Field("", max_length=160)
+    category: str | None = Field(None, max_length=100)
+    start_time: AwareDatetime | None = None
+    end_time: AwareDatetime | None = None
+    cursor: UUID | None = None
+    limit: int = Field(30, ge=1, le=200)
+
+    @model_validator(mode="after")
+    def check_times(self) -> "Filters":
+        """Require a half-open ordered window."""
+        if self.start_time and self.end_time and self.start_time >= self.end_time:
+            raise ValueError("start_time must precede end_time")
+        return self
+
+
+def _bounds(db, org, platform, after=None):
+    db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+    db.execute(
+        """SELECT coalesce(max(event_floor) FILTER(WHERE %s::text IS NULL OR platform=%s),0) AS floor,
+                  coalesce(max(event_floor),0) AS watermark FROM data.flash_sources WHERE org_id=%s""",
+        (platform, platform, org),
+    )
+    floor, watermark = db.fetchone().values()
+    db.execute(
+        """SELECT v.event_id FROM data.flash_versions v JOIN data.flash_news n ON n.id=v.news_id
+                  WHERE n.org_id=%s ORDER BY v.event_id DESC LIMIT 1""",
+        (org,),
+    )
+    high = max(watermark, (db.fetchone() or {}).get("event_id", 0))
+    if after is not None and after < floor:
+        raise HTTPException(410, "Events expired. Reload the latest list")
+    if after is not None and after > high:
+        raise HTTPException(422, "Unknown event cursor")
+    return high
+
+
+@router.get("", response_model=Page)
+def latest(actor: CurrentActor, filters: Annotated[Filters, Query()]) -> dict:
+    """Latest active items and replay position from one PostgreSQL snapshot."""
+    f = filters
+    with database() as db:
+        high = _bounds(db, actor.org_id, f.platform)
+        terms = ["n.org_id=%s", "n.status='active'"]
+        args = [actor.org_id]
+        if f.cursor:
+            db.execute(
+                "SELECT published_at,platform FROM data.flash_news WHERE org_id=%s AND id=%s",
+                (actor.org_id, str(f.cursor)),
+            )
+            anchor = db.fetchone()
+            if not anchor or (f.platform and anchor["platform"] != f.platform):
+                raise HTTPException(422, "Unknown list cursor")
+            terms.append("(n.published_at,n.id)<(%s,%s::uuid)")
+            args.extend([anchor["published_at"], str(f.cursor)])
+        for key, value in (
+            ("n.platform=%s", f.platform),
+            ("n.category=%s", f.category),
+            ("n.published_at>=%s", f.start_time),
+            ("n.published_at<%s", f.end_time),
+        ):
+            if value is not None:
+                terms.append(key)
+                args.append(value)
+        if f.important_only:
+            terms.append("n.important")
+        if f.keyword:
+            terms.append(
+                "position(lower(%s) in lower(concat_ws(' ',v.snapshot->>'title',v.snapshot->>'body')))>0"
+            )
+            args.append(f.keyword)
+        db.execute(
+            "SELECT v.snapshot"
+            + CURRENT
+            + " WHERE "
+            + " AND ".join(terms)
+            + " ORDER BY n.published_at DESC,n.id DESC LIMIT %s",
+            (*args, f.limit + 1),
+        )
+        rows = [row["snapshot"] for row in db.fetchall()]
+    return {
+        "items": rows[: f.limit],
+        "next_cursor": rows[f.limit - 1]["id"] if len(rows) > f.limit else None,
+        "event_cursor": high,
+    }
+
+
+def _changes(org, platform, important, after, limit):
+    with database() as db:
+        high = _bounds(db, org, platform, after)
+        if after is None or high == after:
+            return {"items": [], "has_more": False, "cursor": high}
+        db.execute(
+            """SELECT v.event_id,v.event_type AS type,n.id,v.version,n.platform,
+                   v.written_at AS occurred_at,v.snapshot AS item"""
+            + JOIN
+            + """
+                   WHERE n.org_id=%s AND v.event_id>%s AND (%s::text IS NULL OR n.platform=%s)
+                   AND (NOT %s OR v.previous_important OR (v.snapshot->>'important')::boolean)
+                   ORDER BY v.event_id LIMIT %s""",
+            (org, after, platform, platform, important, limit + 1),
+        )
+        rows = db.fetchall()
+    for row in rows:
+        if important and not row["item"]["important"]:
+            if row["type"] != "withdrawn":
+                row["type"] = "removed"
+            row["item"] = None
+    more = len(rows) > limit
+    return {
+        "items": rows[:limit],
+        "has_more": more,
+        "cursor": rows[limit - 1]["event_id"] if more else high,
+    }
+
+
+@router.get("/changes", response_model=Changes)
+def changes(
+    actor: CurrentActor,
+    after: Cursor,
+    platform: FlashPlatform | None = None,
+    important_only: bool = False,
+    limit: Limit = 50,
+) -> dict:
+    """Replay committed snapshots strictly after a cursor, including importance demotions."""
+    return _changes(actor.org_id, platform, important_only, after, limit)
+
+
+def _mark_sent(events):
+    with database() as db:
+        db.execute(
+            """UPDATE data.flash_versions v SET first_sent_at=e.sent
+            FROM unnest(%s::bigint[],%s::timestamptz[]) e(id,sent)
+            WHERE v.event_id=e.id AND (v.first_sent_at IS NULL OR v.first_sent_at>e.sent)""",
+            ([row[0] for row in events], [row[1] for row in events]),
+        )
+
+
+@router.get(
+    "/stream",
+    response_class=StreamingResponse,
+    responses={
+        200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}},
+        410: {"description": "Replay expired, reload the list"},
+    },
+)
+async def stream(
+    request: Request,
+    actor: CurrentActor,
+    after: Cursor | None = None,
+    platform: FlashPlatform | None = None,
+    important_only: bool = False,
+    last_event_id: Annotated[
+        int | None, Header(alias="Last-Event-ID", ge=0, le=9223372036854775807)
+    ] = None,
+) -> StreamingResponse:
+    """Resume by Last-Event-ID, then after. No cursor means tail only."""
+    selected = last_event_id if last_event_id is not None else after
+
+    async def read(cursor):
+        return await run_in_threadpool(_changes, actor.org_id, platform, important_only, cursor, 50)
+
+    first = await read(selected)
+
+    async def frames() -> AsyncIterator[str]:
+        page = first
+        beat = time.monotonic()
+        yield "retry: 3000\n: connected\n\n"
+        while True:
+            sent = []
+            for item in page["items"]:
+                if await request.is_disconnected():
+                    return
+                data = json.dumps(jsonable_encoder(item), ensure_ascii=False, separators=(",", ":"))
+                yield f"id: {item['event_id']}\nevent: {item['type']}\ndata: {data}\n\n"
+                sent.append((item["event_id"], utc()))
+            if sent:
+                await run_in_threadpool(_mark_sent, sent)
+            if time.monotonic() - beat >= 10:
+                if getattr(request.state, "actor_kind", None) == "legacy":
+                    try:
+                        owner = await run_in_threadpool(
+                            current_actor, await bearer(request), request
+                        )
+                    except HTTPException:
+                        return
+                    if owner != actor:
+                        return
+                yield ": heartbeat\n\n"
+                beat = time.monotonic()
+            if not page["has_more"]:
+                await asyncio.sleep(0.5)
+            if await request.is_disconnected():
+                return
+            try:
+                page = await read(page["cursor"])
+            except HTTPException:
+                yield 'event: reset\ndata: {"reason":"reload"}\n\n'
+                return
+
+    return StreamingResponse(
+        frames(),
+        media_type="text/event-stream",
+        headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"},
+    )
+
+
+@router.get("/stats")
+def stats(
+    actor: CurrentActor,
+    platform: FlashPlatform | None = None,
+    start_time: AwareDatetime | None = None,
+    end_time: AwareDatetime | None = None,
+) -> dict:
+    """Counts, delay percentiles, errors and time buckets for the current organization."""
+    return statistics(actor, platform, start_time, end_time)
+
+
+@router.get("/{news_id}", response_model=News)
+def detail(news_id: UUID, actor: CurrentActor) -> dict:
+    """Return the latest snapshot, including an explicit withdrawal if present."""
+    with database() as db:
+        db.execute(
+            "SELECT v.snapshot" + CURRENT + " WHERE n.id=%s AND n.org_id=%s",
+            (str(news_id), actor.org_id),
+        )
+        row = db.fetchone()
+    if not row:
+        raise HTTPException(404, "Flash news not found")
+    return row["snapshot"]
+
+
+@router.get("/{news_id}/versions", response_model=Versions)
+def versions(
+    news_id: UUID,
+    actor: CurrentActor,
+    cursor: Annotated[int | None, Query(ge=1, le=2147483647)] = None,
+    limit: Limit = 50,
+) -> dict:
+    """Read immutable versions newest first, with measured timings where available."""
+    with database() as db:
+        db.execute(
+            "SELECT 1 FROM data.flash_news WHERE org_id=%s AND id=%s", (actor.org_id, str(news_id))
+        )
+        if not db.fetchone():
+            raise HTTPException(404, "Flash news not found")
+        db.execute(
+            "SELECT v.event_id,v.event_type,v.snapshot,"
+            + TIMING
+            + JOIN
+            + """ WHERE n.org_id=%s AND n.id=%s AND (%s::int IS NULL OR v.version<%s)
+                   ORDER BY v.version DESC LIMIT %s""",
+            (actor.org_id, str(news_id), cursor, cursor, limit + 1),
+        )
+        rows = db.fetchall()
+    return {
+        "items": rows[:limit],
+        "next_cursor": rows[limit - 1]["snapshot"]["version"] if len(rows) > limit else None,
+    }

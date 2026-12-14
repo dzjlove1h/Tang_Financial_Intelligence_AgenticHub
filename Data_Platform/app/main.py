@@ -15,6 +15,8 @@ from .db import database
 from .deepseek import router as deepseek_router
 from .enrichment import router as enrichment_router
 from .events import router as events_router
+from .flash.api import router as flash_router
+from .flash.management import router as flash_management_router
 from .follows import router as follows_router
 from .http_errors import install_error_contract
 from .ingestion import router as ingestion_router
@@ -49,6 +51,8 @@ app.include_router(wechat_verification_router)
 app.include_router(article_detail_router)
 app.include_router(scheduling_router)
 app.include_router(collectors_router)
+app.include_router(flash_management_router)
+app.include_router(flash_router)
 app.include_router(history_router)
 app.include_router(monitoring_router)
 app.include_router(storage_router)

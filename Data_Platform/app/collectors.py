@@ -18,12 +18,16 @@ from .collector_queue import (
     WechatCollector,
 )
 from .db import database
+from .flash import management as flash
+from .flash.models import PLATFORMS as FLASH_PLATFORMS
+from .flash.models import FlashPlatform, Options
 from .follow_storage import check_follow_storage
 from .sources import visible_source
 
 router = APIRouter(prefix="/v1", tags=["platform collection"])
 Limit = Annotated[int, Query(ge=1, le=200)]
 JobStatus = Literal["queued", "running", "retrying", "succeeded", "failed"]
+ManagedPlatform = Platform | FlashPlatform
 JOB_SOURCE = """FROM data.collector_jobs j JOIN data.sources s ON s.id=j.source_id
     JOIN data.source_accounts a ON a.id=s.account_id"""
 SOURCE_VISIBILITY = "s.org_id=%s AND (s.scope='organization' OR s.owner_id=%s)"
@@ -39,6 +43,7 @@ class Switch(BaseModel):
 
 class PlatformSettings(Switch):
     collector_type: WechatCollector | None = None
+    options: Options | None = None
 
 
 class CollectionSchedule(Switch):
@@ -52,7 +57,7 @@ class Trigger(BaseModel):
 
 
 class JobFilters(BaseModel):
-    platform: Platform | None = None
+    platform: ManagedPlatform | None = None
     collector_type: WechatCollector | None = None
     source_id: UUID | None = None
     status: JobStatus | None = None
@@ -68,7 +73,9 @@ class JobFilters(BaseModel):
         return self
 
 
-def _collector_type(platform: Platform, value: WechatCollector | None) -> WechatCollector | None:
+def _collector_type(
+    platform: ManagedPlatform, value: WechatCollector | None
+) -> WechatCollector | None:
     if platform == "wechat":
         return value or DEFAULT_WECHAT_COLLECTOR
     if value is not None:
@@ -84,8 +91,10 @@ def _settings(platform: Platform, row: dict | None) -> dict:
 
 
 @router.get("/collectors/{platform}/settings")
-def get_settings(platform: Platform, actor: CurrentActor) -> dict:
+def get_settings(platform: ManagedPlatform, actor: CurrentActor) -> dict:
     with database() as cursor:
+        if platform in FLASH_PLATFORMS:
+            return flash.settings(cursor, actor, platform)
         cursor.execute(
             """SELECT enabled,collector_type FROM data.collector_platform_settings
                WHERE org_id=%s AND platform=%s""",
@@ -96,10 +105,17 @@ def get_settings(platform: Platform, actor: CurrentActor) -> dict:
 
 
 @router.put("/collectors/{platform}/settings")
-def configure_platform(platform: Platform, settings: PlatformSettings, actor: CurrentActor) -> dict:
+def configure_platform(
+    platform: ManagedPlatform, settings: PlatformSettings, actor: CurrentActor
+) -> dict:
     if actor.role != "admin":
         raise HTTPException(403, "Administrator required")
     selected = _collector_type(platform, settings.collector_type)
+    if platform in FLASH_PLATFORMS:
+        with database() as cursor:
+            return flash.configure(cursor, actor, platform, settings.enabled, settings.options)
+    if settings.options is not None:
+        raise HTTPException(422, "Flash options require a flash platform")
     with database() as cursor:
         cursor.execute(
             """INSERT INTO data.collector_platform_settings AS p
@@ -220,6 +236,8 @@ def enqueue(cursor: RealDictCursor, source_id: UUID, request: Trigger) -> dict:
 
 def query_jobs(cursor: RealDictCursor, actor: Actor, filters: JobFilters) -> list[dict]:
     """Read one page of visible jobs and one extra row to detect a following page."""
+    if filters.platform in FLASH_PLATFORMS:
+        return flash.jobs(cursor, actor, filters)
     anchor: datetime | None = None
     after = str(filters.cursor) if filters.cursor else None
     if after:
@@ -352,7 +370,7 @@ def redrive(source_id: UUID, job_id: UUID, actor: CurrentActor) -> dict:
 @router.get("/collection-failures")
 def failures(
     actor: CurrentActor,
-    platform: Platform | None = None,
+    platform: ManagedPlatform | None = None,
     collector_type: WechatCollector | None = None,
     source_id: UUID | None = None,
     unresolved_only: bool = False,
@@ -361,6 +379,10 @@ def failures(
 ) -> list[dict]:
     """List failed attempts, including failures later resolved by another attempt."""
     with database() as cursor:
+        if platform in FLASH_PLATFORMS:
+            if source_id or collector_type:
+                raise HTTPException(422, "Article filters do not apply to flash")
+            return flash.failures(cursor, actor, platform, unresolved_only, limit, offset)
         cursor.execute(
             f"""SELECT f.*,j.source_id,j.collector_type,j.status AS job_status,
                       CASE WHEN j.status='retrying' THEN j.ready_at END AS next_retry_at,

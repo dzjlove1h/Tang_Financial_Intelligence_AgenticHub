@@ -2,6 +2,7 @@ from fastapi import APIRouter
 
 from .auth import CurrentActor
 from .db import database
+from .flash.management import monitoring as flash_monitoring
 
 router = APIRouter(prefix="/v1", tags=["monitoring"])
 # All aggregates start from the user's visible source IDs, including cost breakdowns.
@@ -98,11 +99,13 @@ def overview(actor: CurrentActor) -> dict:
             params,
         )
         processing = {r["processing_status"]: r["jobs"] for r in cursor.fetchall()}
+        flash = flash_monitoring(cursor, actor)
         finished = processing.get("succeeded", 0) + processing.get("failed", 0)
         quality["ai_success_ratio"] = (
             processing.get("succeeded", 0) / finished if finished else None
         )
     return {
+        "flash": flash,
         "sources": source_counts,
         "runs": runs,
         "quality": quality,

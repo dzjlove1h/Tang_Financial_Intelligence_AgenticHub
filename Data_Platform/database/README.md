@@ -51,3 +51,5 @@
 | 036 | [单页变动的失效范围](migrations/036_evidence_page_invalidation.sql) | 对象变化只撤掉受影响页的绑定，保留同版本其他有效文件 |
 | 037 | [本地关注候选与幂等操作](migrations/037_local_follows.sql) | 成员隔离、首采回执、版本外键和停止标志 |
 | 038 | [微信全名查询请求](migrations/038_wechat_profile_requests.sql) | 单成员授权、限时请求与只读索引的候选关联 |
+| 039 | [独立快讯、版本事件、运行、异常与位点](migrations/039_flash_news.sql) | [015.1 ER 图及字段](015-财经快讯.md) |
+| 040 | [快讯非空页提交回执](migrations/040_flash_receipts.sql) | 同一批次重放不重复计数，见[隔离验收](../docs/026-财经快讯验收.md) |
