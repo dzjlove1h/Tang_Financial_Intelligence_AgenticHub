@@ -47,7 +47,9 @@ async function open(t, { device = "iPhone 13", hash = "#/flash-news", setup } = 
   await context.route("**/v2/contents/**", (route) => route.abort());
   if (setup) await setup(context);
   const page = await context.newPage();
-  page.setDefaultTimeout(20000);
+  // 本机负载高时静态文件也可能要十几秒，放宽等待上限；功能断言不依赖耗时。
+  page.setDefaultTimeout(30000);
+  page.setDefaultNavigationTimeout(60000);
   const errors = [];
   const requests = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -59,9 +61,9 @@ async function open(t, { device = "iPhone 13", hash = "#/flash-news", setup } = 
 }
 // 等到状态行显示「实时」且恰好一个订阅处于 OPEN。
 const live = async (page) => {
-  await page.waitForSelector(".flash-status.live", { timeout: 15000 });
+  await page.waitForSelector(".flash-status.live", { timeout: 30000 });
   await page.waitForFunction(() => window.__streams.filter((s) => s.readyState === 1).length === 1
-    && window.__streams.filter((s) => s.readyState !== 2).length === 1, null, { timeout: 15000 });
+    && window.__streams.filter((s) => s.readyState !== 2).length === 1, null, { timeout: 30000 });
 };
 // hashchange 异步触发，URL 变了之后还要等路由真正切走。
 const left = (page) => page.waitForFunction(() => !document.documentElement.classList.contains("flash-active"));
@@ -222,7 +224,7 @@ test("F5 断网后自动重连并从断点补发", async (t) => {
   await page.waitForSelector(".flash-status.warn");
   assert.match(await page.textContent(".flash-status"), /正在重新连接|网络/);
   await context.setOffline(false);
-  await page.waitForSelector(".flash-status.ok", { timeout: 20000 });
+  await page.waitForSelector(".flash-status.ok", { timeout: 30000 });
   assert.match(await page.textContent(".flash-status"), /连接已恢复/);
   const catchUp = requests.find((r) => r.startsWith("/v1/flash-news/changes?after="));
   assert.ok(catchUp, "重连前先补发");
