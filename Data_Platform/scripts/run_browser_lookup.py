@@ -95,6 +95,15 @@ def resolve(job: dict) -> dict:
             return dict(state="ok", **resolve_profile(job["member"], job["url"]))
         if job["platform"] != "douyin":
             raise ValueError("author_identity_unverified")
+        if job.get("use_session"):
+            from scripts.platform_session import check_page, reader_page
+
+            with reader_page("douyin", job["member"]) as page:
+                try:
+                    result = _douyin(page, job["url"])
+                finally:
+                    check_page("douyin", page)
+                return dict(state="ok", **result)
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=True)
             page = browser.new_page(timezone_id="Asia/Shanghai")

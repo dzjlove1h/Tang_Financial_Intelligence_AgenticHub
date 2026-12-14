@@ -11,6 +11,8 @@
     x_unexpected_redirect:"原站重定向，未确认作者。",x_http_429:"原站限制访问，已停止本次采集。",
     redirect:"原站发生跳转，已停止读取。",x_access_denied:"X 拒绝了访问。",x_profile_not_found:"原站查无该账号。",
     x_fetch_failed:"无法连接 X，请检查网络和证书。",x_profile_protected:"账号内容受保护。",
+    x_latest_mismatch:"登录页与公开主页的最新推文不一致，已停止写入。请稍后重新核对。",
+    x_account_id_changed:"当前用户名对应的作者 ID 已变更，请重新确认作者。",
     x_timeline_unavailable:"未能读取作者的原创列表。",x_author_mismatch:"推文作者与账号不一致。",
     wechat_reader_not_configured:"本机微信索引未授权，可粘贴官方文章链接。",
     wechat_lookup_pending:"等待本机微信只读索引，请稍候。",wechat_not_found:"本机索引中没有完全同名的公众号。",
@@ -47,8 +49,8 @@
   };
   const jobs = {queued:"等待工作进程",running:"采集中",retrying:"等待重试",failed:"采集失败",succeeded:"本次任务完成"};
   const failureStages = {launch:"启动采集",worker:"执行任务",discovery:"查找最新内容",detail:"读取详情",ingestion:"写入文章",archive:"保存媒体"};
-  const reason = code => code==="login_required" && platform==="xiaohongshu"
-    ? "请在本机专用登录窗口扫码，完成后重新搜索。无需提供密码、验证码或 Cookie。"
+  const reason = code => code==="login_required" && ["xiaohongshu","x","douyin"].includes(platform)
+    ? "请在本机专用登录窗口完成官网验证后重试。无需提供密码、验证码或 Cookie。"
     : tips[code] || code || "";
   const stamp = s => s ? new Date(s).toLocaleString("zh-CN",{hour12:false}) : "";
   const operation = () => ({operation_id:crypto.randomUUID()});
@@ -79,7 +81,9 @@
     b.onclick = run(b,fn);
     return b;
   }
-  function selectNetwork(p) {
+  let selectedNetwork = 0;
+  async function selectNetwork(p) {
+    const selected = ++selectedNetwork;
     platform = p;
     reset();
     for (const b of $("networks").children) b.setAttribute("aria-pressed",b.value===p);
@@ -89,6 +93,13 @@
       p==="xiaohongshu"?"本机已授权并登录后，可查找小红书用户。选中后会核对主页，请确认小红书号及简介。":"昵称仅搜索本地。查找新博主请" +
       (p==="x" ? "输入准确用户名或原站链接。" : "粘贴官方链接。") +
       (p==="douyin" ? "抖音仅按次获取，可直接粘贴作品链接。" : "");
+    if (p==="x" || p==="douyin") {
+      const access = await service("account-capabilities?platform="+p).catch(()=>null);
+      if (selected!==selectedNetwork || !access?.local_session_configured) return;
+      $("entry-help").textContent += p==="x"
+        ? " 已配置本机会话，采集时会核对官网登录状态和最新推文。"
+        : " 已配置本机会话，手动读取时会核对官网登录状态。";
+    }
   }
   for (const p of Object.keys(hints)) {
     const btn = button(platforms[p],()=>selectNetwork(p));
@@ -283,8 +294,8 @@
         s.platform==="douyin"?"仅手动":"",s.purpose==="specified"?"指定作品":"",s.reason_code==="cancelled"?"已停止":status,
         failureStages[s.failure_stage],reason(s.reason_code),
         s.next_run_at?"下次采集 "+stamp(s.next_run_at):""),actions);
-    if (s.platform==="xiaohongshu" && s.job_status==="failed" && s.reason_code==="login_required")
-      panel.append(meta("请在本机专用登录窗口完成扫码，再点击“获取最新一条”。"));
+    if (["xiaohongshu","x","douyin"].includes(s.platform) && s.job_status==="failed" && s.reason_code==="login_required")
+      panel.append(meta("请在本机专用登录窗口完成官网验证，再手动重试。"));
     const refreshStatus = ()=>manage(sid,++revision);
     const mutate = async (request,label)=>{
       await request;

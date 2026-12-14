@@ -28,7 +28,7 @@ def _failure(stage, reason, key=None, retryable=False):
     }
 
 
-def collect_source(source_id: UUID, output: Path) -> dict:
+def collect_source(source_id: UUID, output: Path, *, visible_latest: str | None = None) -> dict:
     """Process one X profile through the governed importer. Return safe queue diagnostics."""
     result = {"origin": "x"}
     stage = "discovery"
@@ -42,6 +42,11 @@ def collect_source(source_id: UUID, output: Path) -> dict:
                 return _failure(stage, "x_source_handle_required")
             account = profile(source["handle"])
             key = account.latest
+            if visible_latest is not None:
+                if source.get("external_account_id") != account.user_id:
+                    return _failure(stage, "x_account_id_changed")
+                if not key or key != visible_latest:
+                    return _failure(stage, "x_latest_mismatch")
             with database() as cursor:
                 sync_profile(cursor, source, account)
                 if not key:
@@ -92,6 +97,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source_id", type=UUID)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--visible-latest", help="require the public profile to match this visible post ID"
+    )
     args = parser.parse_args()
     args.output.mkdir(exist_ok=True, parents=True)
     with TemporaryDirectory() as folder:
@@ -104,7 +112,7 @@ def main() -> None:
                 Path(ssl.get_default_verify_paths().cafile).read_bytes() + b"\n" + pem
             )
             os.environ["SSL_CERT_FILE"] = str(trust)
-        report = collect_source(args.source_id, args.output)
+        report = collect_source(args.source_id, args.output, visible_latest=args.visible_latest)
     write_json(args.output / "latest.json", report)
     print(json.dumps(report))
     raise SystemExit(int(bool(report["errors"])))

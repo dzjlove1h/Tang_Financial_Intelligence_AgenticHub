@@ -89,6 +89,8 @@ def capabilities(platform: Platform, actor: CurrentActor) -> dict:
             "platform": platform,
             **_settings(db, actor, platform),
             "supports_schedule": platform != "douyin",
+            "local_session_configured": xhs
+            or browser_lookups.session_enabled(platform, f"{actor.org_id}/{actor.user_id}"),
             "external_keyword_search": xhs,
             "external_input": "keyword_handle_id_or_link"
             if xhs
@@ -163,6 +165,12 @@ def _get(db, actor, candidate_id):
         or (
             row["profile"].get("reader") == "local_browser"
             and not browser_lookups.authorized(actor)
+        )
+        or (
+            row["profile"].get("session_bound")
+            and not browser_lookups.session_enabled(
+                row["platform"], f"{actor.org_id}/{actor.user_id}"
+            )
         )
     ):
         raise HTTPException(404, "candidate_not_found")
@@ -318,7 +326,7 @@ def _apply(db, actor, item, action, source_id):
             raise HTTPException(409, "profile_check_required")
         platform = p["platform"]
         if (
-            platform == "xiaohongshu"
+            (platform == "xiaohongshu" or p.get("session_bound"))
             and p.get("reader") == "local_browser"
             and item.scope != "personal"
         ):

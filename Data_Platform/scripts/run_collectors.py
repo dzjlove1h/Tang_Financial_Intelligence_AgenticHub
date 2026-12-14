@@ -37,6 +37,9 @@ PERMANENT = {
     "author_mismatch",
     "login_required",
     "browser_reader_not_configured",
+    "session_busy",
+    "browser_unavailable",
+    "x_latest_mismatch",
     "video_unavailable",
     "unsupported_host",
     "wechat_body_and_raw_storage_policies_required",
@@ -169,6 +172,7 @@ def command_for(job: dict, output: Path, container_name: str) -> list[str]:
             "1",
             "--max-posts",
             "1",
+            *(["--local-session"] if job.get("browser_member") else []),
             *(
                 ["--specified", job["requested_work"]]
                 if job.get("requested_work")
@@ -232,7 +236,7 @@ def command_for(job: dict, output: Path, container_name: str) -> list[str]:
         "-e",
         "DEEPSEEK_API_KEY=",
         "-e",
-        "DP_X_COOKIE",
+        "DP_X_COOKIE=" if job.get("browser_member") else "DP_X_COOKIE",
         "-v",
         f"{output}:/history",
         "api",
@@ -248,6 +252,8 @@ def command_for(job: dict, output: Path, container_name: str) -> list[str]:
 def douyin_errors(output: Path, result: subprocess.CompletedProcess) -> list[dict]:
     path = output / "summary-selected.json"
     if not path.exists():
+        if reason := re.fullmatch(rb"session_error:([a-z_]{1,60})", result.stderr.strip()):
+            return [failure("discovery", reason[1].decode())]
         if b"creator needs an active Douyin follow" in result.stderr:
             return [failure("discovery", "douyin_source_profile_required")]
         return [failure("launch", "douyin_report_missing")]
@@ -356,9 +362,29 @@ def execute(
         output.mkdir(parents=True, exist_ok=True)
         if job.get("browser_member") == "disabled":
             return [failure("launch", "browser_reader_not_configured")], {}, None
+        if (
+            platform in ("x", "douyin")
+            and job.get("browser_member")
+            and (
+                job["browser_member"] != os.getenv("DP_BROWSER_LOOKUP_MEMBER")
+                or not job.get("follow_flow")
+            )
+        ):
+            return [failure("launch", "browser_reader_not_configured")], {}, None
         if platform == "wechat" and sys.platform != "win32":
             return [failure("launch", "unsupported_host")], {}, None
         command = command_for(job, output, name)
+        if platform == "x" and job.get("browser_member"):
+            try:
+                from scripts.platform_session import SessionError
+                from scripts.x_session import visible_latest
+            except ImportError:
+                return [failure("launch", "browser_unavailable")], {}, None
+            try:
+                key = visible_latest(job["browser_member"], job["handle"])
+            except SessionError as exc:
+                return [failure("discovery", str(exc))], {}, None
+            command.extend(["--visible-latest", key])
         if platform == "wechat" and workspace is not None:
             result = run_command(command, job["timeout_seconds"], workspace=workspace)
         else:

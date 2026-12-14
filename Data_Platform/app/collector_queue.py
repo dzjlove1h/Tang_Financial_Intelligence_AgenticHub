@@ -218,7 +218,10 @@ def claim(platforms: list[str], *, supports_weixinmp_v2: bool = False) -> dict |
         )
         cursor.execute(
             f"""SELECT j.id,j.source_id,j.collector_type,a.platform,a.handle,
-                       CASE WHEN a.platform='xiaohongshu' AND EXISTS(
+                       CASE WHEN a.platform IN ('x','douyin') AND s.scope='personal'
+                         AND a.external_account_id IS NOT NULL
+                         THEN s.org_id::text||'/'||s.owner_id::text
+                         WHEN a.platform='xiaohongshu' AND EXISTS(
                          SELECT 1 FROM data.follow_operations f WHERE f.source_id=j.source_id
                          AND f.response->>'reader'='local_browser')
                          THEN s.org_id::text||'/'||s.owner_id::text END AS browser_member,
@@ -253,7 +256,16 @@ def claim(platforms: list[str], *, supports_weixinmp_v2: bool = False) -> dict |
         job = cursor.fetchone()
         if job is None:
             return None
-        if job["browser_member"] and job["browser_member"] != os.getenv("DP_BROWSER_LOOKUP_MEMBER"):
+        if job["platform"] in ("x", "douyin"):
+            from .browser_lookups import session_enabled
+
+            if not job["follow_flow"] or not session_enabled(
+                job["platform"], job["browser_member"]
+            ):
+                job["browser_member"] = None
+        elif job["browser_member"] and job["browser_member"] != os.getenv(
+            "DP_BROWSER_LOOKUP_MEMBER"
+        ):
             job["browser_member"] = "disabled"
         cursor.execute(
             """UPDATE data.collector_jobs SET status='running',attempts=attempts+1,

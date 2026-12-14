@@ -2,9 +2,10 @@
 
 import argparse
 import json
+import os
 import sqlite3
 import subprocess
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
@@ -16,21 +17,35 @@ if __package__:
     from .collector_timing import TIMING_ENV, measure_stage
     from .douyin_public import latest_page, profile_pages, read_work, work_url
     from .douyin_sources import BASE, FOLLOWED_DOUYIN, PROFILE_ID, DouyinSource, resolve_accounts
+    from .platform_session import SessionError, check_page, reader_page
     from .x_public_io import ROOT, write_json
 else:
     from collector_timing import TIMING_ENV, measure_stage
     from douyin_public import latest_page, profile_pages, read_work, work_url
     from douyin_sources import BASE, FOLLOWED_DOUYIN, PROFILE_ID, DouyinSource, resolve_accounts
+    from platform_session import SessionError, check_page, reader_page
     from x_public_io import ROOT, write_json
 
 
-def followed_accounts() -> list[DouyinSource]:
+def followed_accounts(member: str | None = None) -> list[DouyinSource]:
     """Read active subscriptions via the running API container's existing DB connection."""
     query = f"""
 import json
 from app.db import database
+member = {member!r}
 with database() as cur:
-    cur.execute({FOLLOWED_DOUYIN!r})
+    statement = {FOLLOWED_DOUYIN!r}
+    if member is not None:
+        from app.browser_lookups import session_enabled
+        if not session_enabled('douyin', member):
+            print('[]')
+            raise SystemExit
+        cur.execute(statement + ''' AND s.scope='personal'
+            AND s.org_id::text||'/'||s.owner_id::text=%s AND a.external_account_id IS NOT NULL
+            AND EXISTS(SELECT 1 FROM data.follow_operations op WHERE op.source_id=s.id
+                AND op.org_id=s.org_id AND op.user_id=s.owner_id)''', (member,))
+    else:
+        cur.execute(statement)
     print(json.dumps(cur.fetchall()))
 """
     output = subprocess.check_output(
@@ -152,6 +167,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--handle", action="append", help="followed source display name")
     parser.add_argument(
+        "--local-session", action="store_true", help="one personal manual read only"
+    )
+    parser.add_argument(
         "--source-id", type=UUID, help="limit collection and archive to this source"
     )
     parser.add_argument("--output", type=Path, default=ROOT / ".local/douyin-history")
@@ -171,6 +189,11 @@ def main() -> None:
         help="persist existing checkpoints without opening a browser",
     )
     args = parser.parse_args()
+    args.member = None
+    if args.local_session:
+        args.member = os.getenv("DP_BROWSER_LOOKUP_MEMBER")
+        if not args.member or not args.source_id or not (args.specified or args.latest_one):
+            parser.error("local session requires one personal source and one explicit read")
     if args.specified:
         if (
             args.latest_one
@@ -201,7 +224,9 @@ def main() -> None:
             parser.error("expected a public www.douyin.com/video/ID or /note/ID URL")
     if args.archive_only and args.post_url:
         parser.error("--post-url requires a browser read")
-    accounts = [a for a in followed_accounts() if not names or a.name.casefold() in names]
+    accounts = [
+        a for a in followed_accounts(args.member) if not names or a.name.casefold() in names
+    ]
     if args.source_id:
         accounts = [a for a in accounts if a.id == str(args.source_id)]
     if (args.source_id and not accounts) or names - {a.name.casefold() for a in accounts}:
@@ -214,7 +239,10 @@ def main() -> None:
         guard.execute("BEGIN IMMEDIATE")
         summary = []
         if not args.archive_only:
-            collect_selected(accounts, args, summary)
+            try:
+                collect_selected(accounts, args, summary)
+            except SessionError as exc:
+                raise SystemExit(f"session_error:{exc}") from None
             write_json(
                 args.output
                 / ("summary-selected.json" if names or args.source_id else "summary.json"),
@@ -249,25 +277,41 @@ def main() -> None:
         raise SystemExit(subprocess.run(command, cwd=ROOT).returncode)
 
 
-def collect_selected(accounts: list[DouyinSource], args, summary: list[dict]) -> None:
-    """Collect each selected profile once while one of its selected sources is followed."""
-    if not accounts:
+@contextmanager
+def _page(member):
+    if member:
+        with reader_page("douyin", member) as page:
+            yield page
         return
-    selected = {(a.id, a.profile_id) for a in accounts}
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
-        page = browser.new_page(timezone_id="Asia/Shanghai")
+        try:
+            yield browser.new_page(timezone_id="Asia/Shanghai")
+        finally:
+            browser.close()
+
+
+def collect_selected(accounts: list[DouyinSource], args, summary: list[dict]) -> None:
+    """Collect each selected followed source. SessionError stops a signed-in manual request."""
+    if not accounts:
+        return
+    member = getattr(args, "member", None)
+    if member and (len(accounts) != 1 or not (args.latest_one or args.specified)):
+        raise SessionError("browser_reader_not_configured")
+    selected = {(a.id, a.profile_id) for a in accounts}
+    with _page(member) as page:
         page.set_default_timeout(20000)
         page.set_default_navigation_timeout(40000)
         for profile in dict.fromkeys(a.profile_id for a in accounts):
-            for account in followed_accounts():
+            for account in followed_accounts(member):
                 if account.profile_id != profile or (account.id, profile) not in selected:
                     continue
                 row = collect(page, account, args.output, args)
+                if member:
+                    check_page("douyin", page)
                 summary.append(row)
                 print(f"{account.name}: {row['distinct_post_ids']} verified", flush=True)
                 break
-        browser.close()
 
 
 if __name__ == "__main__":

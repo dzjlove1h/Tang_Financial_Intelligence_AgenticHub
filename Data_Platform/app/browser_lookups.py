@@ -32,6 +32,8 @@ FAILURES = {
     "author_identity_unverified",
     "browser_unavailable",
     "session_busy",
+    "cross_origin_redirect",
+    "browser_reader_not_configured",
     "network_error",
     "no_matching_users",
     "search_unconfirmed",
@@ -42,6 +44,16 @@ FAILURES = {
 def authorized(actor: Actor) -> bool:
     """Allow only the configured organization/member pair to request a browser lookup."""
     return f"{actor.org_id}/{actor.user_id}" == os.getenv("DP_BROWSER_LOOKUP_MEMBER")
+
+
+def session_enabled(platform: str, member: str | None) -> bool:
+    """Return the explicit per-platform permission for this local member, never login state."""
+    return bool(
+        platform in ("x", "douyin")
+        and member
+        and member == os.getenv("DP_BROWSER_LOOKUP_MEMBER")
+        and platform in {p.strip() for p in os.getenv("DP_BROWSER_LOGIN_PLATFORMS", "").split(",")}
+    )
 
 
 def _scope():
@@ -180,6 +192,8 @@ def _finish(queue, scope, reply):
             profiles = {}
             for item in items:
                 p = _profile(req, item)
+                if session_enabled(req["platform"], "/".join(scope)):
+                    p["session_bound"] = True
                 profiles.setdefault(p["external_account_id"], p)
         except Unavailable as exc:
             code = str(exc)
@@ -215,7 +229,11 @@ def main() -> None:
             row = queue.execute("""UPDATE requests SET state='reading' WHERE id=(
                 SELECT id FROM requests WHERE state='pending' ORDER BY expires LIMIT 1)
                 RETURNING id,platform,url""").fetchone()
-            print(json.dumps(dict(row, member="/".join(scope)) if row else None))
+            member = "/".join(scope)
+            job = dict(row, member=member) if row else None
+            if job and job["platform"] == "douyin":
+                job["use_session"] = session_enabled("douyin", member)
+            print(json.dumps(job))
         else:
             _finish(queue, scope, reply)
 
