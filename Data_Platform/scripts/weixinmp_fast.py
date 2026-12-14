@@ -285,7 +285,12 @@ class RenderedReader(LinkReader):
             return None
 
         with measure_stage("wechat_search"):
-            current = self.wait(refreshed, seconds=3.5)
+            initial_wait = 3.5
+            current = self.wait(refreshed, seconds=initial_wait)
+            if not current and self._before and observed == self._before:
+                # The URL already changed, but the client is still painting the
+                # previous search. Poll this page without another desktop submission.
+                current = self.wait(refreshed, seconds=v1.REQUEST_TIMEOUT - initial_wait)
         if not current and self._before and observed == self._before:
             raise RuntimeError("weixinmp_search_stale")
         if not current and observed:

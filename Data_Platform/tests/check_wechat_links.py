@@ -108,6 +108,11 @@ class Offline(unittest.TestCase):
                 reader._search_cards(ACCOUNT)
             reader.account_cards = Mock(return_value=[(3, ACCOUNT + " 账号描述：示例")])
             self.assertEqual(reader._search_cards(ACCOUNT)[1][0][0], 3)
+            reader.account_cards = Mock(
+                side_effect=[previous, [(4, ACCOUNT + " 账号描述：延迟刷新")]]
+            )
+            self.assertEqual(reader._search_cards(ACCOUNT)[1][0][0], 4)
+            self.assertEqual(reader.account_cards.call_count, 2)
 
     def test_rendered_handoff_before_close(self):
         reader = fast.RenderedReader.__new__(fast.RenderedReader)

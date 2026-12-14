@@ -8,6 +8,7 @@ from pathlib import Path
 from subprocess import TimeoutExpired
 from tempfile import TemporaryDirectory
 from unittest.mock import call, patch
+from uuid import UUID
 
 from scripts.weixinmp_batch import _discover, run
 
@@ -125,3 +126,36 @@ class WeixinMpRetryTests(unittest.TestCase):
             self.assertEqual(list(saved), [original])
             self.assertEqual(saved[original]["searched_name"], searched)
             self.assertEqual(saved[original]["article_url"], payload["url"])
+
+    def test_replay_matches_only_one_source_and_keeps_the_account_id(self):
+        label, exact = "样本 号", "样本号"
+        sid = UUID(int=1)
+        payload = {
+            "account": exact,
+            "accountId": "gh_sample",
+            "title": "样本",
+            "publishedAt": "2026-12-09",
+            "url": "https://mp.weixin.qq.com/s/example",
+        }
+        with (
+            TemporaryDirectory() as temporary,
+            redirect_stdout(io.StringIO()),
+            patch("scripts.weixinmp_batch.followed_accounts", return_value={label: exact}),
+            patch(
+                "scripts.weixinmp_batch._latest", return_value=json.dumps(payload).encode()
+            ) as live,
+            patch("scripts.weixinmp_batch._pipeline") as pipeline,
+        ):
+            folder = Path(temporary)
+            self.assertEqual(run(folder, replay=False, discover_only=True), 0)
+            for name in (exact, label):
+                pipeline.side_effect = [{name: str(sid)}, {"failures": [], "detail_error": None}]
+                self.assertEqual(run(folder, replay=True, discover_only=False), 0)
+                op, source, _, data = pipeline.call_args.args
+                self.assertEqual((op, source), ("ingest", sid))
+                self.assertEqual(json.loads(data), {**payload, "account": name})
+            pipeline.reset_mock()
+            pipeline.side_effect = [{exact: str(sid), label: str(UUID(int=2))}]
+            self.assertEqual(run(folder, replay=True, discover_only=False), 1)
+            pipeline.assert_called_once_with("followed", None, None)
+            live.assert_called_once_with(exact, "", no_mouse=False)
