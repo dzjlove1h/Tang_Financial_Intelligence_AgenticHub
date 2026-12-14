@@ -8,6 +8,7 @@ import json
 import subprocess
 import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,13 +41,16 @@ def refreshed(pending: list[dict], reader) -> list[dict]:
     for job in pending:
         name = job["account_name"]
         try:
-            head = reader.article_head(profiles.get(name))
+            data = profiles[name]
+            head = reader.article_head(data)
+            newest = max(int(data["TimeNow"]), int(data["updateTime"]) // 1000)
         except (reader.ProfileError, ValueError, TypeError, KeyError):
             continue
         if (
             head.account == name
             and head.identifier == job["external_account_id"]
             and head.observed * 1000 > job["after_ms"]
+            and newest <= time.time() + 5
         ):
             ready.append(dict(id=job["id"], uid=head.identifier, observed=head.observed))
     return ready
@@ -62,11 +66,21 @@ def _read(name, reader):
             return {"state": "wechat_ambiguous"}
         account = profile["AccountInfo"]
         stamp = min(int(profile["TimeNow"]), int(profile["updateTime"]) // 1000)
+        if max(int(profile["TimeNow"]), int(profile["updateTime"]) // 1000) > time.time() + 5:
+            return {"state": "wechat_cache_unavailable"}
+        try:
+            head = reader.article_head(profile)
+        except reader.ProfileError as exc:
+            # A stale profile can establish the identity but cannot attest to the latest post.
+            if str(exc) != "weixinmp_profile_cache_stale":
+                return {"state": "wechat_cache_unavailable"}
+            head = None
         return dict(
             state="ok",
             name=account["NickName"],
             uid=account["UserName"],
             observed=stamp,
+            published=datetime.fromtimestamp(head.published, UTC).isoformat() if head else None,
             bio=str(account.get("Signature") or "")[:1000],
             avatar=str(account.get("HeadImgUrl") or "")[:2048],
         )

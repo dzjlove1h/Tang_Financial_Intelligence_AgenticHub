@@ -102,7 +102,7 @@ def capabilities(platform: Platform, actor: CurrentActor) -> dict:
 
 
 def _decorate(db, actor, row):
-    p = row["profile"]
+    p = wechat_lookups.checked_profile(row["profile"])
     db.execute(
         f"""SELECT s.id,s.scope,s.business_status,s.access_status,{FOLLOWING} AS subscribed
                 FROM data.sources s JOIN data.source_accounts a ON a.id=s.account_id
@@ -168,6 +168,16 @@ def _get(db, actor, candidate_id):
         raise HTTPException(404, "candidate_not_found")
     if row["expired"]:
         raise HTTPException(410, "candidate_expired")
+    profile = row["profile"]
+    if (
+        row["platform"] != profile.get("platform")
+        or row["external_account_id"] != profile.get("external_account_id")
+        or (
+            profile.get("evidence_kind") == "wechat_profile_cache"
+            and profile.get("handle") != row["external_account_id"]
+        )
+    ):
+        raise HTTPException(409, "identity_conflict")
     return row
 
 
@@ -303,7 +313,7 @@ def _apply(db, actor, item, action, source_id):
     if create:
         if item.scope == "organization" and actor.role != "admin":
             raise HTTPException(403, "administrator_required")
-        p = _get(db, actor, item.candidate_id)["profile"]
+        p = wechat_lookups.checked_profile(_get(db, actor, item.candidate_id)["profile"])
         if p["evidence_kind"] == "user_search":
             raise HTTPException(409, "profile_check_required")
         platform = p["platform"]
@@ -319,6 +329,7 @@ def _apply(db, actor, item, action, source_id):
             platform != "wechat"
             or p["evidence_kind"] != "wechat_profile_cache"
             or item.scope != "personal"
+            or p.get("reason_code") not in ("wechat_cache_stale", "background_check_required")
         ):
             raise HTTPException(422, "wechat_profile_required")
         if item.interval_seconds and (platform == "douyin" or item.initial_fetch == "none"):
@@ -531,14 +542,17 @@ def _list(db, actor, *, platform=None, following=None, sid=None, after=None, lim
         CASE WHEN q.enabled AND v.subscribed AND v.business_status='active' AND p.enabled
              AND v.platform<>'douyin' THEN q.next_run_at END AS next_run_at,
         j.id AS job_id,j.status AS job_status,j.trigger,j.attempts,j.finished_at,
-        CASE WHEN NOT j.stop_requested THEN t.errors->0->>'stage' END AS failure_stage,
+        CASE WHEN NOT j.stop_requested AND j.status IN ('failed','retrying')
+             THEN t.errors->0->>'stage' END AS failure_stage,
         CASE WHEN j.id IS NULL THEN NULL WHEN EXISTS(
           SELECT 1 FROM data.follow_operations f WHERE f.source_id=v.source_id
             AND f.response->>'initial_job_id'=j.id::text AND f.response ? 'requested_work')
           THEN 'specified' ELSE 'latest_one' END AS purpose,
         CASE WHEN j.stop_requested THEN 'cancelled'
-          WHEN j.status='queued' AND w.id IS NOT NULL AND j.ready_at>now() THEN 'waiting_for_refresh'
-          WHEN j.status='failed' AND w.id IS NOT NULL AND j.attempts=0 THEN 'wechat_refresh_timeout'
+          WHEN j.status='queued' AND w.id IS NOT NULL
+              THEN CASE WHEN j.ready_at>now() THEN 'waiting_for_refresh' END
+          WHEN j.status='failed' AND w.id IS NOT NULL AND j.created_at<=now()-interval '24 hours'
+              THEN 'wechat_refresh_timeout'
           ELSE t.errors->0->>'reason' END AS reason_code,
         CASE WHEN j.status='queued' AND w.id IS NOT NULL AND j.ready_at>now()
              THEN j.ready_at END AS refresh_deadline,
@@ -557,9 +571,11 @@ def _list(db, actor, *, platform=None, following=None, sid=None, after=None, lim
         LEFT JOIN LATERAL (SELECT * FROM data.collector_jobs WHERE source_id=v.source_id
              ORDER BY created_at DESC,id DESC LIMIT 1) j ON true
         LEFT JOIN data.collector_attempts t ON t.job_id=j.id AND t.attempt=j.attempts
-        LEFT JOIN LATERAL (SELECT f.operation_id AS id FROM data.follow_operations f
+        LEFT JOIN LATERAL (SELECT j.id WHERE j.collector_type='weixinmp_v2' AND
+            ((j.attempts=0 AND EXISTS(SELECT 1 FROM data.follow_operations f
             WHERE f.source_id=v.source_id AND f.response->>'initial_job_id'=j.id::text
-            AND f.response->>'result'='waiting_for_refresh' LIMIT 1) w ON true
+            AND f.response->>'result'='waiting_for_refresh')) OR
+            t.errors->0->>'reason'='weixinmp_profile_cache_stale')) w ON true
         WHERE (%s::boolean IS NULL OR v.subscribed=%s) AND (%s::boolean IS DISTINCT FROM false OR EXISTS (SELECT 1 FROM data.source_subscriptions h WHERE h.source_id=v.source_id AND h.user_id=%s))
         ORDER BY v.source_id LIMIT %s""",
         (

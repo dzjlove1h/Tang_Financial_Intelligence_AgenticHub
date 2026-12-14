@@ -20,6 +20,24 @@ def authorized(actor: Actor) -> bool:
     return f"{actor.org_id}/{actor.user_id}" == os.getenv("DP_WECHAT_LOOKUP_MEMBER")
 
 
+def checked_profile(profile: dict) -> dict:
+    """Recheck the six-hour limit when a candidate crosses the boundary before confirmation."""
+    if profile.get("evidence_kind") != "wechat_profile_cache":
+        return profile
+    try:
+        observed = datetime.fromisoformat(profile["profile_observed_at"])
+        age = (datetime.now(UTC) - observed).total_seconds()
+    except (TypeError, KeyError, ValueError):
+        return dict(profile, reason_code="wechat_cache_unavailable", latest_published_at=None)
+    if age < 0 or age > 21600:
+        return dict(
+            profile,
+            reason_code="wechat_cache_unavailable" if age < 0 else "wechat_cache_stale",
+            latest_published_at=None,
+        )
+    return profile
+
+
 def request_profile(actor: Actor, name: str) -> tuple[dict | None, str]:
     """Queue or poll one exact name. Database failures propagate. No client accepts a supplied ID."""
     if not authorized(actor):
@@ -62,6 +80,31 @@ def _claim(db, scope):
     return db.fetchone()
 
 
+def park_stale_job(db, job: dict) -> dict:
+    """Keep the same failed V2 lease dormant until a new profile arrives. DB errors propagate."""
+    if job["attempts"] >= job["attempt_limit"] or not (
+        member := os.getenv("DP_WECHAT_LOOKUP_MEMBER")
+    ):
+        return job
+    db.execute(
+        """UPDATE data.collector_jobs j SET status='queued',finished_at=NULL,
+            ready_at=j.created_at+interval '24 hours'
+           FROM data.sources s JOIN data.source_accounts a ON a.id=s.account_id
+           JOIN data.collector_platform_settings p ON p.org_id=s.org_id AND p.platform=a.platform
+           WHERE j.id=%s AND j.source_id=s.id AND j.status='failed' AND NOT j.stop_requested
+             AND j.created_at>now()-interval '24 hours' AND s.business_status='active'
+             AND s.scope='personal' AND s.org_id::text||'/'||s.owner_id::text=%s
+             AND a.platform='wechat' AND a.external_account_id IS NOT NULL
+             AND p.enabled AND p.collector_type='weixinmp_v2' AND j.collector_type=p.collector_type
+             AND EXISTS(SELECT 1 FROM data.follow_operations f WHERE f.source_id=s.id AND
+               f.org_id=s.org_id AND f.user_id=s.owner_id)
+             AND EXISTS(SELECT 1 FROM data.source_subscriptions sub WHERE sub.source_id=s.id
+               AND sub.user_id=s.owner_id AND sub.is_following) RETURNING j.*""",
+        (job["id"], member),
+    )
+    return db.fetchone() or job
+
+
 def _waiting(db, scope):
     db.execute(
         """SELECT j.id,a.display_name AS account_name,a.external_account_id,
@@ -69,14 +112,18 @@ def _waiting(db, scope):
            FROM data.collector_jobs j JOIN data.sources s ON s.id=j.source_id
            JOIN data.source_accounts a ON a.id=s.account_id
            JOIN data.collector_platform_settings p ON p.org_id=s.org_id AND p.platform=a.platform
-           JOIN data.follow_operations f ON f.source_id=s.id AND f.response->>'initial_job_id'=j.id::text
-           JOIN data.source_subscriptions sub ON sub.source_id=s.id AND sub.user_id=f.user_id
+           JOIN data.source_subscriptions sub ON sub.source_id=s.id AND sub.user_id=s.owner_id
            WHERE j.status='queued' AND j.ready_at>clock_timestamp() AND NOT j.stop_requested
            AND a.platform='wechat' AND p.enabled AND p.collector_type='weixinmp_v2'
            AND j.collector_type=p.collector_type AND s.business_status='active'
-           AND f.response->>'result'='waiting_for_refresh' AND s.scope='personal'
-           AND s.org_id=f.org_id AND s.owner_id=f.user_id AND sub.is_following
-           AND f.org_id=%s AND f.user_id=%s ORDER BY j.created_at""",
+           AND s.scope='personal' AND sub.is_following AND s.org_id=%s AND s.owner_id=%s
+           AND j.created_at>clock_timestamp()-interval '24 hours'
+           AND (EXISTS(SELECT 1 FROM data.follow_operations f WHERE f.source_id=s.id
+             AND f.org_id=s.org_id AND f.user_id=s.owner_id
+             AND f.response->>'initial_job_id'=j.id::text AND f.response->>'result'='waiting_for_refresh')
+             OR EXISTS(SELECT 1 FROM data.collector_attempts t WHERE t.job_id=j.id AND t.attempt=j.attempts
+               AND t.errors->0->>'reason'='weixinmp_profile_cache_stale'))
+           ORDER BY j.created_at""",
         scope,
     )
     return db.fetchall()
@@ -96,7 +143,8 @@ def _wake(db, scope, payload):
             continue
         db.execute(
             """UPDATE data.collector_jobs SET ready_at=now() WHERE id=%s
-             AND status='queued' AND NOT stop_requested AND ready_at>clock_timestamp()""",
+             AND status='queued' AND NOT stop_requested AND ready_at>clock_timestamp()
+             AND created_at>clock_timestamp()-interval '24 hours'""",
             (job["id"],),
         )
         if db.rowcount:
@@ -151,6 +199,11 @@ def _finish(db, scope, reply):
             profile_observed_at=stamp.isoformat(),
             reason_code="wechat_cache_stale" if age > 21600 else "background_check_required",
         )
+        if age <= 21600 and reply.get("published"):
+            published = datetime.fromisoformat(reply["published"])
+            if published.tzinfo is None or (published - stamp).total_seconds() > 5:
+                raise ValueError("invalid_publication")
+            profile["latest_published_at"] = published.isoformat()
         db.execute(
             """INSERT INTO data.follow_candidates(org_id,user_id,platform,external_account_id,profile)
                VALUES(%s,%s,'wechat',%s,%s) RETURNING id""",

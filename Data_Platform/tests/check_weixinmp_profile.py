@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 from scripts.collect_weixinmp import PACKAGES
 from scripts.read_wechat_latest import read_latest
 from scripts.run_collectors import command_for, failure
-from scripts.run_wechat_lookup import refreshed
+from scripts.run_wechat_lookup import _read, refreshed
 
 PACKAGE = PACKAGES["weixinmp_v2"]
 with patch.object(sys, "path", [str(PACKAGE), *sys.path]):
@@ -53,6 +53,28 @@ def local():
 
 
 class ProfileTests(unittest.TestCase):
+    def test_ambiguous_cache_never_yields_a_candidate(self):
+        with patch.object(profile, "read_profiles", return_value={NAME: None}):
+            self.assertEqual(_read(NAME, profile), {"state": "wechat_ambiguous"})
+
+    def test_candidate_reports_verified_time_and_keeps_only_identity_when_stale(self):
+        row = local()
+        with (
+            patch.object(profile, "read_profiles", return_value={NAME: row}),
+            patch("time.time", return_value=NOW),
+        ):
+            fresh = _read(NAME, profile)
+            self.assertEqual(fresh["uid"], "gh_one")
+            self.assertEqual(fresh["published"], "1970-01-02T01:33:20+00:00")
+            row["TimeNow"] = NOW - 21601
+            stale = _read(NAME, profile)
+            self.assertEqual(stale["uid"], fresh["uid"])
+            self.assertIsNone(stale["published"])
+            row["TimeNow"] = NOW + 60
+            self.assertEqual(_read(NAME, profile)["state"], "wechat_cache_unavailable")
+            item = dict(id="j", account_name=NAME, external_account_id="gh_one", after_ms=0)
+            self.assertEqual(refreshed([item], profile), [])
+
     def test_follow_scope_never_dispatches_desktop_on_failure(self):
         cmd = command_for(
             dict(platform="wechat", source_id="s", collector_type="weixinmp_v2", follow_flow=True),

@@ -131,7 +131,17 @@ def finish_attempt(cursor: RealDictCursor, job: dict, item: Completion) -> dict:
             job["id"],
         ),
     )
-    return cursor.fetchone()
+    saved = cursor.fetchone()
+    if (
+        job.get("collector_type") == "weixinmp_v2"
+        and status == "failed"
+        and len(item.errors) == 1
+        and item.errors[0].reason == "weixinmp_profile_cache_stale"
+    ):
+        from .wechat_lookups import park_stale_job
+
+        return park_stale_job(cursor, saved)
+    return saved
 
 
 def complete(item: Completion) -> dict | None:
@@ -165,10 +175,12 @@ def claim(platforms: list[str], *, supports_weixinmp_v2: bool = False) -> dict |
             cursor.execute(
                 """UPDATE data.collector_jobs j SET status='failed',finished_at=now()
                 WHERE j.status='queued' AND j.collector_type='weixinmp_v2'
-                  AND j.created_at<=now()-interval '24 hours' AND EXISTS(
+                  AND j.created_at<=now()-interval '24 hours' AND (EXISTS(
                     SELECT 1 FROM data.follow_operations f WHERE f.source_id=j.source_id
                     AND f.response->>'initial_job_id'=j.id::text
-                    AND f.response->>'result'='waiting_for_refresh')"""
+                    AND f.response->>'result'='waiting_for_refresh') OR EXISTS(
+                    SELECT 1 FROM data.collector_attempts t WHERE t.job_id=j.id AND t.attempt=j.attempts
+                    AND t.errors->0->>'reason'='weixinmp_profile_cache_stale'))"""
             )
         cursor.execute(
             """SELECT * FROM data.collector_jobs WHERE status='running' AND lease_until<=now()
@@ -214,10 +226,12 @@ def claim(platforms: list[str], *, supports_weixinmp_v2: bool = False) -> dict |
                        (SELECT f.response->>'requested_work' FROM data.follow_operations f
                          WHERE f.source_id=j.source_id AND f.response->>'initial_job_id'=j.id::text
                          AND f.response ? 'requested_work' LIMIT 1) AS requested_work,
-                       CASE WHEN a.platform='wechat' AND EXISTS(
+                       CASE WHEN a.platform='wechat' AND (EXISTS(
                             SELECT 1 FROM data.follow_operations f WHERE f.source_id=j.source_id
                             AND f.response->>'initial_job_id'=j.id::text
-                            AND f.response->>'result'='waiting_for_refresh')
+                            AND f.response->>'result'='waiting_for_refresh') OR EXISTS(
+                            SELECT 1 FROM data.collector_attempts t WHERE t.job_id=j.id
+                            AND t.attempt=j.attempts AND t.errors->0->>'reason'='weixinmp_profile_cache_stale'))
                             THEN floor(extract(epoch from j.created_at)*1000)::bigint END AS refresh_after_ms,
                        EXISTS(SELECT 1 FROM data.follow_operations f WHERE f.source_id=s.id) AS follow_flow,
                        coalesce(s.display_label,a.display_name) AS name

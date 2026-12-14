@@ -16,7 +16,7 @@
     wechat_lookup_pending:"等待本机微信只读索引，请稍候。",wechat_not_found:"本机索引中没有完全同名的公众号。",
     wechat_ambiguous:"存在多个同名公众号，请粘贴具体文章链接。",wechat_cache_unavailable:"本机微信索引暂不可读。",
     wechat_cache_stale:"微信资料已过期。可先关注，再打开该公众号主页刷新文章列表。",
-    waiting_for_refresh:"请在微信打开该公众号主页并刷新。检测到新资料后会自动获取一篇。",
+    waiting_for_refresh:"正在等微信更新公众号资料，检测到更新会自动获取一篇。也可在微信里手动刷新公众号主页。",
     wechat_refresh_timeout:"24 小时内未完成刷新。请刷新微信主页后点击单次采集。",
     latest_unconfirmed:"原站没有可核实的最新发布时间。",exact_handle_required:"请输入准确的 X 用户名或主页地址。",
     platform_disabled:"平台采集已关闭，可仅保存关注。", login_required:"本地会话需要登录。",
@@ -227,7 +227,7 @@
     const controls = element("div",undefined,"follow-actions");
     if (p.can_request || p.can_wait_for_refresh) {
       const once = p.platform==="douyin";
-      if (p.can_wait_for_refresh) panel.append(meta("等待 24 小时。请在确认后手动刷新微信主页，过期的资料不会入库。"));
+      if (p.can_wait_for_refresh) panel.append(meta("最长等待 24 小时。微信更新主页资料后自动获取最新一篇，期间不会弹出微信窗口。"));
       panel.append(meta((p.work_url?"只取指定作品 "+p.work_url+"。":"只取最新一条。")+"缺少留存规则时，按以下天数保存正文和媒体"+
         (p.platform!=="x"?"及原始数据":"")+"。保留已有规则。"));
       const label = element("label","留存天数"), days = element("input"), freq = frequency();
