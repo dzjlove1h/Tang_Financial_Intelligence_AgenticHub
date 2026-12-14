@@ -26,7 +26,11 @@ IMAGE_CATALOG = """FROM data.content_objects o
 def require_development_key(authorization: Annotated[str | None, Header()] = None) -> None:
     """Accept requests from the configured local mobile development server."""
     key = os.environ.get("DP_MOBILE_FEED_KEY")
-    if not key or not compare_digest((authorization or "").encode(), f"Bearer {key}".encode()):
+    if (
+        os.getenv("DP_ENV") != "local"
+        or not key
+        or not compare_digest((authorization or "").encode(), f"Bearer {key}".encode())
+    ):
         raise HTTPException(401, "Local development key required")
 
 

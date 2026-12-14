@@ -4,6 +4,7 @@ import psycopg2
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 
+from .accounts import router as accounts_router
 from .agent_tools import router as agent_tools_router
 from .anchors import router as anchors_router
 from .article_detail import router as article_detail_router
@@ -16,12 +17,14 @@ from .events import router as events_router
 from .http_errors import install_error_contract
 from .ingestion import router as ingestion_router
 from .local_access import install_local_access
+from .login import router as login_router
 from .media import router as media_router
 from .monitoring import router as monitoring_router
 from .offline_imports import router as offline_imports_router
 from .references import router as references_router
 from .run_history import router as history_router
 from .scheduling import router as scheduling_router
+from .session_store import install_session_controls
 from .source_imports import router as imports_router
 from .sources import router as sources_router
 from .speech import model_router as speech_model_router
@@ -30,8 +33,11 @@ from .storage import router as storage_router
 from .wechat_verification import router as wechat_verification_router
 
 app = FastAPI(title="Tang Data Platform", version="0.1")
+install_session_controls(app)
 install_error_contract(app)
 install_local_access(app)
+app.include_router(login_router)
+app.include_router(accounts_router)
 app.include_router(sources_router)
 app.include_router(imports_router)
 app.include_router(ingestion_router)

@@ -4,6 +4,7 @@ const platforms = { xiaohongshu:"小红书", wechat:"微信公众号", x:"X", do
 const states = { active:"正常使用", paused:"暂停", archived:"归档", unverified:"身份待核实",
   identity_verified:"身份已核验", validated:"Provider 已验证", sync_ready:"可同步", restricted:"访问受限", unavailable:"不可用", failed:"同步异常" };
 let token = "", sources = [], pending = null;
+let memberSession = null;
 for (const select of [document.querySelector("#add [name=platform]"),$("platform")]) {
   for (const [value,name] of Object.entries(platforms)) select.add(new Option(name,value));
 }
@@ -15,7 +16,9 @@ function element(tag, text, className) {
 }
 async function api(path, method="GET", body) {
   const response = await fetch("/v1/" + path,{method,headers:{...(token ? {Authorization:"Bearer "+token} : {}),
+    ...(memberSession ? {"X-CSRF-Token":memberSession.csrf_token,"X-Session-ID":memberSession.session_id,"X-Session-Required":"1"} : {}),
     "Content-Type":"application/json"},body:body === undefined ? undefined : JSON.stringify(body)});
+  if (response.status===401 && memberSession) location.replace("/ui/account.html");
   const result = await response.json();
   if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "请检查输入字段");
   return result;
@@ -120,7 +123,17 @@ $("login").onsubmit = handle(async()=>{
   token=$("key").value.trim(); await refresh(); $("workspace").hidden=false; $("login").hidden=true; $("key").value="";
   $("notice").textContent="";
 });
-$("logout").onclick = ()=>location.reload();
+$("logout").onclick = handle(async()=>{
+  if (!memberSession) return location.reload();
+  await api("auth/logout","POST");
+  if (typeof BroadcastChannel==="function") new BroadcastChannel("tang-auth").postMessage("changed");
+  location.replace("/ui/account.html");
+});
+if (typeof BroadcastChannel==="function") {
+  const authChannel = new BroadcastChannel("tang-auth");
+  authChannel.onmessage=()=>location.replace("/ui/account.html");
+}
+window.addEventListener("pageshow",event=>{ if (event.persisted) location.reload(); });
 $("monitor").ontoggle = async()=>{
   if (!$("monitor").open) return;
   const area = $("metrics");
@@ -168,10 +181,17 @@ $("categorize").onclick = handle(async()=>{
   await api("source-categories/batch","POST",{ids,category}); await refresh();
 });
 for (const id of ["platform","search","category","state"]) $(id).oninput=render;
-refresh().then(()=>{
+async function initialSession() {
+  const result=await fetch("/v1/auth/session",{cache:"no-store"});
+  if (result.ok) memberSession=await result.json();
+  else if (result.headers.get("X-Reader-Gateway")==="1") return location.replace("/ui/account.html");
+  if (token) return;
+  await refresh();
   if (token) return;
   $("login").hidden=true;
   $("workspace").hidden=false;
-  $("logout").hidden=true;
-  $("notice").textContent="本机开发模式";
-}).catch(()=>{ /* The standard server requires the login form. */ });
+  $("logout").hidden=!memberSession;
+  $("account").textContent=memberSession ? "成员中心" : "成员登录";
+  $("notice").textContent=memberSession ? memberSession.nickname : "本机开发模式";
+}
+initialSession().catch(()=>{ /* The standard server also accepts legacy member keys. */ });

@@ -20,7 +20,7 @@ SELECT json_agg(t ORDER BY schema_name,table_name) FROM (
                  SELECT 1 FROM pg_constraint k WHERE k.conindid=i.indexrelid)
            ) AS indexes
     FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-    WHERE c.relkind='r' AND n.nspname IN ('data','dp_meta','identity')
+    WHERE c.relkind='r' AND n.nspname IN ('data','dp_meta','identity','audit')
 ) t;
 '@
 Push-Location $root

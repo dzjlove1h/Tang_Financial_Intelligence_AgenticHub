@@ -45,7 +45,7 @@
 | 030 | [公众号采集器配置、任务版本和逐次质量记录](migrations/030_wechat_collectors.sql) | `tests.check_collectors` 核验版本选择、重试和监测字段 |
 | 031 | [文章阅读结构与媒体角色](migrations/031_article_reading.sql) | 媒体角色、尺寸、原文引用和历史回填的摘要触发控制 |
 | 032 | [阅读补录版本的加工边界](migrations/032_reading_repair_scope.sql) | 版本保留补录标记，自动摘要、转写、预生成语音跳过补录版本 |
-| 033 | [成员会话](migrations/033_member_sessions.sql) | 身份模块独立迁移，020 不改写该文件 |
+| 033 | [成员会话](migrations/033_member_sessions.sql) | [身份 ER 图和字段](012-成员身份与来源归属.md) · [批次迁移与回退](../docs/012-成员登录与企业迁移.md#批次交接与回退)。保留原成员和来源主键，新增身份、审计及交接记录 |
 | 034 | [暂停自动摘要入队](migrations/034_explicit_summary_only.sql) | 020 A，新版本不自动触发推理。配套调度器停用历史扫描，已发布稿照常可读 |
 | 035 | [版本证据与本地 OCR](migrations/035_local_evidence.sql) | 020 B，清单、原始位置、解析、绑定、词框、租约、幂等与撤权 |
 | 036 | [单页变动的失效范围](migrations/036_evidence_page_invalidation.sql) | 对象变化只撤掉受影响页的绑定，保留同版本其他有效文件 |

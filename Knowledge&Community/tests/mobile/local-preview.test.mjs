@@ -34,7 +34,7 @@ test("local preview gives the browser access to listening without sending a memb
     client.on("error", reject);
     client.end(write.body);
   });
-  assert.equal(foreignHost, 404);
+  assert.equal(foreignHost, 403);
   assert.deepEqual(requests, [
     ["GET", "/v1/contents?listen=true", "Bearer test-local-key"],
     ["GET", "/v1/speech/models/qwen3-tts", "Bearer test-local-key"],

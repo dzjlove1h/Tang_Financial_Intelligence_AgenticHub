@@ -32,7 +32,7 @@ async function readJson(request, limit) {
   throw Object.assign(new Error("bad json"), { status: 400, code: "invalid_json" });
 }
 
-export function createBridges({ readProcessing, ttsOrigin }) {
+export function createBridges({ readProcessing, ttsOrigin, allowGlobalInterrupt = false }) {
   async function summary(request, response) {
     const input = await readJson(request, 2048);
     const { content_id: id, version } = input;
@@ -77,6 +77,8 @@ export function createBridges({ readProcessing, ttsOrigin }) {
     const text = typeof input.text === "string" ? input.text.trim() : "";
     if (!text || text.length > 6000) return fail(response, 422, "invalid_text");
     if (!VOICES.has(input.voice)) return fail(response, 422, "invalid_voice");
+    // 本机语音服务的 interrupt_current 会打断共享队列，成员只能中断自己的文章任务。
+    if (input.interrupt === true && !allowGlobalInterrupt) return fail(response, 403, "interrupt_denied");
     const controller = new AbortController();
     response.once("close", () => controller.abort());
     try {

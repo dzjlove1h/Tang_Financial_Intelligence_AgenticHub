@@ -115,6 +115,7 @@ export function createMobileServer({ upstream = "http://127.0.0.1:18761", previe
   }
   const reload = watchFrontend ? watchMobileSources(appRoot, previewRoot) : null;
   const bridges = createBridges({
+    allowGlobalInterrupt: !localFeed && !localListen && !previewToken,
     readProcessing: (path, signal, request) => {
       const key = localListen ? localFeedKey : loopbackHost.test(request.headers.host ?? "") && previewToken;
       const authorization = key ? `Bearer ${key}` : request.headers.authorization;
@@ -131,7 +132,15 @@ export function createMobileServer({ upstream = "http://127.0.0.1:18761", previe
     const peer = request.socket.remoteAddress;
     const localPeer = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(peer);
     const localRequest = localPeer && loopbackHost.test(request.headers.host ?? "");
-    if (bridges(request, response, path, localPeer)) return;
+    // 共享身份只用于单机预览。远程成员使用独立登录站点。
+    const shared = localFeed || localListen || previewToken || path.startsWith("/bridge/");
+    const forwarded = ["forwarded","x-forwarded-for","x-forwarded-host","x-forwarded-proto"]
+      .some(key => key in request.headers);
+    if (shared && (!localRequest || forwarded || request.headers["sec-fetch-site"] === "cross-site" ||
+        (request.headers.origin && request.headers.origin !== "http://" + request.headers.host))) {
+      return answer(response,403,"local_preview_only");
+    }
+    if (bridges(request, response, path, localRequest)) return;
     if (path === "/__mobile_reload" && reload && localRequest && request.method === "GET") {
       reload.connect(response);
       return;
@@ -150,8 +159,6 @@ export function createMobileServer({ upstream = "http://127.0.0.1:18761", previe
       }
       const listenList = path === "/v1/contents" && url.searchParams.get("listen") === "true";
       const localUpstream = (listening || listenList) ? localListen : localFeed;
-      // A tunnel can connect over loopback while preserving its public Host.
-      if (localUpstream && !localPeer) return answer(response, 404, "not_found");
       const localKey = localUpstream ? localFeedKey : localRequest && previewToken;
       const authorization = localKey ? `Bearer ${localKey}` : request.headers.authorization;
       await proxyContents(request, response, new URL(path + url.search, localUpstream?.origin ?? upstreamOrigin), authorization);

@@ -19,7 +19,7 @@ def provision(org: str, name: str, role: str) -> str:
         cursor.execute("INSERT INTO identity.users(name) VALUES (%s) RETURNING id", (name,))
         user_id = cursor.fetchone()["id"]
         cursor.execute(
-            "INSERT INTO identity.memberships VALUES (%s,%s,%s,%s)",
+            "INSERT INTO identity.memberships(org_id,user_id,role,key_hash) VALUES (%s,%s,%s,%s)",
             (org_id, user_id, role, hashlib.sha256(token.encode()).hexdigest()),
         )
     return token

@@ -3,6 +3,11 @@ import { loadSamples } from "./demo-plaza.mjs";
 import { button, el, stateBlock } from "./ui.mjs";
 
 export function createPlaza({ tabs, root, onOpenStory }) {
+  if (globalThis.tangMember) {
+    return { start() {
+      root.replaceChildren(el("p", "me-note", "企业讨论将在后续阶段开放。请前往信息广场阅读团队共享的文章。"));
+    } };
+  }
   let data;
   let mine = false;
   const company = button("channel", "企业动态", () => { mine = false; paint(); }, { "aria-pressed": "true" });

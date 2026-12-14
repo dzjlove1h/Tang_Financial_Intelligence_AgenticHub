@@ -346,7 +346,7 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
   }
 
   function summaryEntry(item) {
-    const entry = button("ai-entry", [el("i", "spark", icon("spark")), el("span", null, el("b", null, "AI 摘要"), el("small", null, "点击即时生成，30 秒读懂要点")), icon("chevronRight")],
+    const entry = button("ai-entry", [el("i", "spark", icon("spark")), el("span", null, el("b", null, "AI 摘要"), el("small", null, "查看当前版本已发布的摘要")), icon("chevronRight")],
       () => onSummary(current || item));
     entry.querySelector(".spark").style.fontStyle = "normal";
     return entry;

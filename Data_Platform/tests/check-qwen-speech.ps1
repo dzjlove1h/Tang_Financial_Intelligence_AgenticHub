@@ -19,7 +19,8 @@ $path = "contents/$id/versions/1/speech"
 $request = @{text_source='article';voice='Vivian'}
 $null = Request POST $path $actor $request 404
 $null = Request PUT "sources/$sid/retention/audio" $actor @{storage_allowed=$true;export_allowed=$true;retention_days=7;basis='自有语音材料'}
-$null = Request PUT "sources/$sid/retention/summary" $actor @{storage_allowed=$true;basis='自有摘要'}
+$null = Request PUT "sources/$sid/retention/body" $actor @{storage_allowed=$true;basis='自有测试正文'}
+$null = Request PUT "sources/$sid/retention/summary" $actor @{storage_allowed=$true;deepseek_summary_allowed=$true;basis='自有摘要'}
 $null = Request POST $path $actor @{text_source='summary';voice='Serena'} 409
 $null = Request POST $path $actor @{text_source='article';voice='Ryan'} 422
 $null = Request PUT $model $admin @{enabled=$false}
@@ -53,7 +54,14 @@ $null = Request GET "$path/$($body.asset_id)" $reader $null 404
 $null = Request GET "$path/jobs/$($queued.job_id)" $reader $null 404
 
 $runId = [guid]::NewGuid()
-$sql = "INSERT INTO data.content_processing_runs(id,content_id,input_content_version,model_name,prompt_version,processing_status) VALUES('$runId','$id',1,'speech-test','v1','succeeded'); INSERT INTO data.content_summaries(run_id,summary,keywords,category,tags,entities,viewpoints) VALUES('$runId','摘要播报实测。','{}','其他','{}','{}','{}');"
+# Match migration 029. Use the actual version's authorized input fingerprint without a paid model call.
+$sql = @"
+INSERT INTO data.content_processing_runs(id,content_id,input_content_version,model_name,prompt_version,processing_status)
+VALUES('$runId','$id',1,'deepseek-flash','speech-test','succeeded');
+INSERT INTO data.content_summaries(run_id,summary,keywords,category,tags,entities,viewpoints,input_fingerprints)
+SELECT '$runId','摘要播报实测。','{}','其他','{}','{}','{}',fingerprints
+FROM data.summary_material('$id',1,true) WHERE cardinality(fingerprints)>0;
+"@
 $sql | docker compose exec -T db psql -Xq -v ON_ERROR_STOP=1 -U postgres -d platform
 if ($LASTEXITCODE) { throw 'Could not create isolated summary fixture' }
 $summary = Wait-Job (Request POST $path $actor @{text_source='summary'} 202)

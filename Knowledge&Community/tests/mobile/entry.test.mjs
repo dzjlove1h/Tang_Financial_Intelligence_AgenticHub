@@ -107,7 +107,7 @@ test("02 sends authenticated speech and summary requests to the main API while k
   ]);
 });
 
-test("03 serves all mobile content and listening routes through a local tunnel without browser credentials", async (t) => {
+test("03 limits shared preview content and listening to local requests", async (t) => {
   const visits = [];
   async function start(handler) {
     const server = handler.listen(0, "127.0.0.1");
@@ -152,7 +152,11 @@ test("03 serves all mobile content and listening routes through a local tunnel w
       req.on("error", reject);
       req.end(body);
     });
-    assert.equal(status, 200, `${method} ${path}`);
+    assert.equal(status, 403, `tunnel ${method} ${path}`);
+    const local = await fetch(base+path,{method,
+      ...(method === "POST" ? {body:"{}", headers:{"Content-Type":"application/json"}} : {})});
+    assert.equal(local.status,200);
+    await local.text();
   }
   assert.deepEqual(visits, routes.map((route) => [...route, "Bearer internal-key"]));
 });

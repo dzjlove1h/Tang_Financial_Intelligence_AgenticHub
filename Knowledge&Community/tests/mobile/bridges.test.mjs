@@ -76,7 +76,7 @@ test("summary bridge rejects missing versions, inaccessible content and mismatch
   assert.equal(calls, 5);
 });
 
-test("bridges answer JSON POSTs with valid input from local and tunneled connections", async (t) => {
+test("preview bridges validate local JSON and reject tunneled connections", async (t) => {
   const base = await start(t, createMobileServer({ deepseekUrl: "http://127.0.0.1:9", ttsUrl: "http://127.0.0.1:9" }));
   assert.equal((await fetch(`${base}/bridge/summary/stream`)).status, 405);
   assert.equal((await fetch(`${base}/bridge/unknown`, { method: "POST" })).status, 404);
@@ -86,14 +86,14 @@ test("bridges answer JSON POSTs with valid input from local and tunneled connect
   assert.equal((await post(`${base}/bridge/summary/stream`, { content_id: id, pad: "x".repeat(3000) })).status, 413);
   assert.equal((await post(`${base}/bridge/tts/stream`, { text: "你好", voice: "Nobody" })).status, 422);
   assert.equal((await post(`${base}/bridge/tts/stream`, { text: "长".repeat(6001), voice: "Serena" })).status, 422);
-  // 经本机隧道转发的手机预览（Host 不是本机）与听模式接口一致，同样可用。
+  // 非回环 Host 不得使用本机预览身份。
   const tunneled = await new Promise((resolve, reject) => {
     const req = request(`${base}/bridge/summary/stream`, { method: "POST",
       headers: { Host: "mobile-tunnel.invalid", "Content-Type": "application/json" } }, (res) => { res.resume(); resolve(res.statusCode); });
     req.on("error", reject);
     req.end(JSON.stringify({ content_id: "bad" }));
   });
-  assert.equal(tunneled, 422, "tunneled requests reach the bridge");
+  assert.equal(tunneled, 403, "tunneled requests are denied");
 });
 
 test("speech bridge relays the local Qwen3-TTS stream and forwards the interrupt flag", async (t) => {
@@ -109,6 +109,10 @@ test("speech bridge relays the local Qwen3-TTS stream and forwards the interrupt
     res.writeHead(200, { "Content-Type": "application/x-ndjson" });
     res.end(`${lines.join("\n")}\n`);
   }));
+  const shared = await start(t, createMobileServer({ ttsUrl: tts, localListenUrl: tts, localFeedKey: "local" }));
+  const denied = await post(`${shared}/bridge/tts/stream`, { text: "共享会话", voice: "Uncle_Fu", interrupt: true });
+  assert.equal(denied.status, 403);
+  assert.deepEqual(seen, []);
   const base = await start(t, createMobileServer({ ttsUrl: tts }));
   const response = await post(`${base}/bridge/tts/stream`, { text: " 以下是摘要。 ", voice: "Uncle_Fu", interrupt: true });
   assert.equal(response.status, 200);

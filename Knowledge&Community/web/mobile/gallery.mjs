@@ -5,7 +5,9 @@
 // 只预载当前和前后相邻的图片，其余翻到附近再加载。
 import { button, el, icon } from "./ui.mjs";
 
-const MEMORY_KEY = "lingkuan.mobile.gallery.v1";
+const MEMORY_KEY = globalThis.tangMember
+  ? "lingkuan.mobile.gallery.v1." + tangMember.org_id + "." + tangMember.user_id
+  : "lingkuan.mobile.gallery.v1";
 const MEMORY_LIMIT = 60;
 const DOTS = 7;
 const SLOP = 8;          // 判定手势方向前允许的抖动

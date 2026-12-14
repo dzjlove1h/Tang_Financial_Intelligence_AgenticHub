@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>成员中心 · 领宽科技</title>
+<link rel="stylesheet" href="/ui/account.css">
+<script defer src="/ui/account.js"></script>
+</head>
+<body>
+<header><div class="wrap bar">
+  <strong><svg width="27" height="28" viewBox="0 0 28 28" aria-hidden="true"><path d="M0 21Q10 15 16 3L14 20ZM18 1 27 20H16ZM0 23H28L24 26H4Z"/></svg>领宽科技</strong>
+  <nav id="top" hidden><a href="/" class="reader">信息广场</a><a href="/ui/">信息源管理</a><button id="exit">退出</button></nav>
+  <span id="kicker">财经情报平台</span>
+</div></header>
+<main class="wrap">
+  <p role="status" id="status">正在核对登录状态…</p>
+  <section id="signin" hidden>
+    <div class="paper">
+      <p class="eyebrow">领宽研究 · 企业版</p>
+      <h1>财经情报平台</h1>
+      <p>跟踪关注来源，阅读团队共享的财经资讯。</p>
+      <svg viewBox="0 0 500 245" aria-hidden="true">
+        <defs><pattern id="line" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(34)"><path d="M0 0V5" stroke="currentColor" opacity=".42"/></pattern></defs>
+        <circle cx="359" cy="76" r="53" fill="#b75539" opacity=".92"/>
+        <path d="M0 175 84 116 140 134 211 80 281 132 380 91 500 168V245H0" fill="url(#line)"/>
+        <path d="M0 208 84 152 142 168 254 107 308 131 387 88 451 113 500 64V245H0" fill="#374f4a" opacity=".18"/>
+        <path d="M0 184 64 169 103 194 135 168 159 181 213 131 250 151 290 105 352 138 379 122 431 145 500 72V245H0" fill="#374f4a" opacity=".6"/>
+        <path d="M0 236 83 206 125 212 163 182 199 213 258 166 293 178 349 153 394 185 500 125V245H0" fill="#293f3d"/>
+        <path d="M0 153 34 128 68 136 87 96 119 116 156 101 188 119 246 60 294 85 310 71 355 96 395 60 434 74 474 23" fill="none" stroke="#a04b34" stroke-width="2"/>
+        <circle cx="474" cy="23" r="5" fill="#a04b34"/>
+      </svg>
+    </div>
+    <article>
+      <h2 id="entryTitle">成员登录</h2>
+      <form id="access">
+        <fieldset id="credentials">
+          <label>企业代码<input name="org_code" value="lingkuan" required autocomplete="organization" maxlength="40"></label>
+          <label>账号<input name="login" required autocomplete="username" autocapitalize="none" maxlength="64" placeholder="请输入企业账号"></label>
+          <label>密码<input name="password" type="password" required autocomplete="current-password" maxlength="128" placeholder="请输入密码"></label>
+        </fieldset>
+        <fieldset id="recovery" disabled hidden>
+          <label>一次性验证码<input name="ticket" required maxlength="128" autocomplete="one-time-code" placeholder="请向企业管理员领取"></label>
+          <label>设置新密码<input name="new_password" type="password" required autocomplete="new-password" minlength="15" maxlength="128" placeholder="15 至 128 个字符"></label>
+        </fieldset>
+        <button class="primary" id="enter">登录</button>
+      </form>
+      <div class="bar"><button data-mode="activate">首次激活</button><button data-mode="reset">忘记密码</button><button data-mode="login" hidden>返回登录</button></div>
+      <small>仅限受邀成员。请勿向他人转发验证码。</small>
+    </article>
+  </section>
+  <section id="home" hidden>
+    <div class="bar intro"><div><span class="eyebrow" id="identity"></span><h1 id="hello"></h1></div><a class="primary reader" href="/">进入信息广场 ↗</a></div>
+    <div class="grid">
+      <div>
+        <article><h2>个人资料</h2>
+          <div class="row"><span id="photo"></span><label class="upload">更换头像<input id="avatar" type="file" accept="image/jpeg,image/png,image/webp"></label><button id="remove">移除</button></div>
+          <form id="profile">
+            <label>昵称<input name="nickname" maxlength="40" required></label>
+            <label>个人简介<textarea name="bio" rows="3" maxlength="500"></textarea></label>
+            <small>企业内成员可查看你的昵称、简介和头像。</small>
+            <button class="primary">保存资料</button>
+          </form>
+        </article>
+        <article><h2>登录设备</h2><div id="devices"></div><button id="exitAll">退出全部设备</button></article>
+        <article><h2>修改密码</h2>
+          <form id="change">
+            <label>当前密码<input name="current_password" type="password" required maxlength="128" autocomplete="current-password"></label>
+            <label>新密码<input name="new_password" type="password" required minlength="15" maxlength="128" autocomplete="new-password" placeholder="至少 15 个字符"></label>
+            <small>修改后所有设备需要重新登录。</small>
+            <button class="primary">更新密码</button>
+          </form>
+        </article>
+      </div>
+      <div id="admin" hidden>
+        <article><h2>成员管理</h2>
+          <details><summary>邀请新成员</summary><form id="invite">
+            <label>登录账号<input name="login" pattern="[a-z0-9][a-z0-9._\-]{2,63}" required autocomplete="off" placeholder="3 至 64 位小写字母、数字或 ._-"></label>
+            <label>昵称<input name="nickname" maxlength="40" required></label>
+            <label>角色<select name="role"><option value="member">普通成员</option><option value="admin">管理员</option></select></label>
+            <button class="primary">创建账号</button>
+          </form></details>
+          <div id="members"></div><button id="more" hidden>继续加载成员</button>
+        </article>
+        <article><h2>操作记录</h2><div id="events"></div><button id="reloadEvents">刷新记录</button></article>
+      </div>
+    </div>
+  </section>
+</main>
+<dialog id="code"><h2 id="codeTitle"></h2><p>仅显示一次，请通过可信渠道单独交付本人。</p><output></output><p id="expires"></p><button class="primary">已保存，关闭</button></dialog>
+<dialog id="verify"><h2>再次确认身份</h2><form id="reauth"><label>管理员密码<input name="current_password" type="password" required autocomplete="current-password"></label><button class="primary">确认并继续</button><button type="button" id="cancel">取消</button></form></dialog>
+</body></html>

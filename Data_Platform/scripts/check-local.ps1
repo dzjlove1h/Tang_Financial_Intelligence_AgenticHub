@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $casesByFeature = @{
     '003'='schema'; '008'='article-detail'; '010'='foundation'; '011'=@('budget','export','billing')
-    '012'='sources'; '013'='management'; '014'='ingestion'; '015'='schedule'
+    '012'=@('sources','identity'); '013'='management'; '014'='ingestion'; '015'='schedule'
     '016'=@('recovery','collectors'); '017'='ingestion'; '018'='storage'; '020'=@('summary','media','summary-deepseek')
     '021'='anchors'; '022'=@('speech','qwen-speech','listen-narration','listen-media'); '023'='references'; '025'='tools'
 }
@@ -32,7 +32,7 @@ if ($Preview) { return }
 
 $root = Split-Path -Parent $PSScriptRoot
 $project = 'tang-acceptance-'+[guid]::NewGuid().ToString('N')
-$names = 'COMPOSE_PROJECT_NAME','DP_PORT','TEST_BASE_URL'
+$names = 'COMPOSE_PROJECT_NAME','DP_PORT','TEST_BASE_URL','DP_ENV'
 $old = @{}
 foreach ($name in $names) { $old[$name] = [Environment]::GetEnvironmentVariable($name) }
 Push-Location $root
@@ -41,6 +41,7 @@ try {
     $socket.Start()
     try { $env:DP_PORT = [string]$socket.LocalEndpoint.Port } finally { $socket.Stop() }
     $env:COMPOSE_PROJECT_NAME = $project
+    $env:DP_ENV = 'local'
     $env:TEST_BASE_URL = "http://127.0.0.1:$env:DP_PORT"
     $services = @('api')
     if ($selected | Where-Object { $_ -in 'schedule','recovery','references','storage' }) { $services += 'scheduler' }
@@ -51,6 +52,10 @@ try {
     if ($LASTEXITCODE) { throw 'Selected services failed to start' }
     foreach ($name in $selected) {
         switch ($name) {
+            'identity' {
+                docker compose run --no-deps --rm -T -e PYTHONPATH=/srv -e IDENTITY_TEST_PROJECT=$project -v "${root}/tests:/srv/tests:ro" migrate python tests/check_identity.py
+                if ($LASTEXITCODE) { throw 'Identity acceptance failed' }
+            }
             'schema' { & ./scripts/export-schema.ps1 -Check }
             'foundation' { & ./scripts/check-foundation.ps1 -Port ([int]$env:DP_PORT) }
             'management' {

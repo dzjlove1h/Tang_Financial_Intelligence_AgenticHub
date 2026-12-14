@@ -358,8 +358,10 @@ test("09 live API covers member reads and normal versus throttled mobile timing"
     await page.goto(ownerPreview);
     await page.locator("#feed .item").first().waitFor();
     report.firstListMs = Math.round(performance.now() - start);
-    await page.locator("#feed .more", { hasText: "已经到底了" }).scrollIntoViewIfNeeded();
+    // 先滚动触发第二页。只有末页返回后才显示“已经到底了”。
+    await page.locator("#feed .item").last().scrollIntoViewIfNeeded();
     await page.waitForFunction(() => document.querySelectorAll("#feed .item").length === 23);
+    await page.locator("#feed .more", { hasText: "已经到底了" }).waitFor();
 
     start = performance.now();
     await page.locator("#channels").getByRole("button", { name: "公众号", exact: true }).click();

@@ -1,6 +1,6 @@
 name: tang-data-platform
 x-app: &app
-  image: tang-data-platform-api:dev
+  image: ${DP_API_IMAGE:-tang-data-platform-api:dev}
 x-objects: &objects
   OBJECT_ENDPOINT: http://objects:9000
   OBJECT_ACCESS_KEY: tang-local
@@ -36,7 +36,9 @@ services:
       PGDATABASE: platform
       PGUSER: postgres
       PGPASSWORD: ${DB_ADMIN_PASSWORD}
+      DP_ENV: ${DP_ENV:-production}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:?run scripts/init-local.ps1}
+      IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD:?run scripts/init-local.ps1}
     depends_on:
       db:
         condition: service_healthy
@@ -49,6 +51,11 @@ services:
       PGDATABASE: platform
       PGUSER: dp_app
       PGPASSWORD: ${APP_DB_PASSWORD}
+      IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD:?run scripts/init-local.ps1}
+      DP_ENV: ${DP_ENV:-production}
+      DP_PUBLIC_ORIGIN: ${DP_PUBLIC_ORIGIN:-}
+      DP_LEGACY_MEMBERS: ${DP_LEGACY_MEMBERS:-}
+      DP_MEMBER_SUMMARIES_PER_HOUR: ${DP_MEMBER_SUMMARIES_PER_HOUR:-30}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       DP_VIDEO_ASR_MODEL: ${DP_VIDEO_ASR_MODEL:-vosk}
       DP_TTS_BASE_URL: ${DP_TTS_BASE_URL:-http://host.docker.internal:8008}

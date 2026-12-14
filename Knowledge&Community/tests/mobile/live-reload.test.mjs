@@ -73,8 +73,9 @@ test("local CSS updates in place and script changes resume the open article", as
 
   const script = join(root, "web", "mobile", "article.mjs");
   const previous = await readFile(script, "utf8");
-  assert.ok(previous.includes("点击即时生成，30 秒读懂要点"));
-  await writeFile(script, previous.replace("点击即时生成，30 秒读懂要点", "更新后的摘要入口"));
+  const label = await page.locator(".ai-entry small").innerText();
+  assert.ok(label.length > 0 && previous.includes(label));
+  await writeFile(script, previous.replace(label, "更新后的摘要入口"));
   await page.getByText("更新后的摘要入口").waitFor();
   await page.getByText("热更新验收第 1 段", { exact: true }).waitFor();
   assert.notEqual(await page.evaluate(() => window.mobileTestPage), navigation);

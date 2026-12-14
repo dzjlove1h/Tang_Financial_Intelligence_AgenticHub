@@ -13,11 +13,13 @@ from app.deepseek import ChatRequest, chat_completion, list_models, router
 
 
 class DeepSeekTests(unittest.TestCase):
+    def test_endpoints_require_member(self):
+        from app.auth import current_actor
 
-    def test_endpoints_need_no_member_token(self):
-        # 权限体系未上线前，DeepSeek 接口不要求成员令牌（端口只在本机发布）。
         for route in router.routes:
-            self.assertEqual(route.dependant.dependencies, [], route.path)
+            self.assertIn(
+                current_actor, [item.call for item in route.dependant.dependencies], route.path
+            )
 
     @patch.dict("os.environ", {"DEEPSEEK_API_KEY": "test-only-provider-key"})
     def test_models_match_upstream_access_and_filter_unknown_ids(self):

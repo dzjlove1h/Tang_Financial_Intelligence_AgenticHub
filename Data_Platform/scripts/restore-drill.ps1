@@ -11,7 +11,7 @@ $timer=[Diagnostics.Stopwatch]::StartNew()
 try {
     docker compose -p $project up -d --wait db objects
     if ($LASTEXITCODE) {throw 'Could not start isolated services'}
-    docker compose -p $project exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d platform -c 'CREATE ROLE dp_app LOGIN'
+    docker compose -p $project exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d platform -c 'CREATE ROLE dp_app LOGIN; CREATE ROLE id_app LOGIN'
     if ($LASTEXITCODE) {throw 'Could not recreate application role'}
     docker compose -p $project cp (Join-Path $folder 'database.dump') db:/tmp/restore.dump
     if ($LASTEXITCODE) {throw 'Copy failed'}

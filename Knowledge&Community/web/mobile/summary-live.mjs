@@ -89,3 +89,23 @@ export function parseSummary(textIn) {
   }
   return sections;
 }
+
+// 为已有调用方保留纯文本格式化接口。成员播放器仍由中台按版本和授权生成朗读稿。
+export function spokenSummary(item, textIn) {
+  const sections = parseSummary(textIn);
+  const get = (name) => sections.find((section) => section.name === name)?.lines.map((line) => line.replace(/^\s*(?:[-*•·]\s*)?(?:[(（]?\d{1,2}[)）.、．](?!\d)\s*)?/, "")) || [];
+  // 每条以句号收尾，朗读时条与条之间有停顿。
+  const sentence = (line) => (/[。！？；…]$/.test(line) ? line : `${line.replace(/[，,、；;：:\s]+$/, "")}。`);
+  const parts = [];
+  const who = item.author ? `${item.author}的` : "";
+  parts.push(`以下是${who}《${(item.title || "这篇内容").slice(0, 60)}》的 AI 摘要。`);
+  const lead = get("一句话").join("");
+  if (lead) parts.push(lead);
+  const facts = get("关键信息");
+  if (facts.length) parts.push(`关键信息。${facts.map((fact, index) => `第${"一二三四五六"[index] || index + 1}，${sentence(fact)}`).join("")}`);
+  const views = get("观点");
+  if (views.length) parts.push(`主要观点。${views.map(sentence).join("")}`);
+  const note = get("说明").join("");
+  if (note) parts.push(`说明：${note}`);
+  return parts.join("\n").replace(/([^。！？\n])\n/g, "$1。\n");
+}

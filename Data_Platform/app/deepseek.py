@@ -1,8 +1,4 @@
-"""Access to the official DeepSeek text API.
-
-Member permissions are not implemented yet, so these endpoints currently
-require no member token. The API port is published on loopback only.
-"""
+"""Authenticated access to the DeepSeek text API."""
 
 import json
 import os
@@ -10,12 +6,18 @@ from http.client import HTTPException as TransportError
 from typing import Literal
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi import Request as ApiRequest
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from .auth import CurrentActor, current_actor
+from .contents import VISIBILITY
+from .db import database
+from .session_store import digest
 
-router = APIRouter(prefix="/v1/deepseek", tags=["deepseek"])
+router = APIRouter(prefix="/v1/deepseek", tags=["deepseek"], dependencies=[Depends(current_actor)])
 ORIGIN = "https://api.deepseek.com"
 ModelId = Literal["deepseek-flash", "deepseek-v4-pro"]
 DEFAULT_MODEL: ModelId = "deepseek-flash"
@@ -143,7 +145,40 @@ def list_models() -> ModelList:
     return ModelList(items=items, default_model=default_model)
 
 
-@router.post("/chat/completions")
+def authorize_summary(request: ApiRequest, actor: CurrentActor) -> None:
+    """Recheck article, version, cloud policy and member allowance before a browser model call."""
+    if getattr(request.state, "actor_kind", None) in ("local", "legacy"):
+        return
+    try:
+        content = str(UUID(request.headers.get("x-article-id", "")))
+        version = int(request.headers.get("x-article-version", ""))
+        if not 0 < version < 2**31:
+            raise ValueError
+    except ValueError:
+        raise HTTPException(403, "Article context required") from None
+    with database() as db:
+        db.execute(
+            f"""SELECT 1 FROM data.contents c WHERE c.id=%s AND c.status='active' AND {VISIBILITY}
+                       AND EXISTS(SELECT FROM data.summary_material(c.id,%s,true) m
+                       WHERE EXISTS (SELECT FROM unnest(m.fingerprints) f WHERE f LIKE 'body:%%'))""",
+            (content, actor.org_id, actor.user_id, version),
+        )
+        if not db.fetchone():
+            raise HTTPException(403, "Summary material is not authorized")
+    with database(identity=True) as db:
+        db.execute(
+            """INSERT INTO identity.auth_limits(bucket,attempts,reset_at)
+                    VALUES (%s,1,now()+interval '1 hour') ON CONFLICT (bucket) DO UPDATE SET
+                    attempts=CASE WHEN identity.auth_limits.reset_at<=now() THEN 1 ELSE identity.auth_limits.attempts+1 END,
+                    reset_at=greatest(identity.auth_limits.reset_at,CASE WHEN identity.auth_limits.reset_at<=now()
+                       THEN now()+interval '1 hour' ELSE identity.auth_limits.reset_at END) RETURNING attempts""",
+            (digest(f"summary/{actor.org_id}/{actor.user_id}"),),
+        )
+        if db.fetchone()["attempts"] > int(os.getenv("DP_MEMBER_SUMMARIES_PER_HOUR", "30")):
+            raise HTTPException(429, "Summary allowance exhausted")
+
+
+@router.post("/chat/completions", dependencies=[Depends(authorize_summary)])
 def chat_completion(request: ChatRequest) -> ChatCompletion:
     """Return one text completion with its token usage."""
     payload = request.model_dump(exclude={"thinking"})
