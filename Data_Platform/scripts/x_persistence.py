@@ -10,10 +10,11 @@ from datetime import UTC, datetime, timedelta
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from botocore.exceptions import BotoCoreError, ClientError
+from psycopg2.errors import UniqueViolation
 from psycopg2.extras import Json
 
 from app import object_store
-from app.content_archive import archive_content_asset
+from app.content_archive import archive_content_asset, content_asset_id
 from app.db import database
 from app.ingestion import checksum, save_detail
 from app.media_archive import CHUNK, media_key, media_type
@@ -24,12 +25,13 @@ from scripts.archive_x_media import attachments
 from scripts.collect_x_history import POST
 from scripts.collector_persistence import enable_storage, record_run
 from scripts.collector_timing import measure_stage
+from scripts.x_direct import Profile
 
 BASIS = "Operator-requested local reading of followed public X posts"
 VERIFIED = {"media_found", "no_media_exposed"}
 SOURCES = """SELECT s.id,s.org_id,coalesce(s.owner_id,s.created_by) AS actor_id,
                     lower(a.handle) AS handle,a.platform,c.id AS config_id,
-                    coalesce(s.display_label,a.display_name) AS display_name
+                    a.display_name,a.external_account_id,a.id AS account_id
              FROM data.sources s JOIN data.source_accounts a ON a.id=s.account_id
              JOIN data.collection_configs c ON c.source_id=s.id
              WHERE a.platform='x' AND c.provider_id='manual-x' AND s.business_status='active'
@@ -44,6 +46,56 @@ class Post:
     published: datetime
     time_source: str
     assets: list[dict]
+    author_id: str | None = None
+
+
+def sync_profile(cursor, source: dict, account: Profile) -> None:
+    """Bind a verified X ID under lock. Reject re-used handles and keep user-defined labels."""
+    cursor.execute(
+        SOURCES + " AND s.org_id=%s AND s.id=%s FOR UPDATE OF s,a",
+        (source["org_id"], source["id"]),
+    )
+    current = cursor.fetchone()
+    if (
+        not current
+        or current["handle"] != account.handle.casefold()
+        or current["account_id"] != source["account_id"]
+    ):
+        raise ValueError("x_source_changed")
+    if current["external_account_id"] not in (None, account.user_id):
+        raise ValueError("x_account_id_changed")
+    try:
+        cursor.execute(
+            """UPDATE data.source_accounts SET external_account_id=%s,display_name=%s,home_url=%s
+               WHERE id=%s AND (external_account_id,display_name,home_url) IS DISTINCT FROM (%s,%s,%s)""",
+            (
+                account.user_id,
+                account.name,
+                account.url,
+                current["account_id"],
+                account.user_id,
+                account.name,
+                account.url,
+            ),
+        )
+    except UniqueViolation as exc:
+        raise ValueError("x_account_id_conflict") from exc
+    # A null label follows the platform nickname on future changes. Preserve real local aliases.
+    cursor.execute(
+        """UPDATE data.sources SET display_label=NULL
+           WHERE id=%s AND lower(ltrim(display_label,'@'))=%s""",
+        (source["id"], current["handle"]),
+    )
+    if account.latest:
+        cursor.execute(
+            """UPDATE data.contents c SET author_name=%s
+                  WHERE c.source_id=%s AND c.platform='x' AND c.status='active'
+                  AND lower(ltrim(c.author_name,'@'))=%s AND c.author_name<>%s
+                  AND EXISTS (SELECT 1 FROM data.content_versions v WHERE v.content_id=c.id
+                    AND v.version=c.version AND v.reading_repair AND v.snapshot ? 'x_time_source'
+                    AND v.body_erased_at IS NULL)""",
+            (account.name, source["id"], current["handle"], account.name),
+        )
 
 
 def publication(key: str, observations: list[dict]) -> tuple[datetime, str]:
@@ -103,7 +155,9 @@ def normalize(row: dict, observations: list[dict]) -> Post:
     body = (row.get("detail_text") or "").strip()
     if not body and not assets:
         raise ValueError("empty_x_post")
-    return Post(handle, key, body, published, origin, assets)
+    if row.get("author_id"):
+        origin = "x"
+    return Post(handle, key, body, published, origin, assets, row.get("author_id"))
 
 
 def receipts(report: dict, post: Post) -> dict:
@@ -120,6 +174,8 @@ def receipts(report: dict, post: Post) -> dict:
         entries[key] = item
     selected = {}
     for asset in post.assets:
+        if asset["role"] == "player":
+            continue
         key = asset["object_key"]
         item = entries.get(key)
         if (
@@ -148,7 +204,9 @@ def _stage(cursor, source, post):
         retention_basis=BASIS,
     )
     payload = item.model_dump(mode="json")
-    metadata = {"published_precision": "minute", "x_time_source": post.time_source}
+    metadata = {"published_precision": "second", "x_time_source": post.time_source}
+    if post.author_id:
+        metadata["x_author_id"] = post.author_id
     if post.assets:
         # X galleries follow the text. Posters belong to the player, not the body.
         blocks = [{"line": n + 1} for n in range(len(post.body.split("\n")))] if post.body else []
@@ -161,12 +219,12 @@ def _stage(cursor, source, post):
                 entry["attribution"] = attribution
                 slot["alt"] = f"引用视频 · {attribution}"
             metadata["x_media"].append(entry)
-            if asset["role"] != "poster":
+            if asset["role"] not in {"poster", "cover"}:
                 blocks.append(slot)
         metadata["reading_layout"] = {"schema": 1, "blocks": blocks}
     identity = f"manual:{source['id']}:external:{post.key}"
     cursor.execute(
-        """SELECT c.id,c.version,c.status,v.body_erased_at,v.snapshot,
+        """SELECT c.id,c.version,c.status,v.body_erased_at,v.snapshot,v.reading_repair,
                              data.body_visible(c.source_id,c.id,c.version) AS visible
                       FROM data.contents c JOIN data.content_versions v
                         ON v.content_id=c.id AND v.version=c.version
@@ -177,7 +235,15 @@ def _stage(cursor, source, post):
     if prior and (prior["status"] != "active" or prior["body_erased_at"] or not prior["visible"]):
         raise ValueError("withdrawn_x_post")
     inserted = None
-    if prior:
+    # A legacy index sample can be a truncated copy. Upgrade only that same verified
+    # post, once, keeping the previous version and every manually supplied article.
+    upgrade = (
+        prior
+        and prior["reading_repair"]
+        and post.author_id
+        and prior["snapshot"].get("x_time_source") in {"index", "snowflake"}
+    )
+    if prior and not upgrade:
         snapshot = prior["snapshot"]
         # Same immutable ID must never be replaced with an older or partial observation.
         if snapshot.get("body_text") != post.body or snapshot.get("x_media") != metadata.get(
@@ -286,15 +352,17 @@ def _attach_checked(job):
 
 
 def needs_intake(cursor, source_id: UUID, key: str) -> bool:
-    """Refuse older, withdrawn or finished IDs. Retry only incomplete media of the newest ID."""
+    """Skip older/withdrawn posts. Upgrade legacy samples once and resume incomplete bindings."""
     cursor.execute(
         """SELECT c.external_content_id,c.status,v.body_erased_at,
                       data.body_visible(c.source_id,c.id,c.version) AS visible,
+                      v.reading_repair AND v.snapshot->>'x_time_source' IN ('index','snowflake') AS legacy,
                       EXISTS (SELECT 1 FROM jsonb_array_elements(v.snapshot->'x_media') asset
                         WHERE NOT EXISTS (SELECT 1 FROM data.content_objects o
                           WHERE o.content_id=c.id AND o.version=c.version
                             AND o.presentation->>'ref'=asset->>'ref'
-                            AND o.status='ready' AND o.sha256 IS NOT NULL)) AS incomplete
+                            AND ((asset->>'role'='player' AND o.status='reference')
+                              OR (o.status='ready' AND o.sha256 IS NOT NULL)))) AS incomplete
                    FROM data.contents c JOIN data.content_versions v
                      ON v.content_id=c.id AND v.version=c.version
                    WHERE c.platform='x' AND c.source_id=%s AND c.external_content_id ~ '^[0-9]{1,20}$'
@@ -306,10 +374,26 @@ def needs_intake(cursor, source_id: UUID, key: str) -> bool:
         return True
     return (
         existing["external_content_id"] == key
-        and existing["incomplete"]
+        and (existing["incomplete"] or existing.get("legacy", False))
         and existing["status"] == "active"
         and not existing["body_erased_at"]
         and existing["visible"]
+    )
+
+
+def _reference(cursor, content, asset):
+    # Retain a player reference instead of copying a video when downloads are disabled.
+    slot = asset["position"]
+    oid = content_asset_id("x", content["id"], content["version"], "player", slot)
+    meta = Json({"ref": checksum(asset["object_key"]), "position": slot, "role": "player"})
+    cursor.execute(
+        """INSERT INTO data.content_objects(id,content_id,version,kind,source_url,media_type,
+                  status,expires_at,presentation)
+           SELECT %s,%s,%s,'video',%s,'video/mp4','reference',
+                  now()+make_interval(days=>p.retention_days),%s
+             FROM data.retention_policies p WHERE p.source_id=%s AND p.kind='video'
+               AND p.storage_allowed ON CONFLICT(id) DO NOTHING""",
+        (oid, content["id"], content["version"], asset["url"], meta, content["source_id"]),
     )
 
 
@@ -318,11 +402,14 @@ def persist(source_id: UUID, org_id: UUID, post: Post, entries: dict) -> dict:
     with measure_stage("ingestion"), database() as cursor:
         cursor.execute("SET LOCAL dp.reading_repair='on'")
         cursor.execute(
-            SOURCES + " AND s.org_id=%s AND s.id=%s FOR UPDATE OF s", (str(org_id), str(source_id))
+            SOURCES + " AND s.org_id=%s AND s.id=%s FOR UPDATE OF s,a",
+            (str(org_id), str(source_id)),
         )
         source = cursor.fetchone()
         if not source or post.handle != source["handle"]:
             raise ValueError("active_followed_source_does_not_match")
+        if post.author_id and source["external_account_id"] != post.author_id:
+            raise ValueError("x_account_id_changed")
         if not needs_intake(cursor, source_id, post.key):
             return {"inserted": 0, "errors": []}
         kinds = {"body"} | {a["kind"] for a in post.assets}
@@ -335,10 +422,16 @@ def persist(source_id: UUID, org_id: UUID, post: Post, entries: dict) -> dict:
         if not kinds.issubset({r["kind"] for r in cursor.fetchall()}):
             raise ValueError("x_storage_not_allowed")
         content, staged = _stage(cursor, source, post)
-        jobs = [(content, a, entries[a["object_key"]]) for a in post.assets]
+        jobs = []
+        counts = Counter()
+        for asset in post.assets:
+            if asset["role"] == "player":
+                _reference(cursor, content, asset)
+                counts["player"] += 1
+            else:
+                jobs.append((content, asset, entries[asset["object_key"]]))
         if staged:
             record_run(cursor, source, [staged])
-    counts = Counter()
     errors = []
     if jobs:
         with measure_stage("archive"), ThreadPoolExecutor(max_workers=4) as pool:

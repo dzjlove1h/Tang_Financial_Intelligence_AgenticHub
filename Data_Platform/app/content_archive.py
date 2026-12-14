@@ -40,7 +40,9 @@ def archive_content_asset(
 ) -> dict:
     """Return an object receipt after policy checks and RustFS size verification."""
     role = asset["role"]
-    kind = {"video": "video", "poster": "image", "image": "image", "raw": "raw"}[role]
+    kind = {"video": "video", "poster": "image", "cover": "image", "image": "image", "raw": "raw"}[
+        role
+    ]
     oid = content_asset_id(platform, content["id"], content["version"], role, slot)
     key = f"{platform}/{content['source_id']}/{content['external_content_id']}/v{content['version']}/{role}-{slot}"
     base = {"role": role, "object_id": oid, "key": key}

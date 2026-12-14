@@ -31,11 +31,14 @@ def attachments(row):
     result = []
     for asset in row["assets"]:
         if asset["kind"] == "image":
-            result.append(("image", "image", asset["url"]))
+            result.append(
+                ("cover" if asset.get("role") == "cover" else "image", "image", asset["url"])
+            )
         elif asset["kind"] == "video":
             videos = [url for url in asset["variants"] if valid_url(url, "video")]
             # The indexed player lists variants of the same video.
-            result.append(("video", "video", videos[0] if videos else ""))
+            role = "player" if asset.get("reference_only") else "video"
+            result.append((role, "video", videos[0] if videos else ""))
             if asset.get("poster_url"):
                 result.append(("poster", "image", asset["poster_url"]))
     return list(dict.fromkeys(result))
@@ -78,6 +81,7 @@ def archive_report(folder, rows, name="archive.json"):
             }
             for r in rows
             for role, kind, url in attachments(r)
+            if role != "player"
         ]
         records = []
         progress = folder / name.replace(".json", "-progress.json")

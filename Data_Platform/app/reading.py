@@ -1,11 +1,12 @@
 """Shared, per-version presentation for authorized article rows. Never return storage keys."""
 
 import math
+import re
 from collections import defaultdict
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 IMAGE_TYPES = ("image/jpeg", "image/png", "image/gif", "image/webp", "image/avif")
 VIDEO_TYPES = ("video/mp4", "video/webm")
@@ -14,7 +15,9 @@ MEDIA_TYPES = {"image": IMAGE_TYPES, "video": VIDEO_TYPES}
 # One lookup per page. The caller already restricted rows to its visible articles.
 MEDIA_PAGE = """
     SELECT o.content_id,o.version,o.id,o.kind,o.status,o.media_type,o.sha256,
-           o.object_key IS NOT NULL AS stored,o.presentation
+           o.object_key IS NOT NULL AS stored,o.presentation,
+           CASE WHEN c.platform='x' AND o.kind='video' AND o.status='reference'
+                     AND o.presentation->>'role'='player' THEN o.source_url END AS x_player
       FROM unnest(%s::uuid[],%s::int[]) page(id,version)
       JOIN data.contents c ON c.id=page.id AND c.status='active'
       JOIN data.content_objects o ON (o.content_id,o.version)=(page.id,page.version)
@@ -34,6 +37,7 @@ class MediaBlock(BaseModel):
     availability: Literal["ready", "reference_only", "pending", "unavailable"]
     media_type: str | None
     url: str | None
+    playback_url: str | None = Field(default=None, exclude_if=lambda value: value is None)
     thumbnail_url: str | None = None
     width: int | None = None
     height: int | None = None
@@ -62,6 +66,19 @@ def media_block(asset: dict) -> MediaBlock:
     status = asset["status"]
     ready = status == "ready" and asset["stored"] and asset["media_type"] in MEDIA_TYPES[kind]
     state = {"reference": "reference_only", "pending": "pending"}.get(status, "unavailable")
+    # X may allow public playback without offering downloads. Never expose an arbitrary
+    # reference, credential-bearing query or internal URL as a player.
+    player = asset.get("x_player") or ""
+    playback = (
+        kind == "video"
+        and status == "reference"
+        and re.fullmatch(
+            r"https://video(?:-s)?\.twimg\.com/(?:amplify_video|ext_tw_video|tweet_video)/"
+            r"[\w/-]+\.mp4(?:\?tag=\d+)?",
+            player,
+            re.ASCII,
+        )
+    )
     url = (
         f"/v2/contents/{asset['content_id']}/versions/{asset['version']}/media/{asset['id']}"
         if ready
@@ -74,6 +91,7 @@ def media_block(asset: dict) -> MediaBlock:
         availability="ready" if ready else state,
         media_type=asset["media_type"],
         url=url,
+        playback_url=player if playback else None,
         thumbnail_url=f"{url}?variant=thumbnail" if url and kind == "image" else None,
         width=meta.get("width"),
         height=meta.get("height"),

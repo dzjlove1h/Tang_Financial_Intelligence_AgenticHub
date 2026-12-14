@@ -169,6 +169,8 @@ def command_for(job: dict, output: Path, container_name: str) -> list[str]:
         *compose,
         "-e",
         "DEEPSEEK_API_KEY=",
+        "-e",
+        "DP_X_COOKIE",
         "-v",
         f"{output}:/history",
         "api",

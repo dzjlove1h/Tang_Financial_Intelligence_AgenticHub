@@ -13,6 +13,7 @@ from botocore.response import StreamingBody
 from app.x_archive import ARCHIVE_BUCKET
 from scripts import collect_x_incremental as worker
 from scripts import x_persistence as store
+from scripts.x_direct import PageError, Profile
 from scripts.x_offmedian import matching_quote, profile_posts
 
 KEY = "2131425756920304017"
@@ -64,20 +65,6 @@ class LatestXTests(unittest.TestCase):
         self.assertEqual(
             parse(page(url=URL.replace("Alice", "Bob")))["error"], "x_identity_mismatch"
         )
-
-    def test_only_one_largest_numeric_id_and_no_older_substitution(self):
-        html = f'<tr><a class="post-link" href="https://x.com/alice/status/{OLDER}">older</a></tr>'
-        with patch.object(
-            worker.PublicIndex,
-            "fetch",
-            lambda self, url: html
-            if "xoutlier" in url
-            else page("[{" + PHOTO.replace("/Alice/", "/Bob/") + "}]"),
-        ):
-            rows, _ = worker.discover("alice")
-        self.assertEqual([r["post_id"] for r in rows], [KEY])
-        with self.assertRaisesRegex(ValueError, "x_media_identity_mismatch"):
-            worker._detail(rows, {"handle": "alice"}, KEY)
 
     def test_corroboration_requires_link_author_and_same_text(self):
         obs = {"post_id": OLDER, "handle": "Bob", "public_text": "other"}
@@ -151,13 +138,15 @@ class LatestXTests(unittest.TestCase):
         cursor.fetchone.side_effect = [source, {"external_content_id": KEY, "incomplete": False}]
         with (
             patch.object(worker, "database") as db,
-            patch.object(worker, "discover", return_value=([parse(page())], {})),
-            patch.object(worker, "_detail") as detail,
+            patch.object(worker, "profile", return_value=Profile("Alice", "1", "Nickname", KEY)),
+            patch.object(worker, "sync_profile") as sync,
+            patch.object(worker, "detail") as detail,
             patch.object(worker, "archive_report") as archive,
         ):
             db.return_value.__enter__.return_value = cursor
             result = worker.collect_source(uuid4(), Path("/unused"))
             self.assertEqual(result["inserted"], 0)
+            sync.assert_called_once()
             detail.assert_not_called()
             archive.assert_not_called()
 
@@ -177,35 +166,45 @@ class LatestXTests(unittest.TestCase):
             cursor.fetchone.return_value = {**prior, **change}
             self.assertFalse(store.needs_intake(cursor, uuid4(), KEY))
 
-    def test_no_candidates_is_failure_with_transient_backoff_only(self):
-        with patch.object(worker, "database") as db:
+    def test_profile_failures_keep_specific_reason_and_retry_decision(self):
+        with patch.object(worker, "database") as db, patch.object(worker, "detail") as detail:
             db.return_value.__enter__.return_value.fetchone.return_value = {"handle": "alice"}
-            for error, retry in [("http_404", False), ("http_429", True), ("tls_error", True)]:
-                with patch.object(worker, "discover", return_value=([], {"offmedian": error})):
+            for error, retry in [
+                ("x_profile_not_found", False),
+                ("x_http_429", True),
+                ("x_fetch_failed", True),
+            ]:
+                with patch.object(worker, "profile", side_effect=PageError(error, retry)):
                     result = worker.collect_source(uuid4(), Path("/unused"))
+                    self.assertEqual(result["errors"][0]["reason"], error)
                     self.assertEqual(result["errors"][0]["retryable"], retry)
+            detail.assert_not_called()
 
-    def test_discovery_must_not_backfill_on_transient_failure(self):
+    def test_detail_failure_cannot_backfill_older_or_start_archive(self):
         with (
             patch.object(worker, "database") as db,
-            patch.object(
-                worker,
-                "discover",
-                return_value=([parse(page())], {"xoutlier": "ok", "offmedian": "http_429"}),
-            ),
-            patch.object(worker, "_detail") as detail,
+            patch.object(worker, "profile", return_value=Profile("Alice", "1", "Nickname", KEY)),
+            patch.object(worker, "sync_profile"),
+            patch.object(worker, "detail", side_effect=PageError("x_post_mismatch")) as detail,
+            patch.object(worker, "archive_report") as archive,
         ):
-            db.return_value.__enter__.return_value.fetchone.return_value = {"handle": "alice"}
-            errors = worker.collect_source(uuid4(), Path("/unused"))["errors"]
-            self.assertTrue(errors[0]["retryable"])
-            detail.assert_not_called()
+            db.return_value.__enter__.return_value.fetchone.side_effect = [
+                {"handle": "alice"},
+                None,
+            ]
+            error = worker.collect_source(uuid4(), Path("/unused"))["errors"][0]
+            self.assertEqual((error["stage"], error["external_id"]), ("detail", KEY))
+            detail.assert_called_once()
+            archive.assert_not_called()
 
     def test_storage_denial_prevents_even_staging_download(self):
         source = {"handle": "alice"}
         row = parse(page("[{" + PHOTO + "}]"))
         with (
             patch.object(worker, "database") as db,
-            patch.object(worker, "discover", return_value=([row], {})),
+            patch.object(worker, "profile", return_value=Profile("Alice", "1", "Nickname", KEY)),
+            patch.object(worker, "sync_profile"),
+            patch.object(worker, "detail", return_value=row),
             patch.object(worker, "archive_report") as archive,
         ):
             db.return_value.__enter__.return_value.fetchone.side_effect = [
