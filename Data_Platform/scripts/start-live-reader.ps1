@@ -4,20 +4,32 @@
 param(
     [switch]$CheckOnly,
     [ValidateSet('off','deepseek','deepseek_glm')][string]$XOnce='off',
-    [switch]$ParallelReader
+    [switch]$ParallelReader,
+    [switch]$OriginalReader
 )
 $ErrorActionPreference='Stop'
 $OutputEncoding=[Text.UTF8Encoding]::new($false)
 $root=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
-$image='tang-data-platform-api:020-live'
-$name=if($ParallelReader){'tang-020-live-reader-2'}else{'tang-020-live-reader-1'}
-$port=if($ParallelReader){18770}else{18769}
+if ($ParallelReader -and $OriginalReader) {throw 'Select one reader instance'}
+$image=if($OriginalReader){'tang-data-platform-api:020-live-glm-original-1215'}else{'tang-data-platform-api:020-live'}
+$name=if($OriginalReader){'tang-020-live-reader-3'}elseif($ParallelReader){'tang-020-live-reader-2'}else{'tang-020-live-reader-1'}
+$port=if($OriginalReader){18771}elseif($ParallelReader){18770}else{18769}
 $network='tang-data-platform_default'
-$baseline=(docker inspect tang-data-platform-api-1 | ConvertFrom-Json)[0]
-if (!$baseline -or $baseline.Config.Image -ne 'tang-data-platform-api:020-no-ocr-502cbe75' -or
-    $baseline.Image -ne 'sha256:5dca7ebf9da652a2d7f0cd6346b68058061ce672345d6e0c4eda5b92cd0cdcc1' -or
-    $baseline.Config.Labels.'com.docker.compose.project' -ne 'tang-data-platform') {
-    throw 'Check current API baseline before reusing settings'
+if ($OriginalReader) {
+    # A new, independently keyed instance. Do not copy the existing bridge credential.
+    $baseline=(docker inspect tang-020-live-reader-2 | ConvertFrom-Json)[0]
+    if ($baseline.Image -ne 'sha256:77ea105487cffc20d6d1a2f3975f9f22815971f7248fba42814f9d37318f39b6' -or
+        !$baseline.State.Running -or !$baseline.HostConfig.ReadonlyRootfs -or
+        $baseline.HostConfig.NetworkMode -ne $network -or 'DP_LIVE_SUMMARY=manual' -notin $baseline.Config.Env) {
+        throw 'Check the approved local live reader before reusing settings'
+    }
+} else {
+    $baseline=(docker inspect tang-data-platform-api-1 | ConvertFrom-Json)[0]
+    if (!$baseline -or $baseline.Config.Image -ne 'tang-data-platform-api:020-no-ocr-502cbe75' -or
+        $baseline.Image -ne 'sha256:5dca7ebf9da652a2d7f0cd6346b68058061ce672345d6e0c4eda5b92cd0cdcc1' -or
+        $baseline.Config.Labels.'com.docker.compose.project' -ne 'tang-data-platform') {
+        throw 'Check current API baseline before reusing settings'
+    }
 }
 $id=docker image inspect --format '{{.Id}}' $image
 if ($LASTEXITCODE -or !$id) {throw 'Build the local, reviewed Dockerfile.live image first'}
@@ -26,22 +38,24 @@ $allowed='PGHOST','PGDATABASE','PGUSER','PGPASSWORD','OBJECT_ENDPOINT','OBJECT_A
     'DP_GLM_ENABLED','DP_GLM_MODEL','DP_GLM_BASE_URL','GLM_API_KEY','DEEPSEEK_API_KEY'
 $live=@{}
 foreach($pair in $baseline.Config.Env){$key,$value=$pair -split '=',2; $live[$key]=$value}
+$account=if($OriginalReader){$live.DP_LIVE_READER_ACCOUNT}else{$live.DP_LOCAL_DEV_MEMBER}
 if ($live.PGHOST -ne 'db' -or $live.PGUSER -ne 'dp_app' -or $live.DP_ENV -ne 'local' -or
-    $live.DP_LOCAL_DEV_ENABLED -ne '1' -or $live.DP_LOCAL_DEV_MEMBER -notmatch '^([a-f0-9-]{36}/)[a-f0-9-]{36}$') {
+    (!$OriginalReader -and $live.DP_LOCAL_DEV_ENABLED -ne '1') -or $account -notmatch '^([a-f0-9-]{36}/)[a-f0-9-]{36}$') {
     throw 'Requires the reviewed local membership and service role'
 }
 if ($live.DP_GLM_MODEL -ne 'glm-5.3-flash' -or $live.DP_GLM_BASE_URL -ne 'https://open.bigmodel.cn/api/paas/v4' -or
     $live.SSL_CERT_FILE -ne '/tmp/summary-ca.pem' -or $live.DP_MEMBER_SUMMARIES_PER_HOUR -ne '30') {
     throw 'Unexpected provider or member quota'
 }
-$ca=@($baseline.Mounts | Where-Object { $_.Destination -eq '/tmp/local-ca.pem' })
+$caPath=if($OriginalReader){'/srv/local-ca.pem'}else{'/tmp/local-ca.pem'}
+$ca=@($baseline.Mounts | Where-Object { $_.Destination -eq $caPath })
 if ($ca.Count -ne 1 -or $ca[0].RW) {throw 'Check the read-only certificate mount'}
 $path=(Resolve-Path -LiteralPath $ca[0].Source).Path
 if (!$path.StartsWith($root+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) {
     throw 'Unexpected certificate location'
 }
 $settings=@{
-    DP_LIVE_SUMMARY='manual'; DP_LIVE_VIDEO='true'; DP_LIVE_READER_ACCOUNT=$live.DP_LOCAL_DEV_MEMBER
+    DP_LIVE_SUMMARY='manual'; DP_LIVE_VIDEO='true'; DP_LIVE_READER_ACCOUNT=$account
     DP_LIVE_X_ONCE=$XOnce
     DP_LIVE_READER_KEY=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
     DP_MM_MODE='off'; DP_MM_ALLOW_PAID='false'; DP_MM_AUTO_UPGRADE='false'
@@ -80,6 +94,9 @@ try {
         $run+=@('-e',$key)
     }
     $prefix='cat /etc/ssl/certs/ca-certificates.crt /srv/local-ca.pem > /tmp/summary-ca.pem && exec python '
+    if ($OriginalReader) {
+        $checks += "`nfrom app.live_video import MODE`nassert MODE == 'original_mp4'`n"
+    }
     $checks | docker @run --rm -i $id sh -c ($prefix+'-')
     if ($LASTEXITCODE) {throw 'Preflight failed'}
     if ($CheckOnly) {return}

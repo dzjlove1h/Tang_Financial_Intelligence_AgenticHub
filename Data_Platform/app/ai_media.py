@@ -45,11 +45,14 @@ class ImageRef(BaseModel):
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
-class VideoRef(BaseModel):
+class VideoSource(BaseModel):
     model_config = ConfigDict(extra="forbid")
     type: Literal["video"]
     object_id: UUID
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class VideoRef(VideoSource):
     start_ms: int = Field(ge=0, strict=True)
     end_ms: int = Field(gt=0, strict=True)
 
@@ -114,7 +117,7 @@ def require_manual(video: bool = False) -> None:
         raise HTTPException(403, "manual_cloud_disabled")
 
 
-def get_asset(db, manifest: Manifest, ref: ImageRef | VideoRef) -> Asset:
+def get_asset(db, manifest: Manifest, ref: ImageRef | VideoSource) -> Asset:
     """Require a ready, eligible occurrence in this exact snapshot, including its hash."""
     eligible = manifest.images if ref.type == "image" else manifest.videos
     if eligible.get(ref.sha256) != str(ref.object_id):
@@ -242,7 +245,7 @@ def invoke(
 
 
 def reader_visual(prompt: str, parts: tuple[dict, ...]) -> Answer:
-    """Send a single server-clipped visual input. Never expose general media queries to the reader."""
+    """Send one server-verified video after reader confirmation. Never expose general media queries to the reader."""
     if (
         os.getenv("DP_LIVE_SUMMARY") != "manual"
         or os.getenv("DP_LIVE_VIDEO") != "true"

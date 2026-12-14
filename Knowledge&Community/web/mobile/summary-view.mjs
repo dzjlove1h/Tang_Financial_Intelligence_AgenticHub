@@ -57,7 +57,7 @@ export function renderSections(textIn, streaming) {
 const stageText = {
   reading: ["正在读取已发布摘要", "核对文章版本和访问权限"],
   collecting: ["正在核对原文与材料", "只处理当前文章版本"],
-  visual: ["正在分析视频画面", "GLM 正在查看已授权的静音片段，可能需要几十秒"],
+  visual: ["正在分析完整视频", "GLM 正在提取关键画面、字幕和可用语音，长视频可能需要几分钟"],
   transcribing: ["正在把视频转成文字", "视频内容会稍久一些"],
   waiting_media: ["正在等待视频素材", "视频归档后自动继续"],
   writing: ["正在提炼要点", ""],
@@ -91,7 +91,12 @@ export function materialLine(material) {
     if (material.paragraphs) facts.push("正文 " + material.paragraphs + " 段");
     if (material.image_total) facts.push("图 " + material.images + "/" + material.image_total);
     if (material.reused_videos) facts.push("复用 " + material.reused_videos + " 段视频记录");
-    if (material.visual_model) facts.push("GLM 画面分析");
+    if (material.video_total) facts.push("视频 " + material.videos + "/" + material.video_total);
+    if (material.video_input?.mode === "original_mp4") {
+      const v = material.video_input;
+      const parts = [v.visual && "画面", v.captions && "字幕", v.speech && "语音"].filter(Boolean);
+      facts.push(parts.length ? "GLM 原片分析 · " + parts.join("、") : "GLM 未提取到可用信息");
+    } else if (material.visual_model) facts.push("GLM 视频分析");
     const line = el("p", "sum-material", facts.join(" · "));
     if (material.coverage !== "完整") line.append(el("span", null, " · " + material.coverage));
     return line;

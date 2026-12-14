@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { after, before, test } from "node:test";
 import { createMobileServer } from "../../scripts/serve-mobile.mjs";
-import { alternateXReader } from "../../web/mobile/summary.mjs";
+import { alternateXReader, alternateVideoReader } from "../../web/mobile/summary.mjs";
 
 const {chromium}=createRequire(import.meta.url)(process.env.MOBILE_PLAYWRIGHT || "playwright");
 const id=randomUUID(), other=randomUUID(), key="a".repeat(64);
@@ -28,10 +28,10 @@ let browser;
 before(async()=>{browser=await chromium.launch({args:["--no-proxy-server","--autoplay-policy=no-user-gesture-required"]})});
 after(async()=>browser?.close());
 
-async function fixture(t,{width=390,xPlan=null}={}){
+async function fixture(t,{width=390,xPlan=null,platform="x",videoInfo={}}={}){
   const f={generated:0,speech:[],checks:0,other:[],delayed:false,revoke:false,bad:false};
   const confirmId="cccccccc-cccc-8ccc-8ccc-cccccccccccc";
-  const items=xPlan?[{...inputs[0],platform:"x"},inputs[1]]:inputs;
+  const items=xPlan?[{...inputs[0],platform},inputs[1]]:inputs;
   const upstream=await start(t,createServer(async (req,res)=>{
     const path=new URL(req.url,"http://test").pathname;
     const json=(o,status=200)=>{res.writeHead(status,{"Content-Type":"application/json"});res.end(JSON.stringify(o))};
@@ -71,7 +71,7 @@ async function fixture(t,{width=390,xPlan=null}={}){
     else assert.deepEqual(Object.keys(intent).sort(),["action","request_id"]);
     f.generated++;
     res.writeHead(200,{"Content-Type":"application/x-ndjson"});
-    res.write(nd({type:"stage",stage:"collecting"})+nd({type:"material",version:1,realtime:true,paragraphs:1,coverage:"完整"})+
+    res.write(nd({type:"stage",stage:"collecting"})+nd({type:"material",version:1,realtime:true,paragraphs:1,coverage:"完整",...videoInfo})+
        nd({type:"delta",text:text.slice(0,24)}));
     const finish=()=>res.end(nd({type:"delta",text:text.slice(24)})+nd({type:"done",version:1,origin:"realtime",speech:true,receipt,
        summary_sha256:f.bad?"9".repeat(64):sha}));
@@ -123,11 +123,11 @@ test("one explicit live click streams before completion, reopens after verificat
 
 test("X local upgrade link keeps reader type and original version, without credentials",()=>{
   const run={item:{id,platform:"x",version:2},live:true,errorCode:"retention_not_allowed"};
-  for (const port of [4173,4183]) {
-    assert.equal(alternateXReader("http://127.0.0.1:"+port,run),"http://127.0.0.1:4184/#/a/"+id+"/v/2");
+  for (const port of [4173,4183,4184]) {
+    assert.equal(alternateXReader("http://127.0.0.1:"+port,run),"http://127.0.0.1:4186/#/a/"+id+"/v/2");
   }
-  assert.equal(alternateXReader("http://localhost:4180",run),"http://localhost:4185/#/a/"+id+"/v/2");
-  for(const origin of ["http://localhost:4185","https://example.invalid","http://127.0.0.1:4184"]){
+  assert.equal(alternateXReader("http://localhost:4180",run),"http://localhost:4187/#/a/"+id+"/v/2");
+  for(const origin of ["http://localhost:4187","https://example.invalid","http://127.0.0.1:4186"]){
     assert.equal(alternateXReader(origin,run),null);
   }
   for(const override of [{live:false},{errorCode:"summary_export_denied"},{item:{...run.item,platform:"wechat"}},
@@ -136,14 +136,28 @@ test("X local upgrade link keeps reader type and original version, without crede
   }
 });
 
+test("old video readers open only the same article and preserve the original identity mode",()=>{
+  const item={id,platform:"douyin",version:1,blocks:[{type:"video"}]};
+  for (const port of [4173,4183,4184]){
+    assert.equal(alternateVideoReader("http://127.0.0.1:"+port,item),"http://127.0.0.1:4186/#/a/"+id+"/v/1");
+  }
+  for (const port of [4180,4185]){
+    assert.equal(alternateVideoReader("http://localhost:"+port,item),"http://localhost:4187/#/a/"+id+"/v/1");
+  }
+  assert.equal(alternateVideoReader("http://127.0.0.1:4184",{...item,blocks:[]}),null);
+  assert.equal(alternateVideoReader("http://127.0.0.1:4184",{...item,id:"../"}),null);
+  assert.equal(alternateVideoReader("http://127.0.0.1:4186",item),null);
+  assert.equal(alternateVideoReader("http://localhost:4187",item),null);
+});
+
 test("X approval is explicit, per request, and never repeated on reopen",async t=>{
-  const f=await fixture(t,{width:320,xPlan:{visual_ms:18000}});
+  const f=await fixture(t,{width:320,xPlan:{visual_ms:null,video_mode:"original_mp4"}});
   await f.open();
   assert(!f.request);
   await f.entry.click();
   await f.button("仅本次生成").waitFor();
-  await f.sheet.getByText(/GLM-5.3-Flash.*18 秒/).waitFor();
-  await f.sheet.getByText(/DeepSeek Flash.*4 张原图.*视频画面分析结果/).waitFor();
+  await f.sheet.getByText(/GLM-5.3-Flash.*完整原视频.*音轨.*字幕/).waitFor();
+  await f.sheet.getByText(/DeepSeek Flash.*4 张原图.*视频分析结果/).waitFor();
   assert(await f.sheet.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   assert.equal(f.generated,0);
   const before=f.request;
@@ -169,10 +183,28 @@ test("X omits GLM when reusing transcripts and rejects mismatched consent scopes
   await f.sheet.getByText(/已有视频解析结果.*不上传视频/).waitFor();
   assert.equal(await f.sheet.getByText(/GLM/).count(),0);
   await f.button("关闭摘要").click();
-  plan.visual_ms=19000;
+  plan.visual_ms=18000;
   await f.entry.click();await f.sheet.locator(".fail-icon").waitFor();
   assert.equal(await f.button("仅本次生成").count(),0);
   assert.equal(f.generated,0);
+});
+
+test("full MP4 consent covers other sources and separates speech from visible captions",async t=>{
+  const plan={visual_ms:null,video_mode:"original_mp4"};
+  const f=await fixture(t,{xPlan:plan,platform:"douyin",videoInfo:{
+    videos:1,video_total:1,coverage:"视频语音未覆盖",visual_model:"glm-5.3-flash",
+    video_input:{mode:"original_mp4",audio_track:true,visual:true,captions:true,speech:false}
+  }});
+  await f.open();await f.entry.click();
+  await f.sheet.getByText(/仅为当前文章生成摘要/).waitFor();
+  await f.sheet.getByText(/GLM-5.3-Flash.*完整原视频/).waitFor();
+  assert.equal(f.generated,0);
+  await f.button("仅本次生成").click();
+  await f.sheet.locator(".sum-material",{hasText:/视频 1\/1.*GLM 原片分析.*画面、字幕.*视频语音未覆盖/}).waitFor();
+  assert.equal(f.generated,1);
+  plan.visual_ms=0;
+  await f.button("重新生成").click();await f.sheet.locator(".fail-icon").waitFor();
+  assert.equal(f.generated,1);
 });
 
 test("spoken live text is signed and never uses saved narration, replays or automatic next billing",async t=>{

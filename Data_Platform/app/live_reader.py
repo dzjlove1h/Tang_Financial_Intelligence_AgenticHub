@@ -20,7 +20,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from . import ai_media, live_material, live_stream, manual_budget
+from . import ai_media, live_material, live_stream, live_video, manual_budget
 from .ai_gateway import charge_member
 from .ai_providers import DEFAULT_MODEL, GLM_ALIAS
 from .auth import Actor
@@ -113,7 +113,7 @@ def _binding(actor: Actor, article: live_material.Snapshot, session: str) -> byt
             session,
             article.stamp,
             DEFAULT_MODEL,
-            [GLM_ALIAS, ai_media.MAX_CLIP_MS] if article.video else None,
+            [GLM_ALIAS, live_video.MODE, live_video.MAX_BYTES] if article.video else None,
         ]
     )
     return hashlib.sha256(data.encode()).digest()
@@ -194,16 +194,17 @@ def _events(request: Request, actor: Actor, article: live_material.Snapshot) -> 
 
     yield {"type": "stage", "stage": "collecting"}
     material = article.material
+    has_audio = None
     if article.video is not None:
         yield {"type": "stage", "stage": "visual"}
         try:
-            material = live_material.visual_input(article, visual)
+            material, has_audio = live_material.visual_input(article, visual)
         except HTTPException as exc:
             if exc.status_code in (401, 403, 409, 429):
                 raise
         except live_material.MEDIA_UNAVAILABLE:
             pass
-    content, stats = live_material.prepare(article, material)
+    content, stats = live_material.prepare(article, material, has_audio=has_audio)
     stats["visual_model"] = GLM_ALIAS if used else None
     yield stats
     yield {"type": "stage", "stage": "writing"}
@@ -343,7 +344,9 @@ def live(request: Request, content_id: UUID, version: int, intent: Intent) -> Re
                 "version": version,
                 "images": len(article.pictures),
                 "reused_videos": len(article.scope.prior),
-                "visual_ms": ai_media.MAX_CLIP_MS if article.video else 0,
+                # Old clients only recognize visual_ms=0/18000. Reject a silent scope upgrade.
+                "visual_ms": None if article.video else 0,
+                "video_mode": live_video.MODE if article.video else None,
                 "confirm_id": str(_offer(binding)),
             }
             return Response(_encode(proposal), media_type="application/x-ndjson", headers=HEADERS)

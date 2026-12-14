@@ -5,17 +5,27 @@ import { button, displayTitle, el, icon, platformBadge, platforms, sheet } from 
 
 // During the local rollout keep member and operator identities on separate sites.
 // Navigation passes only a content/version fragment. Never forward a session or a grant.
-export function alternateXReader(origin, run) {
-  const { item } = run;
-  if (!run.live || item.platform !== "x" || run.errorCode !== "retention_not_allowed" ||
-      !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(item.id) ||
+function readerLink(origin, item) {
+  if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(item.id) ||
       !Number.isSafeInteger(item.version) || item.version < 1) return null;
   const url = new Map([
-    ["http://127.0.0.1:4173", "http://127.0.0.1:4184"],
-    ["http://127.0.0.1:4183", "http://127.0.0.1:4184"],
-    ["http://localhost:4180", "http://localhost:4185"],
+    ["http://127.0.0.1:4173", "http://127.0.0.1:4186"],
+    ["http://127.0.0.1:4183", "http://127.0.0.1:4186"],
+    ["http://127.0.0.1:4184", "http://127.0.0.1:4186"],
+    ["http://localhost:4180", "http://localhost:4187"],
+    ["http://localhost:4185", "http://localhost:4187"],
   ]).get(origin);
   return url ? `${url}/#/a/${item.id}/v/${item.version}` : null;
+}
+
+export function alternateXReader(origin, run) {
+  if (!run.live || run.item.platform !== "x" || run.errorCode !== "retention_not_allowed") return null;
+  return readerLink(origin, run.item);
+}
+
+export function alternateVideoReader(origin, item) {
+  if (!item.blocks?.some(block => block.type === "video") && !(item.videoCount > 0)) return null;
+  return readerLink(origin, item);
 }
 
 export function createSummary(dialog, { onListenSummary, onReadOriginal }) {
@@ -50,16 +60,16 @@ export function createSummary(dialog, { onListenSummary, onReadOriginal }) {
     const read = button("btn ghost", [icon("doc"), "读原文"], () => { drawer.close(); onReadOriginal(item); });
     if (run.status === "consent") {
       status.textContent = "待确认";
-      const { images, reuse, visual } = run.consent;
+      const { images, reuse, original } = run.consent;
       const inputs = ["帖子信息和正文"];
       if (images) inputs.push(`最多 ${images} 张原图`);
       if (reuse) inputs.push("已有视频解析结果");
-      if (visual) inputs.push("视频画面分析结果");
+      if (original) inputs.push("视频分析结果");
       const box = el("div", "gen", el("span", "ai-badge", icon("spark")),
-        el("strong", null, "仅为这篇 X 帖子生成摘要"),
-        visual ? el("p", null, "GLM-5.3-Flash 分析一个视频开头最多 18 秒的静音画面。") : null,
-        el("p", null, `DeepSeek Flash 将综合${inputs.join("、")}生成摘要。${visual ? "" : "不上传视频。"}`),
-        el("p", null, `${visual ? "两个模型各" : "模型"}最多调用一次，可能计费。摘要仅本页可见，不更改来源权限。`));
+        el("strong", null, item.platform === "x" ? "仅为这篇 X 帖子生成摘要" : "仅为当前文章生成摘要"),
+        original ? el("p", null, "将向 GLM-5.3-Flash 发送一个完整原视频，包含原有音轨、字幕和文件元数据。") : null,
+        el("p", null, `DeepSeek Flash 将综合${inputs.join("、")}生成摘要。${original ? "" : "不上传视频。"}`),
+        el("p", null, `${original ? "两个模型各" : "模型"}最多调用一次，可能计费。摘要仅本页可见，不更改来源权限。`));
       box.setAttribute("role", "status");
       body.replaceChildren(reference(item), box);
       foot.replaceChildren(button("btn ai", "仅本次生成", () => start(item, { live: true, explicit: true, confirm: run })), read);
@@ -137,6 +147,19 @@ export function createSummary(dialog, { onListenSummary, onReadOriginal }) {
   return {
     open(item) {
       drawer.open();
+      const target = liveEnabled() && alternateVideoReader(location.origin, item);
+      if (target) {
+        unsubscribe?.();
+        current = item;
+        status.textContent = "";
+        const link = el("a", "btn ai", "打开新版阅读页");
+        link.href = target;
+        link.rel = "noreferrer";
+        body.replaceChildren(reference(item), el("div", "gen", el("strong", null, "完整视频摘要已在新版开放"),
+          el("p", null, "打开同一版本后点「AI 摘要」。如需向 GLM 发送完整原视频，页面会先请你确认。")));
+        foot.replaceChildren(link, button("btn ghost", "读原文", () => { drawer.close(); onReadOriginal(item); }));
+        return;
+      }
       if (liveEnabled() && item.version) start(item, { explicit: true });
       else if (enabled() && item.version) preview(item);
       else start(item);

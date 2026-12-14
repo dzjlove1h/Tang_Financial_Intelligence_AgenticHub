@@ -119,14 +119,17 @@ function createRun(item, live, previous, explicit, approval) {
       for await (const event of ndjson(response.body)) {
         if (live && (run.meta || consent)) throw Object.assign(new Error(), { code: "incomplete_summary" });
         if (live && event.type === "consent") {
-          if (approval || item.platform !== "x" || run.material || run.text || event.version !== item.version ||
+          // A whole original includes audio and metadata. Never upgrade an old clip approval.
+          const original = event.video_mode === "original_mp4" && event.visual_ms === null;
+          const withoutVideo = item.platform === "x" && event.video_mode == null && event.visual_ms === 0;
+          if (approval || !(original || withoutVideo) || run.material || run.text || event.version !== item.version ||
               !Number.isSafeInteger(event.images) || event.images < 0 || event.images > 20 ||
-              !Number.isSafeInteger(event.reused_videos) || event.reused_videos < 0 || ![0,18000].includes(event.visual_ms) ||
+              !Number.isSafeInteger(event.reused_videos) || event.reused_videos < 0 ||
               !/^[a-f0-9]{8}-[a-f0-9]{4}-8[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(event.confirm_id || "")) {
             throw Object.assign(new Error(), { code: "material_changed" });
           }
           consent = { request_id: event.confirm_id, images: event.images,
-            reuse: event.reused_videos > 0, visual: event.visual_ms > 0 };
+            reuse: event.reused_videos > 0, original };
           continue;
         }
         if (event.type === "stage") run.stage = event.stage;

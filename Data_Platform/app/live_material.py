@@ -3,14 +3,14 @@
 import json
 import os
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from uuid import UUID
 
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import HTTPException
 from PIL import Image
 
-from . import ai_media, manual_evidence, manual_video
+from . import ai_media, live_video, manual_evidence, manual_video
 from .analysis_manifest import digest
 from .auth import Actor
 from .db import database
@@ -46,18 +46,22 @@ class Snapshot:
     scope: manual_evidence.Scope = field(repr=False)
     material: Material = field(repr=False)
     pictures: tuple[tuple[str, ai_media.Asset], ...] = field(repr=False)
-    video: tuple[ai_media.VideoRef, ai_media.Asset] | None = field(repr=False)
+    video: tuple[ai_media.VideoSource, ai_media.Asset] | None = field(repr=False)
     speech: bool
 
     @property
     def requires_consent(self) -> bool:
         """True for a proposal only. The reader must verify a single-use approval before I/O."""
-        return "x_once" in self.scope.manifest.metadata
+        return self.video is not None or "x_once" in self.scope.manifest.metadata
 
     @property
     def stamp(self) -> str:
         """Bind a page receipt to the active source, evidence, policies and archived media."""
-        return digest([self.scope.stamp, self.material.fingerprint])
+        original = None
+        if self.video:
+            ref, asset = self.video
+            original = [live_video.MODE, str(ref.object_id), ref.sha256, asset.mime]
+        return digest([self.scope.stamp, self.material.fingerprint, original])
 
 
 def snapshot(actor: Actor, content_id: UUID, version: int) -> Snapshot:
@@ -104,13 +108,7 @@ def snapshot(actor: Actor, content_id: UUID, version: int) -> Snapshot:
                 and sha not in scope.prior
                 and os.getenv("DP_LIVE_VIDEO") == "true"
             ):
-                ref = ai_media.VideoRef(
-                    type="video",
-                    object_id=m.videos[sha],
-                    sha256=sha,
-                    start_ms=0,
-                    end_ms=ai_media.MAX_CLIP_MS,
-                )
+                ref = ai_media.VideoSource(type="video", object_id=m.videos[sha], sha256=sha)
                 video = (ref, ai_media.get_asset(db, m, ref))
         db.execute(
             """SELECT coalesce((SELECT enabled FROM data.speech_model_settings WHERE org_id=%s),true)
@@ -123,18 +121,18 @@ def snapshot(actor: Actor, content_id: UUID, version: int) -> Snapshot:
         )
 
 
-def visual_input(article: Snapshot, dispatch) -> Material:
-    """Process at most the first 18 silent seconds when no authorized prior already exists."""
-    if article.video is None:
-        return article.material
+def visual_input(article: Snapshot, dispatch) -> tuple[Material, bool]:
+    """Merge one confirmed original in memory. Never persist or override existing evidence."""
+    if article.video is None or not article.scope.allow_native:
+        raise HTTPException(403, "video_export_denied")
     ref, asset = article.video
-    ref, raw = ai_media.clip_bytes(asset, ref, fit_first=True)
-    events = manual_video.inspect_visual(raw, ref, dispatch)
-    if not events:
-        return article.material
+    if article.scope.manifest.videos.get(ref.sha256) != str(ref.object_id):
+        raise HTTPException(409, "material_changed")
+    timeline, has_audio = live_video.analyze(ref, asset, dispatch)
+    scope = replace(article.scope, prior={**article.scope.prior, ref.sha256: timeline})
     with database() as db:
         db.execute("SET TRANSACTION READ ONLY")
-        return manual_evidence.collect(db, article.scope, [(ref, events)])
+        return manual_evidence.collect(db, scope), has_audio
 
 
 def _label(unit: dict) -> str:
@@ -156,7 +154,9 @@ def _safe(data) -> str:
     )
 
 
-def prepare(article: Snapshot, material: Material) -> tuple[str | list[dict], dict]:
+def prepare(
+    article: Snapshot, material: Material, *, has_audio: bool | None = None
+) -> tuple[str | list[dict], dict]:
     """Use exact original pictures once per hash and expose skipped material as a coverage gap."""
     images = {}
     size = 0
@@ -174,6 +174,7 @@ def prepare(article: Snapshot, material: Material) -> tuple[str | list[dict], di
     lines = []
     used = set()
     included = set()
+    original_kinds = set()
     nbytes = 0
     clipped = False
     uncertain = False
@@ -193,6 +194,8 @@ def prepare(article: Snapshot, material: Material) -> tuple[str | list[dict], di
         lines.append(line)
         used.add(key)
         included.add(pos["ordinal"])
+        if pos.get("origin") == live_video.MODE:
+            original_kinds.update(s["kind"] for s in pos["sources"])
     pictures = [p for p in material.coverage["images"] if p["availability"] != "excluded"]
     videos = [v for v in material.coverage["videos"] if v["availability"] != "excluded"]
     direct = {}
@@ -214,18 +217,29 @@ def prepare(article: Snapshot, material: Material) -> tuple[str | list[dict], di
         gaps.append(f"有 {len(pictures) - nimages} 张图片未纳入")
     if nvideos < len(videos):
         gaps.append(f"有 {len(videos) - nvideos} 段视频没有可用证据")
-    clip_end = next(
-        (
-            window["end_ms"]
-            for v in videos
-            if v["ordinal"] in included
-            for window in v.get("coverage", {}).get("visual_windows", [])
-        ),
-        0,
-    )
-    if clip_end:
-        gaps.append(f"视频取样仅含开头 {clip_end / 1000:g} 秒静音画面")
-    if nvideos and (not clip_end or article.scope.prior):
+    original = None
+    if article.video and has_audio is not None:
+        original = {
+            "mode": live_video.MODE,
+            "audio_track": has_audio,
+            "speech": "speech" in original_kinds,
+            "captions": "burned_caption_candidate" in original_kinds,
+            "visual": bool(original_kinds & {"scene", "screen_text"}),
+        }
+        if not original["speech"]:
+            gaps.append("视频语音未覆盖" if has_audio else "原视频无音轨")
+        if not original["captions"]:
+            gaps.append("未取得可用字幕")
+        if not original["visual"]:
+            gaps.append("未取得可用画面信息")
+        if original_kinds:
+            gaps.append("全片仅提取关键内容")
+    elif article.video:
+        gaps.append("原视频未能解析")
+    if any(
+        v["ordinal"] in included and v.get("coverage", {}).get("origin") != live_video.MODE
+        for v in videos
+    ):
         gaps.append("视频仅覆盖已有转写或局部画面")
     header = material.header
     summary = {
@@ -244,6 +258,7 @@ def prepare(article: Snapshot, material: Material) -> tuple[str | list[dict], di
         "videos": nvideos,
         "video_total": len(videos),
         "reused_videos": len(article.scope.prior),
+        "video_input": original,
     }
     data = {
         "来源": PLATFORMS.get(header["platform"], "未知"),

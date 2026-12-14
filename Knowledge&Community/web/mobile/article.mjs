@@ -370,7 +370,7 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
       entry.querySelector("small").textContent = item.platform === "x"
         ? "点击实时生成 · 按本帖权限使用材料"
         : video
-        ? "点击实时生成 · 复用转写，必要时分析授权画面"
+        ? "点击实时生成 · 复用已有结果，按需确认原片分析"
         : "点击实时生成 · 仅本页可见，不保存";
     } else if (fusion === "manual") {
       entry.querySelector("small").textContent = "第 " + item.version + " 版 · 手动分析或查看正式摘要";

@@ -477,7 +477,8 @@ class LiveHTTP(TestCase):
             self.invoke({**request, "request_id": text_only["confirm_id"]}, 409)
             (plan,) = self.invoke(request)
             self.assertEqual(
-                (plan["images"], plan["visual_ms"], plan["reused_videos"]), (1, 18000, 0)
+                (plan["images"], plan["visual_ms"], plan["reused_videos"], plan["video_mode"]),
+                (1, None, 0, "original_mp4"),
             )
             clip.assert_not_called()
             self.send.assert_not_called()
@@ -505,7 +506,9 @@ class LiveHTTP(TestCase):
             )
             material = next(e for e in events if e["type"] == "material")
             self.assertEqual((material["images"], material["videos"]), (1, 1))
-            self.assertIn("秒静音画面", material["coverage"])
+            self.assertIn("视频语音未覆盖", material["coverage"])
+            self.assertTrue(material["video_input"]["captions"])
+            self.assertFalse(material["video_input"]["speech"])
             self.invoke(confirm, 409)
             glm.assert_called_once()
             payload = glm.call_args.args[2]["messages"][0]["content"]
@@ -551,13 +554,14 @@ class LiveHTTP(TestCase):
         image = payload["messages"][-1]["content"][-2]
         self.assertTrue(image["image_url"]["url"].startswith("data:image/png;base64,"))
 
-    def video(self):
+    def video(self, duration=3, audio="sine=frequency=330"):
         for kind in ("video", "transcript"):
             allow(self.case, kind)
         with TemporaryDirectory() as tmp:
             raw = render(
-                Path(tmp) / "sample.mp4", audio="sine=frequency=330", subs=True
+                Path(tmp) / "sample.mp4", duration=duration, audio=audio, subs=True
             ).read_bytes()
+        self.original = raw
         self.ref = live_reader.ai_media.VideoRef(
             **archive(self.case, raw, "video"), start_ms=0, end_ms=2800
         )
@@ -577,40 +581,164 @@ class LiveHTTP(TestCase):
         self.assertIn("视频00:04", str(payload))
         self.send.assert_called_once()
 
-    def test_glm_only_for_missing_video_and_short_clip(self):
-        self.video()
+    def confirm_original(self):
+        with (
+            patch("app.video_probe.archived_video") as read,
+            patch("app.live_reader.charge_member") as charge,
+        ):
+            (plan,) = self.invoke()
+        read.assert_not_called()
+        charge.assert_not_called()
+        self.assertEqual(plan["type"], "consent")
+        self.assertEqual(plan["video_mode"], "original_mp4")
+        self.assertIsNone(plan["visual_ms"])
+        return {"action": "generate", "request_id": plan["confirm_id"]}
+
+    def test_glm_original_bytes_timestamps_and_only_derived_text_to_deepseek(self):
+        self.video(duration=40)
+        confirm = self.confirm_original()
         reply = response(
             json.dumps(
                 {
+                    "audio_access": "heard",
                     "events": [
                         dict(
                             kind="caption",
-                            start_ms=5,
-                            end_ms=650,
+                            start_ms=500,
+                            end_ms=1500,
                             text="可见字幕",
                             quality="candidate",
-                        )
-                    ]
+                        ),
+                        dict(
+                            kind="speech",
+                            start_ms=500,
+                            end_ms=1500,
+                            text="可见字幕",
+                            quality="candidate",
+                        ),
+                        dict(
+                            kind="scene",
+                            start_ms=21000,
+                            end_ms=23000,
+                            text="中段图表",
+                            quality="candidate",
+                        ),
+                        dict(
+                            kind="speech",
+                            start_ms=38000,
+                            end_ms=40000,
+                            text="片尾口播",
+                            quality="candidate",
+                        ),
+                        dict(
+                            kind="scene",
+                            start_ms=51000,
+                            end_ms=52000,
+                            text="越界内容",
+                            quality="candidate",
+                        ),
+                    ],
                 }
             )
         )
-        with patch("app.ai_media.request_json", return_value=reply) as glm:
-            events = self.invoke()
+        with (
+            patch("app.ai_media.request_json", return_value=reply) as glm,
+            patch("app.ai_media.clip_bytes", side_effect=AssertionError("clip")),
+        ):
+            events = self.invoke(confirm)
+            self.invoke(confirm, 409)
         self.assertEqual(events[-1]["type"], "done", events)
         self.assertEqual(
             [row["model"] for row in events[-1]["usage"]], ["glm-5.3-flash", "deepseek-flash"]
         )
         glm.assert_called_once()
-        self.assertIn("data:video/mp4;base64,", str(glm.call_args.args[2]))
-        self.assertIn(
-            "可见字幕", json.loads(self.send.call_args.args[0].data)["messages"][-1]["content"]
+        payload = glm.call_args.args[2]
+        self.assertEqual(payload["model"], "glm-5.3-flash")
+        video, prompt = payload["messages"][0]["content"]
+        prefix, encoded = video["video_url"]["url"].split(",", 1)
+        self.assertEqual(prefix, "data:video/mp4;base64")
+        self.assertEqual(base64.b64decode(encoded, validate=True), self.original)
+        self.assertIn("完整视频", prompt["text"])
+        self.assertNotIn("无声财经", prompt["text"])
+        info = next(e for e in events if e["type"] == "material")
+        self.assertEqual(
+            info["video_input"],
+            dict(mode="original_mp4", audio_track=True, speech=True, captions=True, visual=True),
         )
+        self.assertEqual(info["reused_videos"], 0)
         self.send.assert_called_once()
+        text = json.loads(self.send.call_args.args[0].data)["messages"][-1]["content"]
+        self.assertEqual(text.count("可见字幕"), 1)
+        for expected in ("中段图表", "片尾口播", "视频00:21", "视频00:38"):
+            self.assertIn(expected, text)
+        for forbidden in ("越界内容", "video_url", "静音画面"):
+            self.assertNotIn(forbidden, text)
+
+    def test_no_audio_track_never_promotes_model_speech(self):
+        self.video(audio=None)
+        reply = response(
+            json.dumps(
+                {
+                    "audio_access": "heard",
+                    "events": [
+                        dict(
+                            kind="speech",
+                            start_ms=0,
+                            end_ms=900,
+                            text="虚构语音",
+                            quality="candidate",
+                        ),
+                        dict(
+                            kind="screen_text",
+                            start_ms=50,
+                            end_ms=250,
+                            text="图表数据",
+                            quality="candidate",
+                        ),
+                    ],
+                }
+            )
+        )
+        with patch("app.ai_media.request_json", return_value=reply):
+            events = self.invoke(self.confirm_original())
+        info = next(e for e in events if e["type"] == "material")
+        self.assertIn("原视频无音轨", info["coverage"])
+        self.assertFalse(info["video_input"]["speech"])
+        self.assertNotIn(
+            "虚构语音", json.loads(self.send.call_args.args[0].data)["messages"][-1]["content"]
+        )
+        self.assertTrue(info["video_input"]["visual"])
+
+    def test_oversize_original_does_not_send_a_clip(self):
+        self.video()
+        with (
+            patch("app.live_video.MAX_BYTES", len(self.original) - 1),
+            patch("app.ai_media.request_json") as glm,
+            patch("app.ai_media.clip_bytes") as clip,
+        ):
+            events = self.invoke(self.confirm_original())
+        self.assertEqual(events[-1]["type"], "done")
+        info = next(e for e in events if e["type"] == "material")
+        self.assertIn("原视频未能解析", info["coverage"])
+        glm.assert_not_called()
+        clip.assert_not_called()
+        self.send.assert_called_once()
+
+    def test_original_approval_revoked_before_dispatch(self):
+        self.video()
+        confirm = self.confirm_original()
+        with (
+            patch.dict(os.environ, {"DP_LIVE_VIDEO": "false"}),
+            patch("app.ai_media.request_json") as glm,
+        ):
+            self.invoke(confirm, 409)
+        glm.assert_not_called()
+        self.send.assert_not_called()
 
     def test_media_timeout_preserves_body_and_discloses_gap(self):
         self.video()
-        with patch("app.ai_media.clip_bytes", side_effect=TimeoutExpired("ffmpeg", 60)):
-            events = self.invoke()
+        with patch("app.video_probe.probe", side_effect=TimeoutExpired("ffprobe", 30)):
+            events = self.invoke(self.confirm_original())
         self.assertEqual(events[-1]["type"], "done")
         info = next(e for e in events if e["type"] == "material")
         self.assertEqual((info["videos"], info["video_total"]), (0, 1))
