@@ -154,11 +154,11 @@ class Reader:
         if self.page.url != self.target:
             raise SourceError("navigation_changed")
 
-    def read(self, snapshot: bool = False) -> list[dict]:
-        """Peek queued batches or return a snapshot for reconciliation. Never remove on read."""
+    def read(self, snapshot: bool = False, *, wait_ms: int = 0) -> list[dict]:
+        """Wait locally for buffered changes or take a snapshot. Raise SourceError on failure."""
         self._check()
         try:
-            result = self.observer.evaluate("(h,s) => h.read(s)", snapshot)
+            result = self.observer.evaluate("(h, args) => h.read(...args)", [snapshot, wait_ms])
         except Exception as error:
             self._check()
             raise SourceError("parse_failure", True) from error

@@ -27,7 +27,6 @@ class Capture:
         self.requests: Queue[Future] = Queue()
         self.inbox: Queue[tuple[dict, Path]] = Queue(maxsize=512)
         self.stop = Event()
-        self.wake = Event()
         self.error: Exception | None = None
         self.thread = Thread(target=self._run, name="flash-capture", daemon=True)
 
@@ -42,8 +41,8 @@ class Capture:
             self.reader.open()
             self.ready.set_result(None)
             while not self.stop.is_set():
-                self.wake.clear()
-                batches = self.reader.read()
+                wait_ms = self.settings().poll_ms if self.requests.empty() else 0
+                batches = self.reader.read(wait_ms=wait_ms)
                 received = utc().isoformat()
                 for batch in batches:
                     batch["received_at"] = received
@@ -56,7 +55,7 @@ class Capture:
                 try:
                     current = self.requests.get_nowait()
                 except Empty:
-                    self.wake.wait(self.settings().poll_ms / 1000)
+                    continue
                 else:
                     current.set_result(self.reader.read(snapshot=True))
                     current = None
@@ -85,11 +84,9 @@ class Capture:
             raise self.error
         response = Future()
         self.requests.put(response)
-        self.wake.set()
         return response.result(timeout=self.settings().timeout_seconds)
 
     def close(self) -> None:
         """Join before releasing the lease so a second browser cannot overlap."""
         self.stop.set()
-        self.wake.set()
         self.thread.join()

@@ -42,7 +42,7 @@ config => {
   }
 
   let rows = [], previous = new Map(), seq = 0, scheduled = false, error = null, emptySince;
-  let scanned = 0;
+  let scanned = 0, wake = null;
   const listRoot = cls ? ".f-l.w-894" : ".jin-flash_list";
   const batches = [];
   function scan() {
@@ -55,6 +55,7 @@ config => {
         [...root.querySelectorAll('iframe[title*="captcha" i],input[autocomplete="one-time-code"]')].some(visible)) {
       error = "challenge";
       observer.disconnect();
+      wake?.();
       return;
     }
     rows = [...root.querySelectorAll(selector)].map(parse).filter(Boolean);
@@ -69,6 +70,7 @@ config => {
     previous = counts;
     if (entries.length) batches.push({baseline:seq === 0, seq:++seq, seen_ms:Date.now(), entries});
     if (batches.length > 512) { error = "queue_overflow"; observer.disconnect(); }
+    if (batches.length || error) wake?.();
   }
   const observer = new MutationObserver(records => {
     // Price tickers and clocks outside the timeline should not trigger a layout on every tick.
@@ -85,9 +87,20 @@ config => {
     attributes:true, attributeFilter:["class","hidden","aria-hidden"]});
   scan();
   return {
-    read(snapshot) {
+    async read(snapshot, waitMs = 0) {
       if (!navigator.onLine) return {error:"offline"};
       if (snapshot || Date.now() - scanned >= 1000) scan();
+      // One owner reads this handle. Return as soon as scan has a complete batch.
+      // A missed signal cannot lose it: ack is still explicit and follows fsync.
+      if (waitMs > 0 && !snapshot && !batches.length && !error) {
+        await new Promise(resolve => {
+          const timer = setTimeout(resolve, waitMs);
+          wake = () => { clearTimeout(timer); resolve(); };
+        });
+        wake = null;
+        if (!navigator.onLine) return {error:"offline"};
+        if (!batches.length && !error && Date.now() - scanned >= 1000) scan();
+      }
       return {error, empty_ms:emptySince ? Date.now()-emptySince : 0,
         batches:snapshot ? [{seq, seen_ms:Date.now(), baseline:true, entries:rows}] : batches};
     },

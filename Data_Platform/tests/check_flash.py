@@ -232,21 +232,28 @@ class FlashTests(unittest.TestCase):
                 newer = "".join(_card(platform, "10:00:01", str(i), i) for i in range(4, 28))
                 newer += _card(platform, "09:59:59", "迟到", 28)
                 reader.page.evaluate(
-                    "html=>document.querySelector('main').insertAdjacentHTML('afterbegin',html)",
+                    """html=>setTimeout(()=>document.querySelector('main')
+                    .insertAdjacentHTML('afterbegin',html),100)""",
                     newer,
                 )
-                added = _wait(reader.read, bool)
+                start = time.monotonic()
+                added = reader.read(wait_ms=2000)
+                self.assertLess(time.monotonic() - start, 1.8)
                 self.assertEqual(len(added[0]["entries"]), 25)
+                self.assertEqual(reader.read(wait_ms=2000), added)
                 reader.ack(added[0]["seq"])
+                self.assertFalse(reader.read(wait_ms=60))
+                self.assertTrue(reader.read(snapshot=True, wait_ms=2000)[0]["baseline"])
                 reader.page.evaluate(
                     "()=>document.querySelector('main').firstElementChild.remove()"
                 )
                 reader.page.wait_for_timeout(60)
                 self.assertFalse(reader.read())
-                reader.page.evaluate("()=>document.body.append('请完成安全验证')")
-                reader.page.wait_for_timeout(60)
+                reader.page.evaluate(
+                    "()=>setTimeout(()=>document.body.append('请完成安全验证'),80)"
+                )
                 with self.assertRaisesRegex(SourceError, "challenge"):
-                    reader.read()
+                    reader.read(wait_ms=2000)
             finally:
                 reader.close()
 
@@ -428,7 +435,7 @@ os._exit(23)
                 self.target = base + "/cls"
                 super().open()
 
-            def read(self, snapshot=False):
+            def read(self, snapshot=False, *, wait_ms=0):
                 if not pending.empty():
                     action = pending.get_nowait()
                     if action == "disconnect":
@@ -440,7 +447,7 @@ os._exit(23)
                             "html=>document.querySelector('main').insertAdjacentHTML('afterbegin',html)",
                             action,
                         )
-                return super().read(snapshot)
+                return super().read(snapshot, wait_ms=wait_ms)
 
         cfg = {"enabled": True, "options": {"poll_ms": 80, "max_retries": 0, "page_size": 1}}
         self.settings(data=cfg)

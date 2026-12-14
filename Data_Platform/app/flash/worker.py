@@ -180,8 +180,18 @@ class Worker:
             batch, path = captured
             queued = (utc().timestamp() * 1000) - batch["seen_ms"]
             recovering = bool(batch["baseline"] and self.checkpoint)
-            keys, _ = self._pages(batch, self.run_id, recovering)
+            keys, stamps = self._pages(batch, self.run_id, recovering)
             elapsed = (utc().timestamp() * 1000) - batch["seen_ms"]
+            if stamps and not batch["baseline"]:
+                # An old row can reappear or be edited. The displayed second is not T0.
+                gap = batch["seen_ms"] - round(min(stamps).timestamp() * 1000)
+                if gap > self.options.delay_alert_ms:
+                    LOG.info(
+                        "platform=%s stage=page max_display_gap_ms=%d entries=%d",
+                        self.platform,
+                        gap,
+                        len(stamps),
+                    )
             if elapsed > self.options.delay_alert_ms:
                 LOG.warning(
                     "platform=%s run=%s stage=ingest dom_to_writer_ms=%.1f writer_ms=%.1f",
