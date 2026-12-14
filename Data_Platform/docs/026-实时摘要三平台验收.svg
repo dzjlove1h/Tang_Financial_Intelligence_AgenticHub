@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1160" viewBox="0 0 1200 1160" role="img" aria-labelledby="title desc" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1315" viewBox="0 0 1200 1315" role="img" aria-labelledby="title desc" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
 <title id="title">三平台实时摘要单篇验收</title>
-<desc id="desc">在移动阅读页逐篇点按。小红书输入 20 张原图，抖音复用已有语音和画面文字，各由 DeepSeek Flash 生成一次。X 首轮未获授权。新版经单篇确认后，GLM 分析静音画面，DeepSeek 综合图文与视频材料。三篇均未写入摘要。</desc>
+<desc id="desc">在移动阅读页逐篇点按。小红书输入 20 张原图，抖音复用已有语音和画面文字，各由 DeepSeek Flash 生成一次。X 首轮未获授权。新版经单篇确认后，GLM 分析静音画面，DeepSeek 综合图文与视频材料。三篇均未写入摘要。另行授权的完整有声原片对照单独计量，未能转写语音。</desc>
 <defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#577e8b"/></marker></defs>
-<rect x="0" y="0" width="1200" height="1160" rx="0" fill="#f4f8f9" stroke="none" stroke-width="1.5"/>
+<rect x="0" y="0" width="1200" height="1315" rx="0" fill="#f4f8f9" stroke="none" stroke-width="1.5"/>
 <rect x="0" y="0" width="1200" height="141" rx="0" fill="#132f48" stroke="none" stroke-width="1.5"/>
 <text x="52" y="45" fill="#8de1c8" font-size="21" font-weight="600" text-anchor="start">026   /   移动阅读验收</text>
 <text x="52" y="104" fill="#fff" font-size="40" font-weight="700" text-anchor="start">三篇真实内容，逐篇点按验证</text>
@@ -42,4 +42,9 @@
 <text x="1120" y="1008" fill="#8de1c8" font-size="21" font-weight="700" text-anchor="end">3 次 DeepSeek  ·  1 次 GLM  ·  估值 0.090148 元</text>
 <text x="80" y="1051" fill="#d9e7ee" font-size="20" font-weight="400" text-anchor="start">三篇重开时只核验，刷新后清空。X 从确认后计时，摘要引用了段落和图片，未引用视频时间点。</text>
 <text x="80" y="1087" fill="#d9e7ee" font-size="20" font-weight="400" text-anchor="start">三篇均未新增摘要、媒体解析、任务或朗读记录。未开启自动生成。</text>
+<rect x="52" y="1141" width="1096" height="132" rx="18" fill="#fff3df" stroke="#efdbba" stroke-width="1.5"/>
+<text x="80" y="1184" font-size="23" font-weight="700" fill="#864716">同帖独立对照  ·  未计入上方实时验收</text>
+<text x="1120" y="1184" font-size="20" font-weight="600" fill="#864716" text-anchor="end">GLM 1 次  ·  74.753 秒  ·  估算 0.142145 元</text>
+<text x="80" y="1220" font-size="20" fill="#16334b">另行授权发送完整 139.738 秒有声原片。GLM 识别了中段和片尾画面，6 个听写窗均无结果。</text>
+<text x="80" y="1252" font-size="19" fill="#405a6e">原片黑屏后约 18.8 秒仍有声音。中文 ASR 同样未转出英文说唱。阅读页仍执行原有 18 秒静音规则。</text>
 </svg>
