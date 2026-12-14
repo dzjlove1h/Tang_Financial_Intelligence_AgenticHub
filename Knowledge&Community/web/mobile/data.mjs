@@ -42,6 +42,7 @@ function mapItem(raw) {
     author: text(raw.author_name),
     ...timeOf(raw),
     preview: text(raw.body_preview),
+    ...(raw.analysis_preview?.origin === "simulation" && {analysisPreview:raw.analysis_preview}),
     sourceUrl: originalUrl(raw.source_url) || "",
     ...factsOf(raw),
     canReference: raw.can_reference === true,
@@ -103,5 +104,5 @@ export async function readArticle(id, { version, signal } = {}) {
   return fromV1(await client.article(id, { signal, version }));
 }
 
-// AI 摘要不存储、不读取：点击时现场生成（summary-live.mjs），不再调用 /processing。
+// 列表只提供授权标记。打开抽屉后重新读取该版本的正式摘要或模拟修订。
 export { ApiError };

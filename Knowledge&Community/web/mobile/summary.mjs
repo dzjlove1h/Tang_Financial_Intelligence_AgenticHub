@@ -1,3 +1,4 @@
+import { enabled, mountFusion } from "./fusion-panel.mjs";
 import { summaryRun } from "./summary-live.mjs";
 import { failedView, materialLine, renderSections, waitingView } from "./summary-view.mjs";
 import { button, displayTitle, el, icon, platformBadge, platforms, sheet } from "./ui.mjs";
@@ -57,10 +58,22 @@ export function createSummary(dialog, { onListenSummary, onReadOriginal }) {
     unsubscribe = summaryRun(item).subscribe(paint);
   }
 
+  function preview(item) {
+    unsubscribe?.();
+    current=item;
+    status.textContent="";
+    const root=el("div");
+    body.replaceChildren(reference(item),root);
+    body.scrollTop=0;
+    foot.replaceChildren(button("btn ghost","读原文",()=>{drawer.close();onReadOriginal(item)}));
+    unsubscribe=mountFusion(root,item,{legacy:()=>start(item),article:document.querySelector("#page-article")});
+  }
+
   return {
     open(item) {
       drawer.open();
-      start(item);
+      if (enabled() && item.version) preview(item);
+      else start(item);
     },
     // 从播放器返回时重新打开同一份摘要（不重新生成）。
     reopen(item) { this.open(item); },

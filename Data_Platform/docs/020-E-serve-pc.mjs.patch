@@ -42,7 +42,11 @@
        if (verdict === null) return answer(response, 404, "not_found");
        if (verdict === "method") return answer(response, 405, "method_not_allowed");
        if (verdict === "query") return answer(response, 400, "invalid_query");
-@@ -184,7 +193,8 @@ export function createPcServer({ upstream = "http://127.0.0.1:18761", token, fet
+@@ -181,10 +190,12 @@ export function createPcServer({ upstream = "http://127.0.0.1:18761", token, fet
+     if (path === "/") file = new URL("index.html", pcRoot);
+     else if (/^\/[a-z-]+\.(?:mjs|css)$/.test(path)) file = new URL(path.slice(1), pcRoot);
+     else if (/^\/assets\/[a-z0-9-]+\.(?:svg|png)$/.test(path)) file = new URL(path.slice(1), pcRoot);
++    else if (analysis && ["/mobile/fusion-panel.mjs","/mobile/fusion.css"].includes(path)) file=new URL(path.slice(8),mobileRoot);
      else if (/^\/mobile\/[a-z-]+\.mjs$/.test(path) && SHARED.has(path.slice(8))) file = new URL(path.slice(8), mobileRoot);
      if (!file) return answer(response, 404, "not_found");
      try {

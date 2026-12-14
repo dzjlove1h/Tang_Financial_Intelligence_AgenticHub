@@ -364,6 +364,10 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
   function summaryEntry(item) {
     const entry = button("ai-entry", [el("i", "spark", icon("spark")), el("span", null, el("b", null, "AI 摘要"), el("small", null, "查看当前版本已发布的摘要")), icon("chevronRight")],
       () => onSummary(current || item));
+    if (document.querySelector('meta[name="reader-fusion"]')) {
+      const tag=item.analysisPreview;
+      entry.querySelector("small").textContent="第 "+item.version+" 版 · "+(tag?"模拟摘要 · "+tag.coverage_label:"查看模拟预览或正式摘要");
+    }
     entry.querySelector(".spark").style.fontStyle = "normal";
     return entry;
   }
@@ -394,7 +398,7 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
     try {
       const article = await readArticle(item.id, { version, signal });
       if (signal.aborted) return;
-      current = { ...item, ...article, author: article.author || item.author, title: article.title || item.title,
+      current = { ...item, ...article, analysisPreview: item.version===article.version?item.analysisPreview:null, author: article.author || item.author, title: article.title || item.title,
         displayTime: item.displayTime || article.displayTime, dateOnly: item.dateOnly ?? article.dateOnly,
         precision: item.precision ?? article.precision,
         sourceUrl: article.sourceUrl || (item.version === article.version ? item.sourceUrl : "") || "",

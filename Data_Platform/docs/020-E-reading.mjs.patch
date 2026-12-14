@@ -1,0 +1,26 @@
+--- a/Knowledge&Community/web/pc/reading.mjs
++++ b/Knowledge&Community/web/pc/reading.mjs
+@@ -44,7 +44,8 @@ export async function readingList(view, rerender) {
+     ${items.length ? `<div class="table-wrap"><table class="grid t-reading"><thead><tr><th style="width:36px"></th><th>标题</th><th>时间</th><th>正文</th><th>状态</th><th>AI 摘要</th></tr></thead>
+       <tbody>${items.map((a) => {
+         const [st, stc] = STATUS[a.content_status] ?? ["—", "off"];
+-        const [sm, smc] = SUMMARY[a.summary_status] ?? ["未生成", ""];
++        const label=document.querySelector('meta[name="reader-fusion"]') && a.analysis_preview?.origin==="simulation" ? a.analysis_preview:null;
++        const [sm, smc] = label ? [esc("模拟 · "+label.coverage_label+(label.upgrade_available?" · 可更新":"")),"ai"] : SUMMARY[a.summary_status] ?? ["未生成", ""];
+         return `<tr class="article-row" data-open="${a.id}" tabindex="0">
+           <td><input type="checkbox" data-pick="${a.id}" aria-label="选择《${esc(a.title)}》" ${reading.checked.has(a.id) ? "checked" : ""}></td>
+           <td class="main wrap"><span>${esc(a.title || "未命名内容")}</span><small class="pf-line">${pfIcon(a.platform, { size: "xs" })}${esc(a.author_name || "未知作者")} · ${esc(platformOf(a.platform).name)}</small></td>
+@@ -166,5 +167,13 @@ export async function reader(view, id) {
+     view.querySelector(`[data-pid="${CSS.escape(a.dataset.jump)}"]`)?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+   }));
+   view.querySelector("[data-ask]").onclick = () => sessionStorage.setItem(BOT_CONTEXT, JSON.stringify([{ id: article.id, title: article.title, platform: article.platform }]));
++  if (document.querySelector('meta[name="reader-fusion"]') && article.version) {
++    const host=document.createElement("div");
++    host.style.flex="none";
++    view.querySelector(".margin").prepend(host);
++    const {mountFusion}=await import("/mobile/fusion-panel.mjs");
++    if (mine!==token || !host.isConnected) return;
++    mountFusion(host,article,{article:view.querySelector("#reading-pane")});
++  }
+   document.title = `${article.title || "阅读"} · 领宽科技 信息广场`;
+ }
