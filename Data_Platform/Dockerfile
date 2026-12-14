@@ -19,7 +19,7 @@ COPY --from=dependencies /install /usr/local
 FROM runtime AS media
 RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
     && apt-get -o Acquire::Retries=3 update \
-    && apt-get -o Acquire::Retries=3 install -y --no-install-recommends tesseract-ocr tesseract-ocr-chi-sim \
+    && apt-get -o Acquire::Retries=3 install -y --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-chi-sim \
     && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir vosk==0.3.45 imageio-ffmpeg==0.6.0 \
     && python -c "import os,imageio_ffmpeg; os.symlink(imageio_ffmpeg.get_ffmpeg_exe(), '/usr/local/bin/ffmpeg')"
