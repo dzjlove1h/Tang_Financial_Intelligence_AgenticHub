@@ -144,7 +144,7 @@ class VideoTest(TestCase):
                 self.assertIn("10:", model.call_args.args[0])
             self.assertIsNotNone(result(self.article, 1, self.actor)["summary"])
 
-    def test_silent_video_uses_timestamped_frame_ocr(self):
+    def test_silent_video_without_text_subtitles_is_not_retried(self):
         with TemporaryDirectory() as temp:
             image, video = Path(temp) / "chart.png", Path(temp) / "chart.mp4"
             image.write_bytes(sample_image())
@@ -172,9 +172,11 @@ class VideoTest(TestCase):
         job = queue(self.source, object_id, self.actor)
         self.assertTrue(work(job["id"]))
         current = get_transcript(self.source, object_id, self.actor)
-        self.assertEqual(current["processing_status"], "succeeded", current)
-        self.assertIn("画面识别 [00:00]", current["transcript"])
-        self.assertIn("7842", current["transcript"].replace(" ", ""))
+        self.assertEqual(current["processing_status"], "failed", current)
+        self.assertEqual(current["error_message"], "no_speech_or_subtitles")
+        self.assertIsNone(current["transcript"])
+        self.assertIsNone(current["retry_at"])
+        self.assertFalse(work(job["id"]))
 
     def test_reference_waits_and_uses_embedded_subtitles_after_archive(self):
         reference = Asset(
@@ -220,6 +222,7 @@ class VideoTest(TestCase):
                     "DELETE FROM data.content_objects WHERE id=%s AND status='reference'",
                     (pending["id"],),
                 )
+                self.assertEqual(cursor.rowcount, 1, "Stale reference blocked the archive")
             object_id = self.video_object(video)
         job = queue(self.source, object_id, self.actor)
         self.assertEqual(result(self.article, 1, self.actor)["stage"], "transcribing")

@@ -10,6 +10,15 @@ from time import perf_counter_ns
 TIMING_ENV = "DP_COLLECTOR_TIMING"
 PREFIX = b"DP_STAGE_NS "
 STAGES = {b"discovery", b"detail", b"ingestion", b"archive"}
+WECHAT_STAGES = {
+    b"wechat_describe",
+    b"wechat_search",
+    b"wechat_profile",
+    b"wechat_article",
+    b"wechat_body",
+    b"wechat_card",
+    b"wechat_close",
+}
 NS_PER_MS = 1_000_000
 
 
@@ -28,24 +37,26 @@ def measure_stage(stage: str) -> Iterator[None]:
         )
 
 
-def timing_lines(stderr: bytes) -> Iterator[tuple[bytes, bytes, int]]:
+def timing_lines(
+    stderr: bytes, *, stages: set[bytes] = STAGES
+) -> Iterator[tuple[bytes, bytes, int]]:
     """Recognize timing records without forwarding other collector diagnostics."""
     for line in stderr.splitlines():
         if line.startswith(PREFIX):
             stage, _, value = line[len(PREFIX) :].partition(b" ")
-            if stage in STAGES and 0 < len(value) <= 16 and value.isdigit():
+            if stage in stages and 0 < len(value) <= 16 and value.isdigit():
                 yield line, stage, int(value)
 
 
-def forward_timings(stderr: bytes) -> None:
+def forward_timings(stderr: bytes, *, stages: set[bytes] = STAGES) -> None:
     """Forward stage records from a nested collector whose standard error is captured."""
-    for line, _, _ in timing_lines(stderr):
+    for line, _, _ in timing_lines(stderr, stages=stages):
         print(line.decode(), file=sys.stderr, flush=True)
 
 
-def stage_durations_ms(stderr: bytes) -> dict[str, int]:
+def stage_durations_ms(stderr: bytes, *, stages: set[bytes] = STAGES) -> dict[str, int]:
     """Sum repeated intervals of the same stage before converting to milliseconds."""
     durations = Counter()
-    for _, stage, duration in timing_lines(stderr):
+    for _, stage, duration in timing_lines(stderr, stages=stages):
         durations[stage.decode()] += duration
     return {stage: duration // NS_PER_MS for stage, duration in durations.items()}

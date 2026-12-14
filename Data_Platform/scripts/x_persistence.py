@@ -1,6 +1,7 @@
 """Map verified X posts and local receipts to versioned articles without AI processing."""
 
 import hashlib
+import os
 import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -410,6 +411,17 @@ def persist(source_id: UUID, org_id: UUID, post: Post, entries: dict) -> dict:
             raise ValueError("active_followed_source_does_not_match")
         if post.author_id and source["external_account_id"] != post.author_id:
             raise ValueError("x_account_id_changed")
+        if lease := os.getenv("DP_COLLECTOR_LEASE"):
+            job_id, attempt = lease.split("/")
+            cursor.execute(
+                """SELECT 1 FROM data.collector_jobs j JOIN data.collector_platform_settings p
+                ON p.org_id=%s AND p.platform='x' WHERE j.id=%s AND j.source_id=%s AND j.attempts=%s
+                AND j.status='running' AND NOT j.stop_requested AND j.lease_until>now() AND p.enabled
+                FOR SHARE OF j,p""",
+                (str(org_id), str(UUID(job_id)), str(source_id), int(attempt)),
+            )
+            if not cursor.fetchone():
+                raise ValueError("x_lease_cancelled")
         if not needs_intake(cursor, source_id, post.key):
             return {"inserted": 0, "errors": []}
         kinds = {"body"} | {a["kind"] for a in post.assets}

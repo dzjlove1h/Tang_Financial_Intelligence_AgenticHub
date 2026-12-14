@@ -60,6 +60,16 @@ def ensure_source(cursor, actor: Actor, account_id: str, scope: Scope, platform:
 
 
 def candidate_key(actor: Actor, item: SourceInput) -> str:
+    """Normalize exact X aliases before both individual and file-based creation."""
+    if item.platform == "x" and (item.handle or item.home_url):
+        from .follow_adapters import Unavailable, x_locator
+
+        try:
+            value, post = x_locator(item.handle or str(item.home_url))
+            if not post:
+                return "handle:" + value
+        except Unavailable:
+            pass
     if item.handle:
         key = "handle:" + (item.handle.casefold() if item.platform == "x" else item.handle)
     elif item.home_url:
@@ -81,7 +91,7 @@ def add_source(cursor, actor: Actor, item: SourceInput) -> str:
             item.platform,
             key,
             item.display_name,
-            item.handle,
+            key[7:] if item.platform == "x" and key.startswith("handle:") else item.handle,
             str(item.home_url) if item.home_url else None,
         ),
     )
@@ -134,6 +144,23 @@ def list_sources(actor: CurrentActor, include_latest: bool = False) -> list[dict
         return cursor.fetchall()
 
 
+def stop_outstanding(cursor, sid: str) -> None:
+    """Stop a member’s batch on unfollow and shared jobs on the last unfollow, even if leased."""
+    cursor.execute(
+        """UPDATE data.collector_jobs j SET stop_requested=true,
+        status=CASE WHEN j.status='running' THEN j.status ELSE 'failed' END,
+        finished_at=CASE WHEN j.status='running' THEN NULL ELSE now() END
+        WHERE j.source_id=%s AND j.status IN ('queued','retrying','running')
+        AND NOT EXISTS (SELECT 1 FROM data.sources s JOIN data.source_subscriptions sub
+        ON sub.source_id=s.id
+        LEFT JOIN data.collector_batch_items i ON i.job_id=j.id
+        LEFT JOIN data.collector_batches b ON b.id=i.batch_id
+        WHERE s.id=j.source_id AND s.business_status='active' AND sub.is_following
+          AND (i.batch_id IS NULL OR (sub.org_id=b.org_id AND sub.user_id=b.user_id)))""",
+        (sid,),
+    )
+
+
 @router.post("/sources/{source_id}/actions/{action}")
 def act(
     source_id: UUID,
@@ -164,6 +191,8 @@ def act(
                 "UPDATE data.collection_configs SET enabled=%s WHERE source_id=%s",
                 (state == "active" and source["access_status"] == "validated", sid),
             )
+        if action in ("unsubscribe", "pause", "archive"):
+            stop_outstanding(cursor, sid)
         record(cursor, actor, sid, action)
         return {"status": "review_requested" if action == "request-delete" else "ok"}
 

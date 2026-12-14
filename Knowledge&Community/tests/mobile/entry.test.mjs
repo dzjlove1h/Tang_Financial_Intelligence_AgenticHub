@@ -90,7 +90,7 @@ test("02 sends authenticated speech and summary requests to the main API while k
   assert.equal((await fetch(base + processing)).status, 200);
   assert.equal((await fetch(`${base}${processing}?refresh=true`, {
     method: "POST", body: generation, headers: { "Content-Type": "application/json" },
-  })).status, 202);
+  })).status, 405);
   const media = await fetch(`${base}${path}/${id}`);
   assert.equal(media.headers.get("content-type"), "audio/flac");
   assert.equal(await media.text(), "fLaC");
@@ -103,12 +103,11 @@ test("02 sends authenticated speech and summary requests to the main API while k
     ["GET", "/v1/contents?listen=true", "Bearer member", ""],
     ["POST", path, "Bearer member", data],
     ["GET", processing, "Bearer member", ""],
-    ["POST", `${processing}?refresh=true`, "Bearer member", generation],
     ["GET", `${path}/${id}`, "Bearer member", ""],
   ]);
 });
 
-test("03 serves all mobile content and listening routes through a local tunnel without browser credentials", async (t) => {
+test("03 limits shared preview content and listening to local requests", async (t) => {
   const visits = [];
   async function start(handler) {
     const server = handler.listen(0, "127.0.0.1");
@@ -137,7 +136,6 @@ test("03 serves all mobile content and listening routes through a local tunnel w
     ["listen", "GET", "/v1/contents?listen=true"],
     ["listen", "GET", "/v1/speech/models/qwen3-tts"],
     ["listen", "GET", `${version}/processing`],
-    ["listen", "POST", `${version}/processing?refresh=true`],
     ["listen", "POST", `${version}/listen/prepare`],
     ["listen", "POST", `${version}/speech`],
     ["listen", "GET", `${version}/speech/${id}`],
@@ -154,7 +152,11 @@ test("03 serves all mobile content and listening routes through a local tunnel w
       req.on("error", reject);
       req.end(body);
     });
-    assert.equal(status, 200, `${method} ${path}`);
+    assert.equal(status, 403, `tunnel ${method} ${path}`);
+    const local = await fetch(base+path,{method,
+      ...(method === "POST" ? {body:"{}", headers:{"Content-Type":"application/json"}} : {})});
+    assert.equal(local.status,200);
+    await local.text();
   }
   assert.deepEqual(visits, routes.map((route) => [...route, "Bearer internal-key"]));
 });

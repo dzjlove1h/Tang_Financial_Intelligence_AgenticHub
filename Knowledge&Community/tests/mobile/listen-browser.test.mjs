@@ -102,7 +102,7 @@ async function open(t, { summary, tts } = {}) {
   await context.route("**/bridge/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     bridge.push([path, route.request().postDataJSON()]);
-    if (path === "/bridge/summary/stream") return summary ? summary(route) : route.fulfill({ status: 503, json: { code: "deepseek_not_configured" } });
+    if (path === "/bridge/summary/stream") return summary ? summary(route) : route.fulfill({ status: 503, json: { code: "summary_blocked" } });
     return tts ? tts(route) : route.fulfill({ contentType: "application/x-ndjson", body: audio(1) + ndjson([{ type: "completed" }]) });
   });
   const page = await context.newPage();
@@ -176,10 +176,10 @@ test("12 listening to the AI summary shows it first, then speaks it, and collaps
   const text = "## 一句话\n美股或将调整。\n## 关键信息\n- 市值为 GDP 的 2.3 倍\n";
   const { page, bridge } = await open(t, {
     async summary(route) {
-      await new Promise((resolve) => { release = resolve; });
+      if (!release) await new Promise((resolve) => { release = resolve; });
       return route.fulfill({ contentType: "application/x-ndjson", body: ndjson([
         { type: "stage", stage: "writing" }, { type: "delta", text: text.slice(0, 20) }, { type: "delta", text: text.slice(20) },
-        { type: "done", template: "finance-zh-stream-v1" }]) });
+        { type: "done", version: 1, summary_sha256: "a".repeat(64) }]) });
     },
   });
   await openArticle(page, items[0]);
@@ -191,12 +191,10 @@ test("12 listening to the AI summary shows it first, then speaks it, and collaps
   await player(page).locator(".p-summary .sum-lead", { hasText: "美股或将调整。" }).waitFor();
   assert.equal(await player(page).getByRole("button", { name: "AI 摘要" }).getAttribute("aria-pressed"), "true");
   await page.waitForFunction(() => document.querySelector("#player-sheet .controls .play").getAttribute("aria-label") === "暂停");
-  assert.deepEqual(bridge.map(([path]) => path), ["/bridge/summary/stream", "/bridge/tts/stream"], "the summary is generated once and spoken after it is shown");
-  const [, spoken] = bridge[1];
-  assert.equal(spoken.voice, "Serena");
-  assert.equal(spoken.interrupt, true);
-  assert.equal(spoken.text, "以下是验收编辑部的《原文 A》的 AI 摘要。\n美股或将调整。\n关键信息。第一，市值为 GDP 的 2.3 倍。");
-  assert.equal(speech.submits.length, 0, "the stored-summary speech API is not used");
+  assert.deepEqual(bridge, Array(2).fill(["/bridge/summary/stream", { content_id: items[0].id, version: 1 }]));
+  assert.deepEqual(speech.submits.map(entry => entry.body), [{ text_source: "summary",
+    voice: "Serena", format: "with_intro", language: "zh-CN", expected_summary_sha256: "a".repeat(64) }]);
+  assert.equal(speech.submits[0].path, `/v1/contents/${items[0].id}/versions/1/speech`);
 
   await player(page).getByRole("button", { name: "收起播放器" }).click();
   await sheet.locator(".sum-lead", { hasText: "美股或将调整。" }).waitFor();
@@ -208,15 +206,15 @@ test("12 listening to the AI summary shows it first, then speaks it, and collaps
   assert.equal(await sheet.evaluate((node) => node.open), false, "看原文 lands on the article");
 });
 
-test("13 content without readable text switches listening to summary mode and reports a missing model key", async (t) => {
+test("13 content without readable text switches listening to summary mode and reports missing permissions", async (t) => {
   const { page, bridge } = await open(t);
   await openArticle(page, items[2]);
   await page.locator(".media-note.video", { hasText: "视频在抖音原文中" }).waitFor();
   await page.getByRole("button", { name: "听这篇文章" }).click();
   await page.locator("#toast", { hasText: "这篇没有可朗读的正文" }).waitFor();
-  await player(page).locator(".p-summary").getByText("AI 摘要服务未配置").waitFor();
+  await player(page).locator(".p-summary").getByText("此版本暂无可用摘要").waitFor();
   assert.equal(await player(page).getByRole("button", { name: "AI 摘要" }).getAttribute("aria-pressed"), "true");
   assert.equal(await playLabel(page), "重试");
   assert.equal(speech.submits.length, 0);
-  assert.deepEqual(bridge.map(([path, body]) => [path, body]), [["/bridge/summary/stream", { content_id: items[2].id }]]);
+  assert.deepEqual(bridge.map(([path, body]) => [path, body]), [["/bridge/summary/stream", { content_id: items[2].id, version: 1 }]]);
 });

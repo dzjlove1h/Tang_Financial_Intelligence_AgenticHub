@@ -1,0 +1,59 @@
+event,time_cst,method,route,http,result
+232,15:58:02,GET,/v2/account-capabilities?platform=wechat,200,local_session_configured=False
+233,15:58:02,GET,/v2/account-capabilities?platform=wechat,200,local_session_configured=False
+234,15:58:48,POST,/v2/accounts/search,200,external_status=wechat_reader_not_configured count=0
+235,15:58:48,POST,/v2/accounts/search,200,external_status=wechat_lookup_pending count=0
+236,15:58:51,POST,/v2/accounts/search,200,external_status=ok count=1
+237,15:58:52,POST,/v2/accounts/resolve,200,external_status=wechat_lookup_pending count=0
+238,15:58:56,POST,/v2/accounts/resolve,200,external_status=ok count=1
+239,15:58:57,POST,/v2/accounts/search,200,external_status=verification_required count=0
+240,15:58:57,POST,/v2/accounts/search,200,external_status=wechat_reader_not_configured count=0
+241,15:58:57,POST,/v2/accounts/search,200,external_status=wechat_lookup_pending count=0
+242,15:59:01,POST,/v2/accounts/search,200,external_status=ok count=1
+243,15:59:01,POST,/v2/accounts/resolve,200,external_status=wechat_lookup_pending count=0
+244,15:59:07,POST,/v2/accounts/resolve,200,external_status=ok count=1
+245,15:59:07,POST,/v2/accounts/search,200,external_status=verification_required count=0
+246,16:02:55,POST,/v2/accounts/search,200,external_status=wechat_reader_not_configured count=0
+247,16:02:56,POST,/v2/accounts/search,200,external_status=wechat_lookup_pending count=0
+248,16:02:59,POST,/v2/accounts/search,200,external_status=ok count=1
+249,16:02:59,POST,/v2/accounts/resolve,200,external_status=wechat_lookup_pending count=0
+250,16:03:03,POST,/v2/accounts/resolve,200,external_status=ok count=1
+251,16:03:03,POST,/v2/accounts/search,200,external_status=wechat_lookup_pending count=0
+252,16:03:06,POST,/v2/accounts/search,200,external_status=ok count=1
+253,16:03:07,POST,/v2/account-candidates/b69275ac/validate,200,reason_code=platform_disabled identity_status=verified
+254,16:03:07,POST,/v2/account-candidates/48ea0ae1/validate,200,reason_code=platform_disabled identity_status=verified
+255,16:03:07,POST,/v2/account-candidates/6e63f756/validate,200,reason_code=platform_disabled identity_status=verified
+256,16:03:07,POST,/v2/account-candidates/48ea0ae1/validate,404,detail=candidate_not_found
+257,16:03:07,POST,/v2/accounts/search,200,external_status=wechat_reader_not_configured count=0
+258,16:03:07,POST,/v2/accounts/search,200,external_status=wechat_lookup_pending count=0
+259,16:03:10,POST,/v2/accounts/search,200,external_status=ok count=1
+260,16:03:10,POST,/v2/accounts/resolve,200,external_status=wechat_lookup_pending count=0
+261,16:03:14,POST,/v2/accounts/resolve,200,external_status=ok count=1
+262,16:03:14,POST,/v2/accounts/search,200,external_status=wechat_lookup_pending count=0
+263,16:03:18,POST,/v2/accounts/search,200,external_status=ok count=1
+264,16:03:18,POST,/v2/account-candidates/6a946f3a/validate,200,reason_code=platform_disabled identity_status=verified
+265,16:03:18,POST,/v2/account-candidates/3a8f2bb4/validate,200,reason_code=platform_disabled identity_status=verified
+266,16:03:18,POST,/v2/account-candidates/d6f94266/validate,200,reason_code=platform_disabled identity_status=verified
+267,16:03:18,POST,/v2/account-candidates/3a8f2bb4/validate,404,detail=candidate_not_found
+268,16:03:18,POST,/v2/follows,201,result=saved_only
+269,16:03:18,POST,/v2/follows,200,result=already_following
+270,16:03:18,POST,/v2/follows,200,result=already_following
+271,16:03:18,POST,/v2/follows,200,result=already_following
+272,16:03:18,POST,/v2/follows,409,detail=operation_conflict
+273,16:03:18,POST,/v2/account-candidates/b69275ac/validate,200,reason_code=platform_disabled identity_status=verified
+274,16:03:18,POST,/v2/account-candidates/48ea0ae1/validate,200,reason_code=platform_disabled identity_status=verified
+275,16:03:18,POST,/v2/account-candidates/6e63f756/validate,200,reason_code=platform_disabled identity_status=verified
+276,16:03:18,GET,/v2/follows/3e84d73a/status,200,
+277,16:03:18,GET,/v2/follows/3e84d73a/status,404,detail=source_not_found
+278,16:03:19,POST,/v2/follows,201,result=saved_only
+279,16:03:19,POST,/v2/follows,201,result=saved_only
+280,16:03:19,POST,/v2/follows,200,result=already_following
+281,16:03:19,POST,/v2/follows,200,result=already_following
+282,16:03:19,POST,/v2/follows,409,detail=operation_conflict
+283,16:03:19,POST,/v2/account-candidates/6a946f3a/validate,200,reason_code=platform_disabled identity_status=verified
+284,16:03:20,POST,/v2/account-candidates/3a8f2bb4/validate,200,reason_code=platform_disabled identity_status=verified
+285,16:03:20,POST,/v2/account-candidates/d6f94266/validate,200,reason_code=platform_disabled identity_status=verified
+286,16:03:20,GET,/v2/follows/9a66bb8d/status,200,
+287,16:03:20,GET,/v2/follows/9a66bb8d/status,404,detail=source_not_found
+288,16:04:47,POST,/v2/accounts/search,200,external_status=invalid_platform_url count=0
+289,16:04:47,POST,/v2/accounts/search,200,external_status=wechat_reader_not_configured count=0

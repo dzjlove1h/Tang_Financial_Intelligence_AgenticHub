@@ -12,25 +12,24 @@ BACKGROUND_LIMIT = 4
 
 
 def queue_transcripts(cursor) -> bool:
-    """Queue bounded OCR and ASR work using the existing media worker."""
+    """Queue video transcription only. Previously authorized image transcripts remain readable."""
     cursor.execute(
         """INSERT INTO data.content_transcripts(object_id,model_name,input_content_version)
-           SELECT o.id, model.name, o.version FROM data.contents c
+           SELECT o.id, %s, o.version FROM data.contents c
            JOIN data.retention_policies summary ON summary.source_id=c.source_id
                 AND summary.kind='summary' AND summary.storage_allowed
            JOIN data.content_versions v ON v.content_id=c.id AND v.version=c.version AND NOT v.reading_repair
            JOIN data.retention_policies transcript ON transcript.source_id=c.source_id
                 AND transcript.kind='transcript' AND transcript.storage_allowed
            CROSS JOIN LATERAL data.summary_objects(c.id,c.version) o
-           CROSS JOIN LATERAL (SELECT CASE o.kind WHEN 'video' THEN %s ELSE %s END AS name) model
-           WHERE c.status='active' AND (transcript.retention_days IS NULL OR
+           WHERE c.status='active' AND o.kind='video' AND (transcript.retention_days IS NULL OR
                 o.created_at+make_interval(days=>transcript.retention_days)>now())
              AND (summary.retention_days IS NULL OR v.created_at+make_interval(days=>summary.retention_days)>now())
-             AND NOT EXISTS (SELECT 1 FROM data.content_transcripts t WHERE t.object_id=o.id AND t.model_name=model.name)
+             AND NOT EXISTS (SELECT 1 FROM data.content_transcripts t WHERE t.object_id=o.id AND t.model_name=%s)
            ORDER BY c.collected_at DESC,o.id
            LIMIT greatest(0, 8-(SELECT count(*) FROM data.content_transcripts
                WHERE processing_status IN ('queued','running'))) ON CONFLICT(object_id,model_name) DO NOTHING""",
-        (MODELS["video"], MODELS["image"]),
+        (MODELS["video"], MODELS["video"]),
     )
     return cursor.rowcount > 0
 

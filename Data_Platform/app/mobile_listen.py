@@ -6,22 +6,21 @@ from uuid import UUID
 from fastapi import Depends, FastAPI, Query, Response
 
 from . import contents, enrichment, mobile_feed, speech
-from .auth import Actor, CurrentActor, current_actor
+from .auth import CurrentActor, current_actor
 from .db import database
 from .http_errors import install_error_contract
 from .qwen_tts import MODEL, VOICES
 
 LISTEN_STATUS = """
     SELECT v.content_id AS id,
-           data.listen_status(v.content_id,v.version,%s,%s) AS listen,
-           nullif(btrim(data.speech_text(v.content_id,v.version,'article')),'') IS NOT NULL AS has_text
+           data.listen_status(v.content_id,v.version,%s,%s) AS listen
     FROM unnest(%s::uuid[],%s::int[]) selected(id,version)
     JOIN data.content_versions v ON (v.content_id,v.version)=(selected.id,selected.version)
 """
 
 
 def preview_status(rows: list[dict]) -> dict:
-    """Describe content that the local preview can prepare on demand."""
+    """Read current listening permissions without creating policies."""
     if not rows:
         return {}
     with database() as cursor:
@@ -35,29 +34,7 @@ def preview_status(rows: list[dict]) -> dict:
             ),
         )
         results = cursor.fetchall()
-    statuses = {}
-    for row in results:
-        listen = row["listen"]
-        if listen["fallback_reason"] and not listen["fallback_ready"]:
-            listen.update(mode="summary_fallback", preview_prepare=True)
-        elif listen["mode"] == "unavailable" and row["has_text"]:
-            listen["mode"] = "article"
-        statuses[str(row["id"])] = listen
-    return statuses
-
-
-def prepare_storage(content_id: UUID, version: int, actor: Actor, kinds: list[str]) -> None:
-    """Enable missing local processing settings for the requested source."""
-    with database() as cursor:
-        cursor.execute(
-            """INSERT INTO data.retention_policies(source_id,kind,storage_allowed,basis,changed_by)
-               SELECT c.source_id,kind,true,'本机听模式预览',%s
-               FROM data.contents c JOIN data.content_versions v ON v.content_id=c.id AND v.version=%s
-               CROSS JOIN unnest(%s::text[]) kind
-               WHERE c.id=%s AND c.status='active'
-               ON CONFLICT (source_id,kind) DO NOTHING""",
-            (actor.user_id, version, kinds, str(content_id)),
-        )
+    return {str(row["id"]): row["listen"] for row in results}
 
 
 app = FastAPI(
@@ -106,7 +83,6 @@ def preview_version(content_id: UUID, version: int, actor: CurrentActor) -> dict
 
 @app.post("/v1/contents/{content_id}/versions/{version}/listen/prepare")
 def prepare_media(content_id: UUID, version: int, actor: CurrentActor) -> dict:
-    prepare_storage(content_id, version, actor, ["audio", "summary", "transcript"])
     return preview_version(content_id, version, actor)
 
 
@@ -118,13 +94,7 @@ def preview_speech(
     actor: CurrentActor,
     response: Response,
 ) -> dict:
-    prepare_storage(content_id, version, actor, ["audio"])
     return speech.request_speech(content_id, version, request, actor, response)
-
-
-def prepare_summary_access(content_id: UUID, version: int, actor: CurrentActor) -> None:
-    """Prepare summary storage when the local user submits generation."""
-    prepare_storage(content_id, version, actor, ["summary", "transcript"])
 
 
 @app.get("/v1/speech/prompts/media-summary/{voice}", response_class=speech.FileResponse)
@@ -134,12 +104,6 @@ def preview_prompt(voice: str, encoding: speech.AudioEncoding = "native") -> Res
 
 PREFIX = "/v1/contents/{content_id}/versions/{version}"
 app.add_api_route(f"{PREFIX}/processing", enrichment.result, methods=["GET"])
-app.add_api_route(
-    f"{PREFIX}/processing",
-    enrichment.enqueue,
-    methods=["POST"],
-    dependencies=[Depends(prepare_summary_access)],
-)
 app.add_api_route(f"{PREFIX}/speech/jobs/{{job_id}}", speech.job_status, methods=["GET"])
 app.add_api_route(f"{PREFIX}/speech/jobs/{{job_id}}/stream", speech.stream_job, methods=["GET"])
 app.add_api_route(f"{PREFIX}/speech/{{asset_id}}", speech.play, methods=["GET"])

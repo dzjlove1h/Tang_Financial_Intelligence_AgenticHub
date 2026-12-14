@@ -1,0 +1,123 @@
+event,time_cst,method,route,http,result
+1,15:16:12,GET,/v2/follows,200,count=0
+2,15:16:12,PUT,/v1/collectors/x/settings,200,
+3,15:16:12,GET,/v2/account-capabilities?platform=x,200,local_session_configured=True
+4,15:16:12,GET,/v2/account-capabilities?platform=x,200,local_session_configured=False
+5,15:16:12,PUT,/v1/collectors/douyin/settings,200,
+6,15:16:12,GET,/v2/account-capabilities?platform=douyin,200,local_session_configured=True
+7,15:16:12,GET,/v2/account-capabilities?platform=douyin,200,local_session_configured=False
+8,15:19:34,POST,/v2/accounts/search,200,external_status=ok count=1
+9,15:21:05,GET,/v2/account-capabilities?platform=douyin,200,local_session_configured=False
+10,15:21:05,GET,/v2/account-capabilities?platform=x,200,local_session_configured=True
+11,15:21:05,POST,/v2/accounts/search,200,external_status=browser_lookup_pending count=0
+12,15:21:22,POST,/v2/accounts/search,200,external_status=ok count=1
+13,15:21:37,POST,/v2/account-candidates/c436a3ac/validate,200,identity_status=verified
+14,15:21:37,POST,/v2/account-candidates/c436a3ac/validate,404,detail=candidate_not_found
+15,15:21:37,POST,/v2/follows,202,job_status=queued
+16,15:21:38,POST,/v2/follows,202,job_status=queued
+17,15:21:38,POST,/v2/follows,200,job_status=queued result=already_following
+18,15:21:38,GET,/v1/sources/d27670a0/collection-jobs,200,count=1
+19,15:21:38,GET,/v2/follows/d27670a0/status,200,job_status=queued trigger=manual attempts=0 purpose=latest_one
+20,15:21:44,POST,/v2/account-candidates/24bf0757/validate,200,reason_code=manual_only identity_status=verified
+21,15:21:44,POST,/v2/account-candidates/24bf0757/validate,404,detail=candidate_not_found
+22,15:21:44,POST,/v2/follows,202,job_status=queued
+23,15:21:45,POST,/v2/follows,202,job_status=queued
+24,15:21:45,POST,/v2/follows,200,job_status=queued result=already_following
+25,15:21:45,GET,/v1/sources/608caf63/collection-jobs,200,count=1
+26,15:21:45,GET,/v2/follows/608caf63/status,200,job_status=queued trigger=manual attempts=0 purpose=latest_one
+27,15:21:59,GET,/v2/follows/d27670a0/status,200,job_status=succeeded trigger=manual attempts=1 purpose=latest_one version=1 result=stored
+28,15:21:59,GET,/v2/follows/d27670a0/contents,200,count=1
+29,15:21:59,GET,/v2/contents/1cff8c22,200,version=1 published_at=2026-12-13T15:43:00Z ready_media_count=1
+30,15:21:59,GET,/v2/contents/1cff8c22/versions/1,200,version=1 published_at=2026-12-13T15:43:00Z ready_media_count=1
+31,15:21:59,GET,/v2/contents/1cff8c22,404,detail=Content not found
+32,15:22:06,GET,/v2/follows/608caf63/status,200,job_status=failed trigger=manual attempts=1 failure_stage=discovery purpose=latest_one reason_code=no_new_visible_cards
+33,15:22:06,GET,/v2/follows/608caf63/contents,200,count=0
+34,15:22:33,GET,/v2/contents/1cff8c22/versions/1/media/69bb55bc,200,media=image/png bytes=179879 digest=35ca3b363671
+35,15:22:33,GET,/v2/contents/1cff8c22/versions/1/media/69bb55bc,404,detail=Media not found
+36,15:22:33,POST,/v1/sources/d27670a0/collection-jobs,202,trigger=manual status=queued attempts=0
+37,15:22:49,GET,/v2/follows/d27670a0/status,200,job_status=succeeded trigger=manual attempts=1 purpose=latest_one version=1 result=unchanged
+38,15:22:49,GET,/v2/follows/d27670a0/contents,200,count=1
+39,15:22:49,GET,/v2/contents/1cff8c22,200,version=1 published_at=2026-12-13T15:43:00Z ready_media_count=1
+40,15:22:49,GET,/v2/contents/1cff8c22/versions/1,200,version=1 published_at=2026-12-13T15:43:00Z ready_media_count=1
+41,15:22:49,GET,/v2/contents/1cff8c22,404,detail=Content not found
+42,15:23:16,GET,/v2/account-capabilities?platform=douyin,200,local_session_configured=False
+43,15:23:16,POST,/v2/follows/608caf63/works,202,job_status=queued purpose=specified
+44,15:23:16,GET,/v2/follows/608caf63/status,200,job_status=queued trigger=manual attempts=0 purpose=specified
+45,15:24:10,POST,/v2/accounts/search,200,external_status=not_requested count=1
+46,15:24:10,POST,/v2/follows/d27670a0/subscribe,200,result=already_following
+47,15:24:10,POST,/v2/accounts/search,200,external_status=not_requested count=1
+48,15:24:10,POST,/v2/follows/d27670a0/subscribe,200,result=already_following
+49,15:24:10,POST,/v2/account-candidates/c436a3ac/validate,200,identity_status=verified
+50,15:24:11,POST,/v2/accounts/search,200,external_status=ok count=1
+51,15:24:12,POST,/v2/account-candidates/33ccff10/validate,200,identity_status=verified
+52,15:24:12,POST,/v2/follows,200,result=already_following
+53,15:24:13,POST,/v2/accounts/search,200,external_status=not_requested count=1
+54,15:24:13,POST,/v2/follows/608caf63/subscribe,200,job_status=running result=already_following
+55,15:24:13,POST,/v2/accounts/search,200,external_status=not_requested count=1
+56,15:24:13,POST,/v2/follows/608caf63/subscribe,200,job_status=running result=already_following
+57,15:24:13,POST,/v2/account-candidates/24bf0757/validate,200,reason_code=manual_only identity_status=verified
+58,15:24:14,POST,/v2/accounts/search,200,external_status=browser_lookup_pending count=0
+59,15:24:14,POST,/v2/accounts/search,200,external_status=ok count=1
+60,15:24:14,POST,/v2/account-candidates/6d7846d4/validate,200,identity_status=verified
+61,15:24:14,POST,/v2/follows,200,result=already_following
+62,15:24:15,POST,/v2/follows,200,result=already_following
+63,15:24:15,POST,/v2/follows,200,result=already_following
+64,15:24:15,POST,/v2/follows,200,result=already_following
+65,15:24:15,POST,/v2/follows,409,detail=operation_conflict
+66,15:24:22,POST,/v2/accounts/search,200,external_status=ok count=1
+67,15:24:22,POST,/v2/account-candidates/7620e730/validate,200,reason_code=manual_only identity_status=verified
+68,15:24:22,POST,/v2/follows,200,job_status=running result=already_following
+69,15:24:23,POST,/v2/follows,200,job_status=running result=already_following
+70,15:24:23,POST,/v2/follows,200,job_status=running result=already_following
+71,15:24:23,POST,/v2/follows,200,result=already_following job_status=running
+72,15:24:23,POST,/v2/follows,409,detail=operation_conflict
+73,15:26:41,GET,/v2/follows/608caf63/status,200,job_status=succeeded trigger=manual attempts=1 purpose=specified version=1 result=stored
+74,15:26:41,GET,/v2/follows/608caf63/contents,200,count=1
+75,15:26:41,GET,/v2/contents/a23a8ebc,200,version=1 published_at=2026-03-14T11:30:00+08:00 ready_media_count=1
+76,15:26:42,GET,/v2/contents/a23a8ebc/versions/1,200,version=1 published_at=2026-03-14T11:30:00+08:00 ready_media_count=1
+77,15:26:42,GET,/v2/contents/a23a8ebc,404,detail=Content not found
+78,15:27:11,GET,/v2/contents/a23a8ebc/versions/1/media/534a6dd8,404,detail=Media not found
+79,15:27:11,GET,/v2/contents/a23a8ebc/versions/1/media/3571933a,404,detail=Media not found
+80,15:27:11,GET,/v2/contents/a23a8ebc/versions/1/media/534a6dd8,200,media=image/jpeg bytes=19747 digest=13e5cfc481f5
+81,15:27:11,GET,/v2/contents/a23a8ebc/versions/1/media/3571933a,206,media=video/mp4 bytes=2048 digest=a2bbdd64efd8
+82,15:27:15,GET,/v2/contents/a23a8ebc/versions/1/media/3571933a,200,media=video/mp4 bytes=171310421 digest=8ec86553ea14
+83,15:27:58,POST,/v2/account-candidates/33ccff10/validate,200,identity_status=verified
+84,15:27:59,POST,/v2/account-candidates/33ccff10/validate,404,detail=candidate_not_found
+85,15:27:59,POST,/v2/follows,404,detail=candidate_not_found
+86,15:27:59,POST,/v2/follows,422,
+87,15:27:59,POST,/v2/follows,410,detail=candidate_expired
+88,15:28:00,POST,/v2/follows,409,detail=identity_conflict
+89,15:28:01,POST,/v2/follows,409,detail=identity_conflict
+90,15:28:01,POST,/v2/follows,409,detail=identity_conflict
+91,15:28:02,POST,/v2/follows,200,result=already_following
+92,15:28:03,POST,/v2/follows,200,result=already_following
+93,15:28:04,POST,/v2/follows,201,result=saved_only
+94,15:28:04,POST,/v2/accounts/search,200,external_status=not_requested count=2
+95,15:28:06,POST,/v2/account-candidates/7620e730/validate,200,reason_code=manual_only identity_status=verified
+96,15:28:06,POST,/v2/account-candidates/7620e730/validate,404,detail=candidate_not_found
+97,15:28:06,POST,/v2/follows,404,detail=candidate_not_found
+98,15:28:06,POST,/v2/follows,422,
+99,15:28:07,POST,/v2/follows,410,detail=candidate_expired
+100,15:28:08,POST,/v2/follows,409,detail=identity_conflict
+101,15:28:08,POST,/v2/follows,409,detail=identity_conflict
+102,15:28:09,POST,/v2/follows,409,detail=identity_conflict
+103,15:28:10,POST,/v2/follows,200,result=already_following
+104,15:28:11,POST,/v2/follows,200,result=already_following
+105,15:28:13,POST,/v2/follows,201,result=saved_only
+106,15:28:13,POST,/v2/accounts/search,200,external_status=not_requested count=2
+107,15:29:16,POST,/v2/account-candidates/b358939e/validate,404,detail=candidate_not_found
+108,15:29:16,POST,/v2/account-candidates/b358939e/validate,200,identity_status=verified
+109,15:29:16,POST,/v2/follows,201,result=saved_only
+110,15:29:17,POST,/v2/follows,200,result=already_following
+111,15:29:17,POST,/v2/follows,200,result=already_following
+112,15:29:17,POST,/v2/follows/80fa3b3c/unsubscribe,200,
+113,15:29:17,GET,/v2/follows/d27670a0/status,200,job_status=succeeded trigger=manual attempts=1 purpose=latest_one version=1 result=unchanged
+114,15:29:17,GET,/v2/follows/d27670a0/contents,200,count=1
+115,15:29:18,POST,/v2/account-candidates/e3bf377c/validate,404,detail=candidate_not_found
+116,15:29:18,POST,/v2/account-candidates/e3bf377c/validate,200,reason_code=manual_only identity_status=verified
+117,15:29:18,POST,/v2/follows,201,result=saved_only
+118,15:29:18,POST,/v2/follows,200,result=already_following
+119,15:29:18,POST,/v2/follows,200,result=already_following
+120,15:29:19,POST,/v2/follows/9962d784/unsubscribe,200,
+121,15:29:19,GET,/v2/follows/608caf63/status,200,job_status=succeeded trigger=manual attempts=1 purpose=specified version=1 result=stored
+122,15:29:19,GET,/v2/follows/608caf63/contents,200,count=1

@@ -4,6 +4,18 @@
 
 从[表关系图、数据字典和迁移顺序](003-表结构与数据字典.md)查找设计。运行中的实际结构由 [SQL 迁移](migrations/) 决定，按文件名前缀递增，执行后的文件保留原校验和。
 
+[013 关注身份与订阅设计](013-关注身份与订阅设计.md) 说明账号去重、多人订阅、首采事务和权限边界。037、038 已在隔离库验证，[首轮证据](../docs/013-新增关注首轮实施.md)记录实测范围。
+
+[020 多模态证据与摘要数据设计](020-多模态证据与摘要数据设计.md) 区分 B 阶段已实现的 7 张证据表与后续模型、发布、费用设计。[A、B 当前流程](../docs/020-版本摘要与本地证据流程.svg)和[完整目标](../docs/020-多模态摘要处理流程.svg)分开维护。034–036 已在隔离库验证，实际部署前核对运行库迁移号。
+
+021 已部署 [个人知识 ER 图与约束](knowledge/README.md) 和 [七表字段索引](knowledge/表字段索引.md)。独立迁移 [001_private_reading.sql](knowledge/migrations/001_private_reading.sql) 依赖中台 033，单独登记并通过 `./scripts/export-schema.ps1 -Knowledge -Check` 校验。
+
+023 已部署独立的 [002_community.sql](knowledge/migrations/002_community.sql)。[公开讨论 ER 图与约束](knowledge/023-企业讨论数据字典.md) · [社区字段索引](knowledge/社区表字段索引.md) · [部署与回退](../docs/023-观点广场实施手册.md#部署与回退)。使用 `./scripts/export-schema.ps1 -Community -Check` 单独校验。编号与下方中台迁移独立。
+
+024 追加 [003_activity.sql](knowledge/migrations/003_activity.sql)，为知识与社区各增加三张表。[ER 图和权限](knowledge/024-互动与阅读数据字典.md) · [私人知识十表索引](knowledge/表字段索引.md) · [社区字段索引](knowledge/社区表字段索引.md) · [部署与回退](../docs/024-互动与个人知识实施手册.md#部署与回退)。
+
+024 群组补充 [004_groups.sql](knowledge/migrations/004_groups.sql) · [群组 ER 图、字段与权限](knowledge/024-企业群组数据设计.md) · [部署与回退](../docs/024-企业群组实施手册.md#部署与回退)。社区共 13 张表，个人知识 10 张表。
+
 公众号入库沿用现有表。按 `platform='wechat'` 在 `data.contents` 查文章，按内容 ID 和版本关联 `data.content_versions` 与 `data.content_objects`。快照、图片和视频的 RustFS 对象键、校验与复核命令见[018 分层存储](../docs/018-分层存储验收.md)。
 
 | 版本 | 已落地的结构 | 验证与恢复 |
@@ -39,3 +51,15 @@
 | 030 | [公众号采集器配置、任务版本和逐次质量记录](migrations/030_wechat_collectors.sql) | `tests.check_collectors` 核验版本选择、重试和监测字段 |
 | 031 | [文章阅读结构与媒体角色](migrations/031_article_reading.sql) | 媒体角色、尺寸、原文引用和历史回填的摘要触发控制 |
 | 032 | [阅读补录版本的加工边界](migrations/032_reading_repair_scope.sql) | 版本保留补录标记，自动摘要、转写、预生成语音跳过补录版本 |
+| 033 | [成员会话](migrations/033_member_sessions.sql) | [身份 ER 图和字段](012-成员身份与来源归属.md) · [批次迁移与回退](../docs/012-成员登录与企业迁移.md#批次交接与回退)。保留原成员和来源主键，新增身份、审计及交接记录 |
+| 034 | [暂停自动摘要入队](migrations/034_explicit_summary_only.sql) | 020 A，新版本不自动触发推理。配套调度器停用历史扫描，已发布稿照常可读 |
+| 035 | [版本证据与本地 OCR](migrations/035_local_evidence.sql) | 020 B，清单、原始位置、解析、绑定、词框、租约、幂等与撤权 |
+| 036 | [单页变动的失效范围](migrations/036_evidence_page_invalidation.sql) | 对象变化只撤掉受影响页的绑定，保留同版本其他有效文件 |
+| 037 | [本地关注候选与幂等操作](migrations/037_local_follows.sql) | 成员隔离、首采回执、版本外键和停止标志 |
+| 038 | [微信全名查询请求](migrations/038_wechat_profile_requests.sql) | 单成员授权、限时请求与只读索引的候选关联 |
+| 039 | [独立快讯、版本事件、运行、异常与位点](migrations/039_flash_news.sql) | [015.1 ER 图及字段](015-财经快讯.md) |
+| 040 | [快讯非空页提交回执](migrations/040_flash_receipts.sql) | 同一批次重放不重复计数，见[隔离验收](../docs/026-财经快讯验收.md) |
+| 041 | [融合任务、模拟修订、引文与用量](migrations/041_fusion_preview.sql) | [D 阶段表定义](020-多模态证据与摘要数据设计.md#d-模拟修订与费用) · [隔离验收](../docs/020-融合摘要与修订验收.md) |
+| 042 | [公众号链接交接与文章别名](migrations/042_wechat_link_jobs.sql) | [异步采集与恢复](../docs/016-任务恢复.md#公众号链接异步处理)，任务断点和来源内的文章身份映射 |
+| 043 | [允许清理后的媒体删除](migrations/043_allow_media_delete.sql) | 036 的删除前触发器返回原行，保留按对象失效及级联。无新增字段，不回填历史数据 |
+| 044 | [全关注采集批次、任务归属和消费进程心跳](migrations/044_collector_batches.sql) | [按平台触发和恢复](../docs/016-任务恢复.md#全关注采集批次) · [表关系](003-表结构与数据字典.md) |

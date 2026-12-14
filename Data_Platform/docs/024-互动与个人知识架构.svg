@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1520" height="1340" viewBox="0 0 1520 1340" role="img" aria-labelledby="title desc">
+<title id="title">从阅读和互动到可撤销的个人检索</title>
+<desc id="desc">成员入口将已验证的用户会话转到知识服务。社区和私人知识在不同数据库角色下隔离。互动与通知在同一事务提交。读取时校验有效对象，管理员下架使各个入口停止返回，个人 Bot 仅可在本人授权的范围内检索。</desc>
+<defs>
+  <marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#20796d"/></marker>
+  <style>
+  text{font:20px "Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#234243}
+  .tag{font-weight:700;fill:#81dbce;letter-spacing:2px;font-size:18px}
+  .heading{font-weight:700;fill:#fffdf7;font-size:38px}
+  .sub{fill:#d8ece7;font-size:20px}
+  .name{font-size:24px;font-weight:700;fill:#173c40}
+  .part{font-size:26px;font-weight:700;fill:#173c40}
+  .key{font-size:17px;font-weight:700;fill:#127369;letter-spacing:1px}
+  .num{font-weight:700;fill:#ffffff;font-size:18px}
+  .strong{fill:#126b60;font-weight:700}
+  .warn{fill:#9b462d;font-weight:700}
+  .path{fill:none;stroke:#20796d;stroke-width:2.6;marker-end:url(#arr)}
+  </style>
+</defs>
+<rect width="1520" height="1340" fill="#f7f6f0"/>
+<rect width="1520" height="146" fill="#123e3d"/>
+<text x="48" y="36" class="tag">领宽科技　/　数据中台 × 知识与社区　/　024　第四阶段</text>
+<text x="48" y="87" class="heading">从阅读与讨论，到个人知识检索</text>
+<text x="48" y="125" class="sub">同一成员在手机和 PC 上共享真实记录。查询时重新检查权限，已撤回的内容不会通过消息、收藏或检索重新出现。</text>
+<rect x="48" y="170" width="44" height="35" rx="8" fill="#17665d"/>
+<text x="58" y="196" class="num">01</text>
+<text x="108" y="196" class="part">入口与身份边界</text>
+<text x="918" y="196" class="key">匿名预览 4173 不转发成员请求，所有写操作校验会话与 CSRF</text>
+<rect x="548" y="223" width="424" height="181" rx="16" fill="#ffffff" stroke="#d1dfd9"/>
+<text x="569" y="255" class="key">手机与 PC　·　4180</text>
+<text x="569" y="296" class="name">成员阅读站点</text>
+<text x="569" y="327" class="">阅读器、观点广场、消息与个人知识库</text>
+<text x="569" y="357" class="">同源网关按路径与方法转发</text>
+<text x="569" y="387" class="strong">不接受客户端声明的用户或组织</text>
+<rect x="1048" y="223" width="424" height="181" rx="16" fill="#e5f2eb" stroke="#d1dfd9"/>
+<text x="1069" y="255" class="key">知识与社区　·　18765</text>
+<text x="1069" y="296" class="name">成员业务服务</text>
+<text x="1069" y="327" class="">复用登录会话、文章版本与引用模块</text>
+<text x="1069" y="357" class="">分离私人读写与企业可见内容</text>
+<text x="1069" y="387" class="strong">每次请求按当前成员和组织定界</text>
+<rect x="48" y="223" width="424" height="181" rx="16" fill="#ffffff" stroke="#d1dfd9"/>
+<text x="69" y="255" class="key">数据中台　·　18761</text>
+<text x="69" y="296" class="name">身份、文章与授权</text>
+<text x="69" y="327" class="">中台 API 继续提供正文、摘要及语音</text>
+<text x="69" y="357" class="">共享 PostgreSQL 的身份及内容表</text>
+<text x="69" y="387" class="strong">采集与快讯不依赖互动服务</text>
+<path d="M541 311 L479 311" class="path"/>
+<path d="M976 311 L1040 311" class="path"/>
+<rect x="48" y="432" width="44" height="35" rx="8" fill="#17665d"/>
+<text x="58" y="458" class="num">02</text>
+<text x="108" y="458" class="part">一次用户操作如何落库</text>
+<text x="918" y="458" class="key">独立迁移 003　·　复用 001 私人知识与 002 企业讨论</text>
+<rect x="48" y="485" width="450" height="213" rx="16" fill="#e5f2eb" stroke="#d1dfd9"/>
+<text x="69" y="517" class="key">knowledge　/　kn_app</text>
+<text x="69" y="558" class="name">阅读位置与历史</text>
+<text x="69" y="589" class="">停留后登记打开，文章去重显示</text>
+<text x="69" y="619" class="">保存版本、段落、段内比例与总进度</text>
+<text x="69" y="649" class="">清空历史时保留此后新增的访问</text>
+<text x="69" y="679" class="strong">修订号冲突时由本人选择进度</text>
+<rect x="535" y="485" width="450" height="213" rx="16" fill="#ffffff" stroke="#d1dfd9"/>
+<text x="556" y="517" class="key">community　/　dp_app</text>
+<text x="556" y="558" class="name">互动与通知</text>
+<text x="556" y="589" class="">点赞、收藏按成员和目标去重</text>
+<text x="556" y="619" class="">评论、回复、引用和点赞触发通知</text>
+<text x="556" y="649" class="">同事务写入，不向自己发通知</text>
+<text x="556" y="679" class="strong">收藏私密，通知仅接收人可读</text>
+<rect x="1022" y="485" width="450" height="213" rx="16" fill="#fcf0df" stroke="#d1dfd9"/>
+<text x="1043" y="517" class="key">community　/　管理员</text>
+<text x="1043" y="558" class="name">举报与审核</text>
+<text x="1043" y="589" class="">普通成员提交原因，同一目标去重</text>
+<text x="1043" y="619" class="">管理员核对内容，驳回或确认下架</text>
+<text x="1043" y="649" class="">保留处理人、依据、时间及操作审计</text>
+<text x="1043" y="679" class="warn">下架会清除正文与附件，不能恢复</text>
+<rect x="48" y="727" width="44" height="35" rx="8" fill="#17665d"/>
+<text x="58" y="753" class="num">03</text>
+<text x="108" y="753" class="part">撤回或失权后的读取链路</text>
+<text x="918" y="753" class="key">引用已失效时保留独立观点，源帖撤回则关闭整个帖内讨论</text>
+<rect x="48" y="780" width="325" height="180" rx="16" fill="#ffffff" stroke="#d1dfd9"/>
+<text x="69" y="812" class="key">A　·　输入</text>
+<text x="69" y="853" class="name">按身份取候选</text>
+<text x="69" y="884" class="">只查本人记录或本企业讨论</text>
+<text x="69" y="914" class="">禁止指定他人身份</text>
+<text x="69" y="944" class="strong">不复制引用快照</text>
+<rect x="415" y="780" width="325" height="180" rx="16" fill="#ffffff" stroke="#d1dfd9"/>
+<text x="436" y="812" class="key">B　·　核验</text>
+<text x="436" y="853" class="name">检查讨论和文章</text>
+<text x="436" y="884" class="">校验帖子、评论和讨论根</text>
+<text x="436" y="914" class="">原文评论还需文章阅读权</text>
+<text x="436" y="944" class="strong">撤权后不提供跳转</text>
+<rect x="782" y="780" width="325" height="180" rx="16" fill="#e5f2eb" stroke="#d1dfd9"/>
+<text x="803" y="812" class="key">C　·　过滤</text>
+<text x="803" y="853" class="name">重新检查授权</text>
+<text x="803" y="884" class="">失效对象不进搜索和热榜</text>
+<text x="803" y="914" class="">不返回已失效的引文</text>
+<text x="803" y="944" class="strong">不计入可见未读数</text>
+<rect x="1149" y="780" width="323" height="180" rx="16" fill="#ffffff" stroke="#d1dfd9"/>
+<text x="1170" y="812" class="key">D　·　展示</text>
+<text x="1170" y="853" class="name">手机与桌面同步</text>
+<text x="1170" y="884" class="">消息、点赞、收藏与详情</text>
+<text x="1170" y="914" class="">回到前台或重新查询更新</text>
+<text x="1170" y="944" class="strong">批量已读只处理已见消息</text>
+<path d="M377 870 L409 870" class="path"/>
+<path d="M744 870 L776 870" class="path"/>
+<path d="M1111 870 L1143 870" class="path"/>
+<rect x="48" y="989" width="44" height="35" rx="8" fill="#17665d"/>
+<text x="58" y="1015" class="num">04</text>
+<text x="108" y="1015" class="part">个人 Bot 只读接口</text>
+<text x="918" y="1015" class="key">本人选择授权范围，网页授权 24 小时，可随时撤销</text>
+<rect x="48" y="1042" width="424" height="181" rx="16" fill="#ffffff" stroke="#d1dfd9"/>
+<text x="69" y="1074" class="key">本人登录　/　默认关闭</text>
+<text x="69" y="1115" class="name">选择允许检索的数据</text>
+<text x="69" y="1146" class="">文章收藏、笔记、划线、阅读历史</text>
+<text x="69" y="1176" class="">点赞、收藏的讨论、本人发布和评论</text>
+<text x="69" y="1206" class="warn">没有独立后台凭据或代他人查询</text>
+<rect x="548" y="1042" width="424" height="181" rx="16" fill="#e5f2eb" stroke="#d1dfd9"/>
+<text x="569" y="1074" class="key">知识服务　/　逐次复核</text>
+<text x="569" y="1115" class="name">检查会话、范围和到期时间</text>
+<text x="569" y="1146" class="">单次请求仅选一种资源</text>
+<text x="569" y="1176" class="">沿用本人列表与现有可见性过滤</text>
+<text x="569" y="1206" class="strong">撤销与检索按同一成员串行</text>
+<rect x="1048" y="1042" width="424" height="181" rx="16" fill="#ffffff" stroke="#d1dfd9"/>
+<text x="1069" y="1074" class="key">响应与审计　/　只读</text>
+<text x="1069" y="1115" class="name">最小片段与回跳标识</text>
+<text x="1069" y="1146" class="">每页检查 30 条候选，支持游标</text>
+<text x="1069" y="1176" class="">记录范围、动作与命中条数</text>
+<text x="1069" y="1206" class="strong">审计不写关键词、笔记或引文</text>
+<path d="M476 1133 L540 1133" class="path"/>
+<path d="M976 1133 L1040 1133" class="path"/>
+<rect x="48" y="1250" width="1424" height="62" rx="12" fill="#123e3d"/><text x="73" y="1288" class="sub">企业内部使用　·　未接外部模型或社交平台　·　来源引用许可维持管理员逐项开通　·　历史与进度可分别清理</text>
+</svg>

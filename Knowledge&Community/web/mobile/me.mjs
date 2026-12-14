@@ -1,4 +1,4 @@
-// 我的：账号与权限本版暂缓。先放访客占位，以及当前已可用的阅读偏好（主题、正文字号）。
+// 登录入口使用真实成员资料，独立开发预览保留访客入口。
 import { button, el } from "./ui.mjs";
 
 export function createMe(root) {
@@ -22,7 +22,13 @@ export function createMe(root) {
     const theme = root$.dataset.theme === "dark" ? "dark" : "light";
     const size = root$.dataset.readingSize ?? "1";
     root.replaceChildren(
-      el("div", "me-card", el("span", "avatar", "访"), el("div", null, el("b", null, "访客"), el("small", null, "登录与账号功能暂未开放，可直接浏览全部内容"))),
+      globalThis.tangMember
+        ? el("div", "me-card", el("span", "avatar", Array.from(tangMember.nickname)[0]),
+          el("div", null, el("b", null, tangMember.nickname), el("small", null, tangMember.role === "admin" ? "企业管理员" : "普通成员")),
+          button(null, "成员中心", () => location.assign("/ui/account.html")))
+        : el("div", "me-card", el("span", "avatar", "访"), el("div", null, el("b", null, "访客"), el("small", null, "本机开发预览 · 未使用个人账号"))),
+      globalThis.community?.myEntry(),
+      globalThis.privateReader?.libraryEntry(),
       el("section", "me-group", el("h3", null, "阅读偏好"),
         row("主题", seg([["light", "浅色"], ["dark", "暗灰"]], theme, (value) => document.dispatchEvent(new CustomEvent("theme-change", { detail: value })))),
         row("正文字号", seg([["0", "小"], ["1", "标准"], ["2", "大"]], size, (value) => {
@@ -30,9 +36,9 @@ export function createMe(root) {
           localStorage.setItem("lingkuan.mobile.reading-size.v2", value);
         }))),
       el("section", "me-group", el("h3", null, "即将开放"),
-        row("我的收藏", el("em", null, "敬请期待")),
+        !globalThis.privateReader && row("我的收藏", el("em", null, "敬请期待")),
         row("收听记录", el("em", null, "敬请期待")),
-        row("评论与发表", el("em", null, "敬请期待"))),
+        !globalThis.community && row("评论与发表", el("em", null, "敬请期待"))),
       el("p", "me-note", "领宽科技 · 信息广场"),
     );
   }

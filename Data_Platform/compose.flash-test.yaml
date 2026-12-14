@@ -1,0 +1,43 @@
+x-common: &common
+  image: ${FLASH_TEST_IMAGE:?run scripts/check-flash.ps1}
+  environment: &env
+    DP_ENV: local
+    PGHOST: db
+    PGDATABASE: platform
+    PGUSER: dp_app
+    PGPASSWORD: ${APP_DB_PASSWORD}
+    IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD}
+    DP_FLASH_ORG_ID: ${DP_FLASH_ORG_ID}
+    OBJECT_ENDPOINT: http://objects:9000
+    OBJECT_ACCESS_KEY: local-test
+    OBJECT_SECRET_KEY: ${OBJECT_SECRET}
+  volumes:
+    - ./app:/srv/app:ro
+    - ./database/migrations:/srv/database/migrations:ro
+    - ./scripts:/srv/scripts:ro
+    - ./tests:/srv/tests:ro
+services:
+  db:
+    image: postgres:16.16-bookworm
+    environment:
+      POSTGRES_DB: platform
+      POSTGRES_PASSWORD: ${DB_ADMIN_PASSWORD}
+    ports: ["127.0.0.1:${PGPORT}:5432"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h","127.0.0.1","-U","postgres","-d","platform"]
+      interval: 2s
+      timeout: 3s
+      retries: 25
+    tmpfs: [/var/lib/postgresql/data]
+  migrate:
+    <<: *common
+    command: ["python","-m","app.migrate"]
+    environment:
+      <<: *env
+      PGUSER: postgres
+      PGPASSWORD: ${DB_ADMIN_PASSWORD}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+  api:
+    <<: *common
+    command: ["python","-m","uvicorn","app.main:app","--workers","2","--host","0.0.0.0","--port","8000","--no-access-log"]
+    ports: ["127.0.0.1:${FLASH_API_PORT}:8000"]

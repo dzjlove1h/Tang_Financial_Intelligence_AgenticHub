@@ -179,7 +179,9 @@ export function createContentsClient({ onUnauthorized, timeoutMs = 8000, retryDe
       if (!article || article.id !== id) throw new ApiError(200, { kind: "invalid_response" });
       return {
         ...metadata(article),
-        paragraphs: Array.isArray(article.paragraphs)
+          paragraphIds: Array.isArray(article.paragraphs)
+            ? article.paragraphs.filter((p) => text(p?.text).trim()).map((p) => text(p.id)) : [],
+          paragraphs: Array.isArray(article.paragraphs)
           ? article.paragraphs.map((paragraph) => text(paragraph?.text)).filter((value) => value.trim())
           : [],
         sourceUrl: originalUrl(article.source_url),

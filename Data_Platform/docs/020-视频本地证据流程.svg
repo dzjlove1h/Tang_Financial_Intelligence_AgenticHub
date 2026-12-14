@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 950" width="1200" height="950" role="img" aria-labelledby="heading desc">
+<title id="heading">020 C · 本地视频证据</title><desc id="desc">显式选择单个版本后，探测本地文件，按时间对齐音轨、字幕与画面，保存可单独恢复的证据。已验收 6 项。</desc>
+<defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="#427676"/></marker></defs>
+<style>text{font-family:"Microsoft YaHei",sans-serif;text-anchor:middle;fill:#123b43;font-size:18px}.title{font-size:23px;font-weight:700}.sub{font-size:16px;fill:#3d6068}.white{fill:white}</style>
+<rect width="1200" height="950" fill="#f6faf9"/><rect width="1200" height="93" fill="#103e46"/>
+<text class="title white" x="244" y="55">020  /  C　视频证据与时间轴</text>
+<text class="white" x="948" y="54">深色为已验收模块　·　6 / 6</text>
+<rect x="197" y="115" width="806" height="58" rx="13" stroke="#a6bdc2" fill="white"/>
+<text x="600" y="151">手动指定来源、文章与版本　·　仅使用已授权的本地对象　·　外链不下载</text>
+<path d="M600 173V200" fill="none" stroke-width="2.4" stroke="#427676" marker-end="url(#arrow)"/>
+<path d="M600 320V353H212V390" fill="none" stroke-width="2.4" stroke="#427676" marker-end="url(#arrow)"/>
+<path d="M600 353V390" fill="none" stroke-width="2.4" stroke="#427676" marker-end="url(#arrow)"/>
+<path d="M600 353H988V390" fill="none" stroke-width="2.4" stroke="#427676" marker-end="url(#arrow)"/>
+<path d="M600 510V553" fill="none" stroke-width="2.4" stroke="#427676" marker-end="url(#arrow)"/>
+<path d="M212 510V577H364" fill="none" stroke-width="2.4" stroke="#427676" marker-end="url(#arrow)"/>
+<path d="M988 510V577H836" fill="none" stroke-width="2.4" stroke="#427676" marker-end="url(#arrow)"/>
+<path d="M600 673V711" fill="none" stroke-width="2.4" stroke="#427676" marker-end="url(#arrow)"/>
+<path d="M764 451H824" fill="none" stroke-width="2.4" stroke="#427676" marker-end="url(#arrow)"/>
+<g transform="translate(600 200)"><rect x="-320" width="640" height="120" rx="13" stroke="#16766a" stroke-width="2" fill="#daf1e9"/>
+<text class="title" y="35">C1　本地探轨</text><text y="69">校验本地文件与哈希</text><text y="98" class="sub">轨道 / 语言 / 时间基 / 旋转</text></g>
+<g transform="translate(212 390)"><rect x="-164" width="328" height="120" rx="13" stroke="#16766a" stroke-width="2" fill="#daf1e9"/>
+<text class="title" y="35">C2　音轨与分段识别</text><text y="69">静音检测 · 独立 ASR</text><text y="98" class="sub">段级时间 · 失败留缺口</text></g>
+<g transform="translate(600 390)"><rect x="-164" width="328" height="120" rx="13" stroke="#16766a" stroke-width="2" fill="#daf1e9"/>
+<text class="title" y="35">C3　全片时间窗采样</text><text y="69">场景变化 · 尾段覆盖</text><text y="98" class="sub">30 秒一窗 · 缺帧可追溯</text></g>
+<g transform="translate(988 390)"><rect x="-164" width="328" height="120" rx="13" stroke="#16766a" stroke-width="2" fill="#daf1e9"/>
+<text class="title" y="35">C4　字幕与历史画面</text><text y="69">读取字幕轨 · 复用旧结果</text><text y="98" class="sub">无历史结果时标记画面缺口</text></g>
+<g transform="translate(600 553)"><rect x="-235" width="470" height="120" rx="13" stroke="#16766a" stroke-width="2" fill="#daf1e9"/>
+<text class="title" y="35">C5　时间轴合并</text><text y="69">重复证据合并 · 保留冲突</text><text y="98" class="sub">时间点和来源可追溯 · 不纠正数值</text></g>
+<g transform="translate(600 711)"><rect x="-320" width="640" height="120" rx="13" stroke="#16766a" stroke-width="2" fill="#daf1e9"/>
+<text class="title" y="35">C6　授权、缓存与恢复</text><text y="69">按来源绑定 · 分片续跑 · 授权复核</text><text y="98" class="sub">保留有效结果 · 撤权失效 · 覆盖统计</text></g>
+<rect x="48" y="856" width="1104" height="68" rx="12" fill="#fff1db"/>
+<text x="600" y="897">仅准备本地证据　·　不发布摘要　·　不调用云端　·　缺口与未核实数字显式保留</text>
+</svg>

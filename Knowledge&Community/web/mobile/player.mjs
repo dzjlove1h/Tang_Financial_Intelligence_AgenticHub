@@ -1,11 +1,11 @@
 // 听：从文章里点「听」触发。完整播放器是底部抽屉，收起后变成常驻迷你播放条。
 // 原文：中台语音接口（text_source=article）流式朗读。
-// AI 摘要：先现场生成摘要并显示在播放器里，生成完再现场转成语音（/bridge/tts/stream）。
+// AI 摘要和原文共用中台版本朗读、任务与音频资产接口。
 // 两种来源都走 audio-engine.mjs，支持保持音调的倍速。
 import { createAudioEngine } from "./audio-engine.mjs";
 import { listenApi } from "./data.mjs";
-import { spokenSummary, summaryRun } from "./summary-live.mjs";
-import { failedView, renderSections, waitingView } from "./summary-view.mjs";
+import { summaryRun } from "./summary-live.mjs";
+import { failedView, materialLine, renderSections, waitingView } from "./summary-view.mjs";
 import { button, contentItem, displayTitle, el, errorText, icon, platformBadge, platforms, sheet, toast } from "./ui.mjs";
 
 const clock = (value) => {
@@ -219,8 +219,8 @@ export function createPlayer({ dialog, mini, queue, onChange, onOpenArticle, onB
     startPlayback();
   }
 
-  async function speakArticle(target, signal, interruptJobId) {
-    let submitted = await listenApi.submit(target, { source: "article", format: "with_intro", voice, interruptJobId }, signal);
+  async function speakVersion(target, signal, interruptJobId, summaryHash) {
+    let submitted = await listenApi.submit(target, { source: summaryHash ? "summary" : "article", format: "with_intro", voice, interruptJobId, summaryHash }, signal);
     if (submitted.playback_url) return loadAsset(target, submitted.playback_url, signal);
     jobId = submitted.job_id;
     const result = await streamInto(await listenApi.stream(target, jobId, signal), signal);
@@ -241,40 +241,24 @@ export function createPlayer({ dialog, mini, queue, onChange, onOpenArticle, onB
     if (result === "partial") engine.complete();
   }
 
-  async function speakText(textIn, signal, interrupt) {
-    const response = await fetch("/bridge/tts/stream", {
-      method: "POST", signal, headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
-      body: JSON.stringify({ text: textIn, voice, interrupt }),
-    });
-    if (!response.ok || !response.body) throw Object.assign(new Error("tts"), { status: response.status });
-    const result = await streamInto(response.body, signal);
-    if (result === "partial") engine.complete();
-    if (result === "empty") throw Object.assign(new Error("tts empty"), { status: 503 });
-  }
-
-  // 摘要模式：等摘要生成完（播放器里同步显示），再转成语音。
-  function summarizeThenSpeak(target, signal) {
+  async function speakSummary(target, signal, interruptJobId) {
     phase = "summarizing";
     message = "";
     unsubscribe?.();
     const run = summaryRun(target);
     summaryState = run;
-    unsubscribe = run.subscribe((state) => {
-      if (signal.aborted) return;
-      summaryState = state;
-      if (state.status === "running") { if (phase === "summarizing") { renderPanel(); miniStatus.textContent = "正在生成 AI 摘要"; } return; }
-      unsubscribe?.();
-      unsubscribe = null;
-      if (state.status !== "done") return fail(state.error || "摘要没有生成成功");
-      phase = "preparing";
-      message = "正在转成语音";
-      render();
-      // 摘要朗读是“现在就听”的请求：打断本机仍在合成的旧任务，避免排在一篇长文后面。
-      speakText(spokenSummary(target, state.text), signal, true).catch((error) => {
-        if (!signal.aborted) fail(error.status === 503 ? "语音服务暂不可用，请稍后重试" : "语音合成失败，请重试");
-      });
-    });
+    unsubscribe = run.subscribe(() => { if (!signal.aborted) renderPanel(); });
+    signal.addEventListener("abort", () => run.cancel(), { once: true });
     render();
+    await run.done;
+    signal.throwIfAborted();
+    unsubscribe?.();
+    unsubscribe = null;
+    if (run.status !== "done") return fail(run.error || "暂无可读摘要");
+    phase = "preparing";
+    message = "正在准备摘要语音";
+    render();
+    await speakVersion(target, signal, interruptJobId, run.meta.summary_sha256);
   }
 
   async function begin({ interruptJobId, interrupt = false } = {}) {
@@ -286,25 +270,27 @@ export function createPlayer({ dialog, mini, queue, onChange, onOpenArticle, onB
       await loadCatalog();
       if (signal.aborted || target !== item) return;
       if (!voice) return fail("暂无可用音色");
-      if (mode === "summary") return summarizeThenSpeak(target, signal);
-      // 没有可读正文（只有视频或图片）时，原文朗读改为先生成摘要再朗读。
+      if (mode === "summary") return await speakSummary(target, signal, interruptJobId);
+      // 没有可读正文（只有视频或图片）时，原文朗读改为朗读已有摘要。
       if (typeof target.bodyText === "string" && !target.bodyText.trim()) {
-        toast("这篇没有可朗读的正文，改为先生成 AI 摘要再朗读");
+        toast("这篇没有可朗读的正文，改为读取已发布的 AI 摘要");
         mode = "summary";
-        return summarizeThenSpeak(target, signal);
+        return await speakSummary(target, signal, interruptJobId);
       }
       phase = "preparing";
       message = "正在生成语音";
       render();
-      await speakArticle(target, signal, interruptJobId);
+      await speakVersion(target, signal, interruptJobId);
     } catch (error) {
       if (signal.aborted || target !== item) return;
       if ([404, 409].includes(error.status) && mode === "article") {
-        toast("这篇没有可朗读的正文，改为先生成 AI 摘要再朗读");
+        toast("这篇没有可朗读的正文，改为读取已发布的 AI 摘要");
         mode = "summary";
         cancelSpeech();
         return void begin();
       }
+      if (mode === "summary" && error.status === 409) return fail("摘要已更新，请重新读取");
+      if (mode === "summary" && error.status === 404) return fail("此版本暂不可朗读");
       fail(error.status === 499 ? "语音生成已打断，可重新朗读" : error.kind === "timeout" ? "网络超时，请重试" : "语音准备失败，请重试");
     }
   }
@@ -375,7 +361,7 @@ export function createPlayer({ dialog, mini, queue, onChange, onOpenArticle, onB
 
   // ── 渲染 ──
   function statusInfo() {
-    if (phase === "summarizing") return { text: "正在生成 AI 摘要", sub: "生成完成后自动朗读", busy: true };
+    if (phase === "summarizing") return { text: "正在读取 AI 摘要", sub: "读取完成后朗读", busy: true };
     if (phase === "preparing") return { text: message || "正在准备语音", sub: "首段语音到了就开始播放", busy: true };
     if (phase === "buffering") return { text: "正在继续合成", sub: "马上接着播放", busy: true };
     if (phase === "failed") return { text: message || "语音准备失败", sub: "点播放键重试", error: true };
@@ -392,6 +378,7 @@ export function createPlayer({ dialog, mini, queue, onChange, onOpenArticle, onB
     if (!run.text && run.status === "failed") { panel.replaceChildren(failedView(run.error)); return; }
     const follow = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 60;
     panel.replaceChildren(...renderSections(run.text, run.status === "running"));
+    if (run.material?.legacy) panel.append(materialLine(run.material));
     if (follow && run.status === "running") panel.scrollTop = panel.scrollHeight;
   }
 

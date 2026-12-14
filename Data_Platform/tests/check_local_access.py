@@ -47,7 +47,19 @@ class LocalAccessTests(unittest.TestCase):
             install_local_access(api)
             self.assertNotIn(current_actor, api.dependency_overrides)
         org, user = str(uuid4()), str(uuid4())
-        with patch.dict(os.environ, {"DP_LOCAL_DEV_MEMBER": f"{org}/{user}"}):
+        with patch.dict(
+            os.environ, {"DP_LOCAL_DEV_MEMBER": f"{org}/{user}", "DP_ENV": "production"}
+        ):
+            with self.assertRaises(RuntimeError):
+                install_local_access(api)
+        with patch.dict(
+            os.environ,
+            {
+                "DP_LOCAL_DEV_MEMBER": f"{org}/{user}",
+                "DP_ENV": "local",
+                "DP_LOCAL_DEV_ENABLED": "1",
+            },
+        ):
             install_local_access(api)
         actor = api.dependency_overrides[current_actor]
         with patch("app.local_access.database") as db:
@@ -55,6 +67,10 @@ class LocalAccessTests(unittest.TestCase):
             cursor.fetchone.return_value = {"org_id": org, "user_id": user, "role": "member"}
             self.assertEqual(actor(request(), None).role, "member")
             self.assertEqual(cursor.execute.call_args.args[1], (org, user))
+            for key in ("x-session-required", "x-session-id", "x-csrf-token"):
+                with self.assertRaises(HTTPException) as denied:
+                    actor(request(**{key: "1"}), None)
+                self.assertEqual(denied.exception.status_code, 401)
             cursor.fetchone.return_value = None
             with self.assertRaises(HTTPException):
                 actor(request(), None)

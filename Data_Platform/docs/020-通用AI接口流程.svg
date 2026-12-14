@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1010" width="1200" height="1010" role="img" aria-labelledby="title desc">
+<title id="title">通用 AI 文本接口与版本摘要的调用边界</title>
+<desc id="desc">4 家供应商共 12 个手动文本模型。模型目录只读本地配置。每次文本对话按模型 ID 和材料授权选择单一供应商，失败即返回。兼容接口与已发布版本不随默认模型切换。</desc>
+<defs><marker id="ar" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0 7 3.5 0 7Z" fill="#35766f"/></marker><marker id="ochre" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0 7 3.5 0 7Z" fill="#8d6c44"/></marker></defs>
+<style>text{font-family:"Microsoft YaHei","Noto Sans CJK SC",sans-serif}.n{text-anchor:middle;font-size:20px;font-weight:700}.s{text-anchor:middle;font-size:16px;fill:#35545b}</style>
+<rect width="1200" height="1010" fill="#f5f9f8"/><rect width="1200" height="106" fill="#11383e"/>
+<text x="36" y="47" fill="#fff" font-size="30" font-weight="700">通用 AI 文本接口</text>
+<text x="36" y="82" fill="#e5f1f1" font-size="17">同一套调用参数 · 单次只选一个模型 · 鉴权和权限检查由中台完成</text>
+<text x="1164" y="47" fill="#a2e7db" font-size="18" text-anchor="end">020  /  2026-12-14</text>
+<text x="36" y="143" text-anchor="start" font-weight="700" font-size="18" fill="#1b6365">01　模型目录　·　仅查询本地配置</text>
+<rect x="36" y="162" width="338" height="82" rx="12" fill="#ffffff" stroke="#b7cdcf" stroke-width="1.6"/><text x="205" y="199" fill="#123e43" class="n">GET /v1/ai/models</text><text x="205" y="227" class="s">校验中台身份</text>
+<rect x="431" y="162" width="338" height="82" rx="12" fill="#ffffff" stroke="#b7cdcf" stroke-width="1.6"/><text x="600" y="199" fill="#123e43" class="n">服务端配置</text><text x="600" y="227" class="s">按开关、地址与凭据筛选</text>
+<rect x="826" y="162" width="338" height="82" rx="12" fill="#ffffff" stroke="#b7cdcf" stroke-width="1.6"/><text x="995" y="199" fill="#123e43" class="n">可选模型和默认 ID</text><text x="995" y="227" class="s">不返回密钥，不请求上游</text>
+<path d="M374 203 H429" fill="none" stroke="#35766f" stroke-width="2.5" marker-end="url(#ar)"/><path d="M769 203 H824" fill="none" stroke="#35766f" stroke-width="2.5" marker-end="url(#ar)"/>
+<text x="36" y="290" text-anchor="start" font-weight="700" font-size="18" fill="#1b6365">02　手动对话　·　每次仅选 1 个模型，虚线渠道须有通用导出许可</text>
+<rect x="36" y="308" width="356" height="90" rx="12" fill="#ffffff" stroke="#b7cdcf" stroke-width="1.6"/><text x="214" y="349" fill="#123e43" class="n">POST /v1/ai/chat/completions</text><text x="214" y="377" class="s">平台模型 ID、文本与文章版本</text>
+<rect x="447" y="308" width="308" height="90" rx="12" fill="#ffffff" stroke="#b7cdcf" stroke-width="1.6"/><text x="601" y="349" fill="#123e43" class="n">解析模型与校验参数</text><text x="601" y="377" class="s">未选模型时只用指定默认值</text>
+<rect x="810" y="308" width="354" height="90" rx="12" fill="#ffffff" stroke="#b7cdcf" stroke-width="1.6"/><text x="987" y="349" fill="#123e43" class="n">核对原文权限和成员限额</text><text x="987" y="377" class="s">鉴权、版本、可见性、正文和摘要</text>
+<path d="M392 353 H445" fill="none" stroke="#35766f" stroke-width="2.5" marker-end="url(#ar)"/><path d="M755 353 H808" fill="none" stroke="#35766f" stroke-width="2.5" marker-end="url(#ar)"/>
+<path d="M987 398 V428 M171 428 H1029" fill="none" stroke="#35766f" stroke-width="2.5"/>
+<path d="M171 428 V455" fill="none" stroke="#35766f" stroke-width="2.5" marker-end="url(#ar)"/>
+<rect x="36" y="457" width="270" height="137" rx="12" fill="#e5f5ef" stroke="#84bfb3" stroke-width="1.6"/>
+<text x="171" y="486" fill="#123e43" class="n">DeepSeek · 2</text>
+<text x="171" y="511" class="s">deepseek-flash</text>
+<text x="171" y="534" class="s">deepseek-v4-pro</text>
+<path d="M457 428 V455" fill="none" stroke="#8d6c44" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#ochre)"/>
+<rect x="322" y="457" width="270" height="137" rx="12" fill="#fff4e3" stroke="#d3a769" stroke-width="1.6"/>
+<text x="457" y="486" fill="#824514" class="n">智谱 GLM · 4</text>
+<text x="457" y="511" class="s">glm-5.3-flash</text>
+<text x="457" y="534" class="s">glm-5.3-flashx</text>
+<text x="457" y="557" class="s">glm-5.3-flashx-legal</text>
+<text x="457" y="580" class="s">glm-5.4</text>
+<path d="M743 428 V455" fill="none" stroke="#8d6c44" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#ochre)"/>
+<rect x="608" y="457" width="270" height="137" rx="12" fill="#fff4e3" stroke="#d3a769" stroke-width="1.6"/>
+<text x="743" y="486" fill="#824514" class="n">月之暗面 Kimi · 3</text>
+<text x="743" y="511" class="s">kimi-k3.1-pro</text>
+<text x="743" y="534" class="s">kimi-k3.1-pro-highspeed</text>
+<text x="743" y="557" class="s">kimi-k3</text>
+<path d="M1029 428 V455" fill="none" stroke="#8d6c44" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#ochre)"/>
+<rect x="894" y="457" width="270" height="137" rx="12" fill="#fff4e3" stroke="#d3a769" stroke-width="1.6"/>
+<text x="1029" y="486" fill="#824514" class="n">稀宇 MiniMax · 3</text>
+<text x="1029" y="511" class="s">minimax-m4</text>
+<text x="1029" y="534" class="s">minimax-m3.1-flash</text>
+<text x="1029" y="557" class="s">minimax-m3</text>
+<path d="M171 594 V612 H1029 V594 M457 594 V612 M743 594 V612" fill="none" stroke="#35766f" stroke-width="2.5"/>
+<path d="M600 612 V629" fill="none" stroke="#35766f" stroke-width="2.5" marker-end="url(#ar)"/>
+<rect x="199" y="631" width="802" height="85" rx="12" fill="#e5f5ef" stroke="#84bfb3" stroke-width="1.6"/><text x="600" y="669.5" fill="#123e43" class="n">统一回复或直接返回错误</text><text x="600" y="697.5" class="s">平台模型 ID、供应商、回答、可选用量  ·  不重试、不改投其他供应商</text>
+<text x="36" y="762" text-anchor="start" font-weight="700" font-size="18" fill="#1b6365">03　现有调用路径　·　保持原业务约定</text>
+<rect x="36" y="782" width="354" height="90" rx="12" fill="#ffffff" stroke="#b7cdcf" stroke-width="1.6"/><text x="213" y="823" fill="#123e43" class="n">旧 /v1/deepseek/*</text><text x="213" y="851" class="s">原模型范围、请求和响应格式</text>
+<rect x="423" y="782" width="354" height="90" rx="12" fill="#ffffff" stroke="#b7cdcf" stroke-width="1.6"/><text x="600" y="823" fill="#123e43" class="n">文章版本摘要任务</text><text x="600" y="851" class="s">自动入队关闭，执行器已暂停</text>
+<rect x="810" y="782" width="354" height="90" rx="12" fill="#ffffff" stroke="#b7cdcf" stroke-width="1.6"/><text x="987" y="823" fill="#123e43" class="n">阅读端与 Qwen 朗读</text><text x="987" y="851" class="s">只读或校验指定版本的已发布稿</text>
+<rect x="36" y="908" width="1128" height="70" rx="11" fill="#e3eded"/>
+<text x="600" y="936" class="s">已登记 4 家供应商共 12 个手动模型。默认 DeepSeek Flash，自动模型调用暂停。</text>
+<text x="600" y="961" class="s">DeepSeek 可用专用许可或通用导出许可。已核验本地目录与模拟路由，真实推理待授权。</text>
+</svg>

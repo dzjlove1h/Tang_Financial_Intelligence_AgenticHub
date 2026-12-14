@@ -2,5 +2,7 @@
 services:
   api:
     environment:
+      DP_ENV: local
+      DP_LOCAL_DEV_ENABLED: "1"
       DP_LOCAL_DEV_MEMBER: ${DP_LOCAL_DEV_MEMBER:?set organization UUID/member UUID}
       DP_LOCAL_DEV_GATEWAY: ${DP_LOCAL_DEV_GATEWAY:-}

@@ -67,63 +67,94 @@ class QuoteRequest(BaseModel):
 @router.post("/sources/{source_id}/contents/{content_id}/references")
 def prepare(source_id: UUID, content_id: UUID, request: QuoteRequest, actor: CurrentActor) -> dict:
     with database() as cursor:
-        visible_source(cursor, actor, source_id)
-        cursor.execute(
-            """SELECT p.* FROM data.quote_permissions p JOIN data.source_contents l ON l.source_id=p.source_id
-                       WHERE p.source_id=%s AND l.content_id=%s FOR SHARE OF p""",
-            (str(source_id), str(content_id)),
-        )
-        policy = cursor.fetchone()
-        if not policy:
-            raise HTTPException(403, "No permission to quote this source")
-        doc = read(content_id, actor, request.version)
-        snapshot = {
-            "content_id": str(content_id),
-            "version": request.version,
-            "title": doc["title"],
-            "author": doc["author_name"],
-            "source_url": doc["source_url"],
-        }
-        if request.reference_type == "article":
-            if not policy["allow_article"]:
-                raise HTTPException(403, "Article citation is unavailable")
-        else:
-            text = next(
-                (p["text"] for p in doc["paragraphs"] if p["id"] == request.paragraph_id), None
-            )
-            if text is None or request.end > len(text):
+        snapshot, _ = authorized_snapshot(cursor, actor, source_id, content_id, request)
+        return issue_reference(cursor, actor, source_id, content_id, request, snapshot)
+
+
+def authorized_snapshot(
+    cursor, actor, source_id, content_id, request: QuoteRequest, *, parts=None
+) -> tuple[dict, dict]:
+    """Verify source, policy, version and offsets. Multi-paragraph callers supply canonical V2 parts."""
+    visible_source(cursor, actor, source_id)
+    cursor.execute(
+        """SELECT p.* FROM data.quote_permissions p JOIN data.source_contents l ON l.source_id=p.source_id
+                   WHERE p.source_id=%s AND l.content_id=%s FOR SHARE OF p""",
+        (str(source_id), str(content_id)),
+    )
+    policy = cursor.fetchone()
+    if not policy:
+        raise HTTPException(403, "No permission to quote this source")
+    doc = read(content_id, actor, request.version)
+    snapshot = {
+        "content_id": str(content_id),
+        "version": request.version,
+        "title": doc["title"],
+        "author": doc["author_name"],
+        "source_url": doc["source_url"],
+    }
+    if request.reference_type == "article":
+        if not policy["allow_article"]:
+            raise HTTPException(403, "Article citation is unavailable")
+    elif parts:
+        lines = {p["id"]: p["text"] for p in doc["paragraphs"]}
+        for part in parts:
+            text = lines.get(part["paragraph_id"])
+            if not text or text[part["start"] : part["end"]] != part["selected_text"]:
                 raise HTTPException(422, "Selection outside the content version")
-            if request.end - request.start > policy["max_excerpt"]:
-                raise HTTPException(403, "Selection exceeds the permitted excerpt")
-            snapshot.update(
-                quoted_text=text[request.start : request.end],
-                paragraph_id=request.paragraph_id,
-                start=request.start,
-                end=request.end,
-            )
-        cursor.execute(
-            """INSERT INTO data.reference_grants(source_id,issued_by,content_id,version,operation_id,
-                       reference_type,paragraph_id,start_offset,end_offset,snapshot)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                       ON CONFLICT(issued_by,operation_id) DO UPDATE SET operation_id=excluded.operation_id
-                       RETURNING id,snapshot,source_id,revoked_at""",
-            (
-                str(source_id),
-                actor.user_id,
-                str(content_id),
-                request.version,
-                str(request.operation_id),
-                request.reference_type,
-                request.paragraph_id,
-                request.start,
-                request.end,
-                Json(snapshot),
-            ),
+        excerpt = "\n".join(p["selected_text"] for p in parts)
+        if len(excerpt) > policy["max_excerpt"]:
+            raise HTTPException(403, "Selection exceeds the permitted excerpt")
+        snapshot.update(
+            quoted_text=excerpt,
+            segments=[{k: p[k] for k in ("paragraph_id", "start", "end")} for p in parts],
         )
-        row = cursor.fetchone()
-        if row["revoked_at"] or row["snapshot"] != snapshot or row["source_id"] != str(source_id):
-            raise HTTPException(409, "Reference operation was withdrawn or already used")
-        return {"reference_id": row["id"], "snapshot": snapshot}
+    else:
+        text = next((p["text"] for p in doc["paragraphs"] if p["id"] == request.paragraph_id), None)
+        if text is None or request.end > len(text):
+            raise HTTPException(422, "Selection outside the content version")
+        if request.end - request.start > policy["max_excerpt"]:
+            raise HTTPException(403, "Selection exceeds the permitted excerpt")
+        snapshot.update(
+            quoted_text=text[request.start : request.end],
+            paragraph_id=request.paragraph_id,
+            start=request.start,
+            end=request.end,
+        )
+    return snapshot, policy
+
+
+def issue_reference(
+    cursor, actor, source_id, content_id, request: QuoteRequest, snapshot: dict
+) -> dict:
+    """Save a server-authorized snapshot inside the caller's transaction or raise 409."""
+    cursor.execute(
+        """INSERT INTO data.reference_grants(source_id,issued_by,content_id,version,operation_id,
+                   reference_type,paragraph_id,start_offset,end_offset,snapshot)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                   ON CONFLICT(issued_by,operation_id) DO UPDATE SET operation_id=excluded.operation_id
+                   RETURNING id,snapshot,source_id,revoked_at""",
+        (
+            str(source_id),
+            actor.user_id,
+            str(content_id),
+            request.version,
+            str(request.operation_id),
+            request.reference_type,
+            request.paragraph_id,
+            request.start,
+            request.end,
+            Json(snapshot),
+        ),
+    )
+    row = cursor.fetchone()
+    if row["revoked_at"] or row["snapshot"] != snapshot or row["source_id"] != str(source_id):
+        raise HTTPException(409, "Reference operation was withdrawn or already used")
+    return {"reference_id": row["id"], "snapshot": snapshot}
+
+
+AVAILABLE_SQL = """g.revoked_at IS NULL AND c.status='active' AND
+                       (g.reference_type='article' OR (v.body_erased_at IS NULL AND
+                        data.body_visible(c.source_id,c.id,g.version)))"""
 
 
 @router.get("/references/{reference_id}/status")
@@ -131,9 +162,7 @@ def status(reference_id: UUID, actor: CurrentActor) -> dict:
     # A reference identifier can travel inside Community. This endpoint exposes no source text.
     with database() as cursor:
         cursor.execute(
-            """SELECT g.revoked_at IS NULL AND c.status='active' AND
-                       (g.reference_type='article' OR (v.body_erased_at IS NULL AND
-                        data.body_visible(c.source_id,c.id,g.version))) AS available
+            f"""SELECT {AVAILABLE_SQL} AS available
                        FROM data.reference_grants g JOIN data.sources s ON s.id=g.source_id
                        JOIN data.contents c ON c.id=g.content_id JOIN data.content_versions v ON v.content_id=c.id
                        AND v.version=g.version WHERE g.id=%s AND s.org_id=%s""",
@@ -159,12 +188,17 @@ def purge_expired_references() -> bool:
 @router.delete("/references/{reference_id}")
 def withdraw(reference_id: UUID, actor: CurrentActor) -> dict:
     with database() as cursor:
-        cursor.execute(
-            """UPDATE data.reference_grants g SET revoked_at=coalesce(revoked_at,now()),snapshot='{}'::jsonb
-                       FROM data.sources s WHERE g.source_id=s.id AND s.org_id=%s AND g.id=%s AND
-                       (g.issued_by=%s OR (s.scope='organization' AND %s='admin')) RETURNING g.id""",
-            (actor.org_id, str(reference_id), actor.user_id, actor.role),
-        )
-        if not cursor.fetchone():
-            raise HTTPException(404, "Reference not found")
+        revoke_reference(cursor, actor, reference_id)
     return {"available": False}
+
+
+def revoke_reference(cursor, actor, reference_id) -> None:
+    """Erase a grant in the publishing transaction or raise 404 when inaccessible."""
+    cursor.execute(
+        """UPDATE data.reference_grants g SET revoked_at=coalesce(revoked_at,now()),snapshot='{}'::jsonb
+                   FROM data.sources s WHERE g.source_id=s.id AND s.org_id=%s AND g.id=%s AND
+                   (g.issued_by=%s OR (s.scope='organization' AND %s='admin')) RETURNING g.id""",
+        (actor.org_id, str(reference_id), actor.user_id, actor.role),
+    )
+    if not cursor.fetchone():
+        raise HTTPException(404, "Reference not found")

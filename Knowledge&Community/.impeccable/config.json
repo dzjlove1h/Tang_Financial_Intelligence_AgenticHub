@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          "design-preview/pc/**"
+        ],
+        "createdAt": "2026-12-14T00:54:32.788Z",
+        "reason": "沿用手机端 web/mobile/app.css 的既有暖纸主题 --paper:#fbf9f5，用户明确要求 PC 端与手机端是同一个产品"
+      }
+    ]
+  }
+}

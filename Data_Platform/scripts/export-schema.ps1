@@ -1,5 +1,5 @@
 #requires -Version 7.4
-param([switch]$Check)
+param([switch]$Check, [switch]$Knowledge, [switch]$Community)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $target = Join-Path $root 'database/表字段索引.md'
@@ -8,7 +8,8 @@ SELECT json_agg(t ORDER BY schema_name,table_name) FROM (
     SELECT n.nspname AS schema_name, c.relname AS table_name,
            (SELECT json_agg(json_build_object(
                'name', a.attname, 'type', format_type(a.atttypid,a.atttypmod),
-               'required', a.attnotnull, 'default_value', pg_get_expr(d.adbin,d.adrelid)
+               'required', a.attnotnull, 'default_value', pg_get_expr(d.adbin,d.adrelid),
+               'stored', a.attgenerated = 's'
            ) ORDER BY a.attnum)
               FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
              WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped) AS columns,
@@ -20,9 +21,18 @@ SELECT json_agg(t ORDER BY schema_name,table_name) FROM (
                  SELECT 1 FROM pg_constraint k WHERE k.conindid=i.indexrelid)
            ) AS indexes
     FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-    WHERE c.relkind='r' AND n.nspname IN ('data','dp_meta','identity')
+    WHERE c.relkind='r' AND n.nspname IN ('data','dp_meta','identity','audit')
 ) t;
 '@
+if ($Community -and $Knowledge) { throw 'Choose one schema' }
+if ($Community) {
+    $target = Join-Path $root 'database/knowledge/社区表字段索引.md'
+    $query = $query.Replace("('data','dp_meta','identity','audit')", "('community')")
+}
+if ($Knowledge) {
+    $target = Join-Path $root 'database/knowledge/表字段索引.md'
+    $query = $query.Replace("('data','dp_meta','identity','audit')", "('knowledge')")
+}
 Push-Location $root
 try {
     $raw = $query | docker compose exec -T db psql -XAtq -v ON_ERROR_STOP=1 -U postgres -d platform
@@ -40,7 +50,11 @@ try {
         $lines.Add('| --- | --- | --- | --- |')
         foreach ($col in $t.columns) {
             $required = if ($col.required) {'是'} else {'否'}
-            $default = if ($null -eq $col.default_value) {'—'} else {$col.default_value.Replace('|','\|')}
+            $default = if ($null -eq $col.default_value) {'—'} else {
+                # pg_get_expr formats CASE across lines. Keep each Markdown row intact.
+                $expr = $col.default_value.Trim().Replace('|','\|') -replace '\r?\n[ \t]*',' '
+                if ($col.stored) { "GENERATED ALWAYS AS ($expr) STORED" } else { $expr }
+            }
             $lines.Add("| $($col.name) | $($col.type) | $required | $default |")
         }
         foreach ($entry in @($t.constraints) + @($t.indexes)) {

@@ -42,6 +42,7 @@ function mapItem(raw) {
     author: text(raw.author_name),
     ...timeOf(raw),
     preview: text(raw.body_preview),
+    ...(raw.analysis_preview?.origin === "simulation" && {analysisPreview:raw.analysis_preview}),
     sourceUrl: originalUrl(raw.source_url) || "",
     ...factsOf(raw),
     canReference: raw.can_reference === true,
@@ -76,7 +77,7 @@ function fromV2(raw) {
 
 // 旧部署没有 /v2 时，把 v1 详情转成同一结构：配图位置未知，按 grouped 放在文末。
 function fromV1(article) {
-  const blocks = article.paragraphs.map((paragraph, index) => ({ type: "paragraph", id: `p${index + 1}`, style: "body", text: paragraph, marks: [] }));
+  const blocks = article.paragraphs.map((paragraph, index) => ({ type: "paragraph", id: article.paragraphIds?.[index] || (globalThis.privateReader ? "" : `p${index + 1}`), style: "body", text: paragraph, marks: [] }));
   for (const url of article.images) blocks.push({ type: "image", availability: "ready", url, mediaId: "", role: "image" });
   if (article.hasUnavailableImages) blocks.push({ type: "image", availability: "pending", url: null, mediaId: "", role: "image" });
   if (/douyin\.com\/video\//.test(article.sourceUrl || "")) blocks.unshift({ type: "video", availability: "reference_only", url: null, mediaId: "", role: "player" });
@@ -103,5 +104,5 @@ export async function readArticle(id, { version, signal } = {}) {
   return fromV1(await client.article(id, { signal, version }));
 }
 
-// AI 摘要不存储、不读取：点击时现场生成（summary-live.mjs），不再调用 /processing。
+// 列表只提供授权标记。打开抽屉后重新读取该版本的正式摘要或模拟修订。
 export { ApiError };

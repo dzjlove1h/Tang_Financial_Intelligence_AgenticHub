@@ -75,6 +75,7 @@ def ingest(account: DouyinSource, works: list[dict]) -> dict[str, dict]:
         if not source:
             return {}
         ids = []
+        changed = set()
         for w in works:
             item = ManualInput(
                 platform="douyin",
@@ -105,6 +106,7 @@ def ingest(account: DouyinSource, works: list[dict]) -> dict[str, dict]:
                 if prior:
                     attempt = uuid5(NAMESPACE_URL, f"{attempt}/{prior['version']}")
                 import_manual(cur, item, attempt)
+                changed.add(w["post_id"])
             ids.append(str(attempt))
         if not ids:
             return {}
@@ -125,7 +127,10 @@ def ingest(account: DouyinSource, works: list[dict]) -> dict[str, dict]:
                WHERE c.platform='douyin' AND c.source_id=%s AND c.status='active' AND v.input_id=ANY(%s::uuid[])""",
             (source["id"], ids),
         )
-        return {r["external_content_id"]: r for r in cur.fetchall()}
+        return {
+            r["external_content_id"]: dict(r, changed=r["external_content_id"] in changed)
+            for r in cur.fetchall()
+        }
 
 
 def archive_work(work: dict, content: dict) -> dict:
@@ -156,6 +161,7 @@ def archive_work(work: dict, content: dict) -> dict:
         slots[role] += 1
     return {
         "post_id": work["post_id"],
+        "changed": content.get("changed"),
         "content_id": content["id"],
         "source_id": content["source_id"],
         "version": content["version"],

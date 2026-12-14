@@ -1,0 +1,31 @@
+#subscriptions{border-top:3px solid #28342e;padding:18px 0 24px}
+#subscriptions p{margin:4px 0 10px;overflow-wrap:anywhere}
+#subscriptions nav,#networks,.follow-actions,.query-line{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+#subscriptions nav{gap:16px}
+#subscriptions nav button{border:none;border-radius:0;border-bottom:2px solid transparent;padding:3px 0;background:transparent;color:#49554d;font-size:15px}
+#subscriptions nav [aria-pressed=true]{border-color:var(--accent);color:var(--accent);font-weight:bold}
+#subscriptions button:disabled{cursor:not-allowed}
+#networks button{background:transparent;color:var(--ink);border-color:var(--line);padding:6px 16px;font-size:15px}
+#networks [aria-pressed=true]{background:#28342e;color:white;border-color:#28342e}
+#discover:not([hidden]){display:grid;gap:9px;margin-top:16px}
+.query-line input{flex:1;min-width:0}
+#follow-message{color:var(--accent);font-size:14px}
+#follow-message:not(:empty){margin:12px 0}
+.follow-row{display:grid;grid-template-columns:46px minmax(0,1fr) auto;gap:14px;align-items:center;padding:14px 0;border-top:1px solid var(--line)}
+.follow-avatar{display:grid;place-items:center;width:46px;height:46px;border-radius:50%;object-fit:cover;background:#e3e6de;color:#28342e;font:21px SimSun,serif}
+#subscriptions .follow-row p{margin:2px 0}
+#subscriptions a{color:var(--accent);text-underline-offset:3px}
+#follow-panel{margin-top:12px;background:#eeeee6;border-left:3px solid #42594d;padding:15px 18px;overflow-wrap:anywhere}
+#follow-panel h3{margin:0 0 4px}
+#follow-panel .follow-actions{margin-top:10px;font-size:14px;align-items:end}
+#follow-panel input[type=number]{width:84px}
+#follow-panel .follow-body{white-space:pre-wrap;max-height:24rem;overflow:auto;padding:10px 0}
+@media(max-width:560px){
+ #networks{gap:5px}#networks button{flex:auto;padding:7px 5px;font-size:14px}
+ .follow-row{grid-template-columns:38px minmax(0,1fr);gap:8px}
+ .follow-avatar{width:38px;height:38px}
+ .follow-row button{grid-column:2;justify-self:start}
+ #subscriptions .bar{gap:6px}
+ #discover{grid-template-columns:minmax(0,1fr)}
+ #follow-panel{padding:12px}
+}

@@ -61,6 +61,17 @@ def media_urls(values: list) -> list[str]:
     )
 
 
+def publication_time(value: object) -> str | None:
+    """Return an explicit Unix publication time in UTC. Reject absent or invalid values."""
+    if type(value) is not int:
+        return None
+    if 1_000_000_000_000 <= value < 10_000_000_000_000:
+        value = value / 1000
+    if not 1_000_000_000 <= value < 10_000_000_000:
+        return None
+    return datetime.fromtimestamp(value, UTC).isoformat(timespec="milliseconds")
+
+
 def note_observation(note: dict, note_id: str) -> dict:
     """Read detail text and media references from an already matched note."""
     images = [image.get("urlDefault") or image.get("url") for image in note.get("imageList") or []]
@@ -71,6 +82,7 @@ def note_observation(note: dict, note_id: str) -> dict:
         "source_url": f"{ORIGIN}/explore/{note_id}",
         "title": note.get("title") or "",
         "body_text": note.get("desc") or "",
+        "published_at": publication_time(note.get("time")),
         "images": media_urls(images),
         "videos": media_urls(videos),
         "has_video_player": bool(video) or note.get("type") == "video",
@@ -140,6 +152,28 @@ def profile_notes(page: dict) -> dict[str, str]:
     return notes
 
 
+def latest_note(page: dict, author: str) -> str:
+    """Rank profile notes by publication, never by pin or cached order. Raise ValueError if uncertain."""
+    times = {}
+    for batch in (page.get("user") or {}).get("notes") or []:
+        for row in batch if isinstance(batch, list) else [batch]:
+            if not isinstance(row, dict):
+                continue
+            card = row.get("noteCard") or {}
+            key = row.get("id") or row.get("noteId") or card.get("noteId") or card.get("id")
+            if not isinstance(key, str) or not re.fullmatch(NATIVE_ID, key):
+                continue
+            if (card.get("user") or {}).get("userId", author) != author:
+                raise ValueError("author_mismatch")
+            stamp = publication_time(card.get("time") or row.get("time"))
+            if not stamp or times.get(key, stamp) != stamp:
+                raise ValueError("latest_unconfirmed")
+            times[key] = stamp
+    if not times or list(times.values()).count(max(times.values())) != 1:
+        raise ValueError("latest_unconfirmed")
+    return max(times, key=times.get)
+
+
 def checked_page(url: str, cookie: str) -> tuple[dict, dict]:
     """Return decoded data and public status without exposing request credentials."""
     page, status = request_page(url, cookie)
@@ -160,7 +194,7 @@ def fetch_note(url: str, author: str, cookie: str) -> tuple[dict, dict | None]:
     note = (detail.get(note_id) or {}).get("note")
     if not note:
         return result, None
-    if (note.get("user") or {}).get("userId") != author:
+    if note.get("noteId", note_id) != note_id or (note.get("user") or {}).get("userId") != author:
         return {**result, "state": "author_mismatch"}, None
     observation = note_observation(note, note_id)
     result = {

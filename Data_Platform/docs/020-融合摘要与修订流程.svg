@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1020" viewBox="0 0 1200 1020" role="img" aria-labelledby="title desc">
+<title id="title">020 D · 融合摘要与修订执行流程</title>
+<desc id="desc">按实际执行顺序展示已验收的四个子阶段。左侧从手动估算、提交、抽取到预览，右侧列出缺口、缓存、失败和撤权的处理。</desc>
+<defs><marker id="ar" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="#277267"/></marker></defs>
+<style>text{font-family:"Microsoft YaHei","PingFang SC",sans-serif;text-anchor:middle;font-size:19px;fill:#163f46}.heading{font-size:24px;font-weight:700}.white{fill:#fff}.small{font-size:17px;fill:#385862}.side{font-size:20px;font-weight:650;fill:#875516}.label{font-size:17px;fill:#116859;font-weight:700}</style>
+<rect width="1200" height="1020" fill="#f4f8f8"/><rect width="1200" height="100" fill="#123e44"/>
+<text class="heading white" x="248" y="60">020 D　多模态融合摘要与修订</text>
+<text class="white" x="956" y="59">隔离增量验收　4 / 4　·　模拟上游</text>
+<rect x="50" y="127" width="1100" height="66" rx="13" fill="#fff" stroke="#9fbdc0"/>
+<text class="heading" x="600" y="169">指定来源、文章与版本　·　核验成员身份、白名单和留存权限</text>
+<path d="M395 193V224" stroke="#277267" stroke-width="2.5" marker-end="url(#ar)"/>
+<g>
+<rect x="50" y="227" width="690" height="131" rx="12" fill="#dff3ec" stroke="#68ac9f"/>
+<text x="116" y="265" class="label">D1</text><text x="395" y="266" class="heading">只读估算与版本材料</text>
+<text x="395" y="304">原始段落　·　图片页码与 OCR 框　·　语音、字幕和画面时间码</text><text x="395" y="335" class="small">保留原始位置和缺口，长文分段覆盖到末段</text>
+<path d="M740 292H793" stroke="#277267" stroke-width="2.5" stroke-dasharray="5 4" marker-end="url(#ar)"/>
+<rect x="798" y="227" width="352" height="131" rx="12" fill="#fffaf0" stroke="#ddc698"/>
+<text x="974" y="266" class="side">证据不足</text>
+<text x="974" y="304" class="small">无实质材料时停止</text><text x="974" y="335" class="small">缺页仅在允许部分覆盖时继续</text>
+</g>
+<path d="M395 358V389" stroke="#277267" stroke-width="2.5" marker-end="url(#ar)"/>
+<g>
+<rect x="50" y="392" width="690" height="131" rx="12" fill="#dff3ec" stroke="#68ac9f"/>
+<text x="116" y="430" class="label">D4 + D3</text><text x="395" y="431" class="heading">手动提交与预算预留</text>
+<text x="395" y="469">核对动作、计划哈希、操作 ID　→　共享相同任务</text><text x="395" y="500" class="small">按组织、来源和文章预留模拟额度，取得执行租约</text>
+<path d="M740 457H793" stroke="#277267" stroke-width="2.5" stroke-dasharray="5 4" marker-end="url(#ar)"/>
+<rect x="798" y="392" width="352" height="131" rx="12" fill="#fffaf0" stroke="#ddc698"/>
+<text x="974" y="431" class="side">命中已有成果</text>
+<text x="974" y="469" class="small">生成请求直接返回已授权修订</text><text x="974" y="500" class="small">同计划刷新只重做综合</text>
+</g>
+<path d="M395 523V554" stroke="#277267" stroke-width="2.5" marker-end="url(#ar)"/>
+<g>
+<rect x="50" y="557" width="690" height="131" rx="12" fill="#dff3ec" stroke="#68ac9f"/>
+<text x="116" y="595" class="label">D2</text><text x="395" y="596" class="heading">分段抽取与核验</text>
+<text x="395" y="634">原句校验　→　图文和音画去重　→　六类主张</text><text x="395" y="665" class="small">冲突保留双方出处，模糊数字置空。只综合合法主张</text>
+<path d="M740 622H793" stroke="#277267" stroke-width="2.5" stroke-dasharray="5 4" marker-end="url(#ar)"/>
+<rect x="798" y="557" width="352" height="131" rx="12" fill="#fffaf0" stroke="#ddc698"/>
+<text x="974" y="596" class="side">模拟请求失败</text>
+<text x="974" y="634" class="small">限流退避，只续跑未完成步骤</text><text x="974" y="665" class="small">发送结果未知时保留额度待核</text>
+</g>
+<path d="M395 688V719" stroke="#277267" stroke-width="2.5" marker-end="url(#ar)"/>
+<g>
+<rect x="50" y="722" width="690" height="131" rx="12" fill="#dff3ec" stroke="#68ac9f"/>
+<text x="116" y="760" class="label">D3 + D4</text><text x="395" y="761" class="heading">保存预览与查询引用</text>
+<text x="395" y="799">重验授权、租约、代次和结算状态　→　事务更新预览</text><text x="395" y="830" class="small">查询摘要与覆盖情况　→　按修订和主张回查原始证据</text>
+<path d="M740 787H793" stroke="#277267" stroke-width="2.5" stroke-dasharray="5 4" marker-end="url(#ar)"/>
+<rect x="798" y="722" width="352" height="131" rx="12" fill="#fffaf0" stroke="#ddc698"/>
+<text x="974" y="761" class="side">发布保护</text>
+<text x="974" y="799" class="small">刷新失败保留仍有权查看的旧稿</text><text x="974" y="830" class="small">撤权后隐藏并清理关联结果</text>
+</g>
+<path d="M395 853V884" stroke="#277267" stroke-width="2.5" marker-end="url(#ar)"/>
+<rect x="50" y="887" width="1100" height="96" rx="12" fill="#e1ebf3"/>
+<text x="600" y="928" class="heading">模拟修订单独存放，不进入正式阅读或语音</text>
+<text x="600" y="962" class="small">外部调用为零　·　只处理手动提交的版本　·　不扫描历史文章　·　不触发自动补齐</text>
+</svg>

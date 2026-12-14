@@ -1,3 +1,4 @@
+ARG API_BASE=codec
 FROM python:3.12-slim-bookworm AS dependencies
 WORKDIR /build
 COPY requirements.txt .
@@ -16,11 +17,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends espeak-ng flac 
     && rm -rf /var/lib/apt/lists/*
 COPY --from=dependencies /install /usr/local
 
-FROM runtime AS media
+FROM runtime AS codec
 RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
     && apt-get -o Acquire::Retries=3 update \
-    && apt-get -o Acquire::Retries=3 install -y --no-install-recommends tesseract-ocr tesseract-ocr-chi-sim \
+    && apt-get -o Acquire::Retries=3 install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/*
+
+FROM codec AS media
 RUN pip install --no-cache-dir vosk==0.3.45 imageio-ffmpeg==0.6.0 \
     && python -c "import os,imageio_ffmpeg; os.symlink(imageio_ffmpeg.get_ffmpeg_exe(), '/usr/local/bin/ffmpeg')"
 RUN --mount=type=secret,id=platform_ca \
@@ -34,8 +37,14 @@ COPY app/ app/
 USER 65534:65534
 CMD ["python","-m","app.media"]
 
-FROM runtime AS api
+# Optional offline build on this workstation. Copy only the two static executables.
+FROM runtime AS codec_local
+COPY --from=tang-data-platform-media:020c-test /usr/local/lib/python3.12/site-packages/imageio_ffmpeg/binaries/ffmpeg-linux-x86_64-v7.0.2 /usr/local/bin/ffmpeg
+COPY --from=tang-data-platform-media:020c-test /usr/local/bin/ffprobe /usr/local/bin/ffprobe
+
+FROM ${API_BASE} AS api
 COPY app/ app/
+COPY scripts/x_direct.py scripts/x_public_io.py scripts/probe_xiaohongshu_http.py scripts/wechat_locator.py scripts/
 COPY tools/WeixinMp-Python-Collector-Verify-Windows-x64/WeixinMp-Windows-x64/WeixinMpVerify.py tools/WeixinMp-Python-Collector-Verify-Windows-x64/WeixinMp-Windows-x64/
 COPY database/migrations/ database/migrations/
 USER 65534:65534

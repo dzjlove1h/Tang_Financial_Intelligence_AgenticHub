@@ -54,6 +54,27 @@ def parse(html):
 
 
 class LatestXTests(unittest.TestCase):
+    def test_browser_evidence_never_overrides_author_or_public_latest(self):
+        with (
+            patch.object(worker, "database") as db,
+            patch.object(worker, "profile", return_value=Profile("alice", "123", "Alice", KEY)),
+            patch.object(worker, "sync_profile") as bind,
+            patch.object(worker, "needs_intake", return_value=False),
+            patch.object(worker, "detail") as detail,
+        ):
+            source = {"handle": "alice", "external_account_id": "123"}
+            db.return_value.__enter__.return_value.fetchone.return_value = source
+            result = worker.collect_source(uuid4(), Path("."), visible_latest=OLDER)
+            self.assertEqual(result["errors"][0]["reason"], "x_latest_mismatch")
+            source["external_account_id"] = "456"
+            result = worker.collect_source(uuid4(), Path("."), visible_latest=KEY)
+            self.assertEqual(result["errors"][0]["reason"], "x_account_id_changed")
+            bind.assert_not_called()
+            source["external_account_id"] = "123"
+            result = worker.collect_source(uuid4(), Path("."), visible_latest=KEY)
+            self.assertEqual(result["state"], "unchanged")
+            detail.assert_not_called()
+
     def test_main_body_nested_quote_and_escaped_content(self):
         body = 'price $12 "hello" \n media:[] { example }'
         row = parse(page("[{" + PHOTO + "}]", body))

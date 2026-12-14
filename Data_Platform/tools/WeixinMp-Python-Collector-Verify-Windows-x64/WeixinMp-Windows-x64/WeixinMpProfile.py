@@ -6,6 +6,7 @@ import os
 import re
 import struct
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -176,9 +177,15 @@ def _database():
     return paths[0]
 
 
-def read_profiles(accounts: set[str]) -> dict[str, dict]:
-    """Get exact followed names from the current local index. Raise ProfileError on failure."""
+def read_profiles(
+    accounts: set[str],
+    *,
+    by_user_name: bool = False,
+    article_key: Callable[[str], str | None] | None = None,
+) -> dict[str, dict]:
+    """Match exact nicknames, native IDs or fresh lead keys. Raise ProfileError on failure."""
     result = {}
+    field = "UserName" if by_user_name else "NickName"
     try:
         db = _database()
         rows = _rows(db)
@@ -187,10 +194,14 @@ def read_profiles(accounts: set[str]) -> dict[str, dict]:
                 continue
             try:
                 item = _profile(db, rows, key)
-                name = item["AccountInfo"]["NickName"]
-            except (OSError, ValueError, KeyError, TypeError, IndexError):
+                name = (
+                    article_key(article_head(item).url)
+                    if article_key
+                    else item["AccountInfo"][field]
+                )
+            except (OSError, ValueError, KeyError, TypeError, IndexError, ProfileError):
                 continue
-            if name in accounts:
+            if isinstance(name, str) and name in accounts:
                 result[name] = {} if name in result else item
     except (OSError, ValueError, KeyError, IndexError, struct.error) as exc:
         raise ProfileError("weixinmp_profile_cache_unavailable") from exc

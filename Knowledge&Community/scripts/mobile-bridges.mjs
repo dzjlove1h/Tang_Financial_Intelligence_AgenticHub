@@ -1,17 +1,12 @@
-// 本机预览的两个桥接接口（只接受本机连接，含经本机隧道转发的手机预览），替代中台尚未提供的「现场摘要」「现场转语音」：
-// 注意：经隧道公开时，拿到隧道地址的人都能触发 DeepSeek 调用并计入中台账户用量。
-//   POST /bridge/summary/stream  {content_id}             → NDJSON：stage / material / delta / done / error
-//   POST /bridge/tts/stream      {text, voice, interrupt} → 透传本机 Qwen3-TTS 的 NDJSON 音频流
-// 摘要不读取、不存储中台的版本摘要。模型调用走中台 POST /v1/deepseek/chat/completions，
-// DeepSeek 密钥只在中台；每次调用都计入中台 DeepSeek 账户用量。
+// 版本摘要只读取中台已发布结果。独立语音预览不参与摘要朗读。
+import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { MODEL_OPTIONS, SYSTEM_PROMPT, TEMPLATE_ID, buildUserPrompt } from "../web/mobile/summary-prompt.mjs";
 
 const VOICES = new Set(["Vivian", "Serena", "Uncle_Fu", "Dylan"]);
-const PLATFORM_ERRORS = { 401: "platform_auth_required", 402: "insufficient_balance", 422: "model_failed", 429: "rate_limited", 504: "model_timeout" };
-const timeFormat = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", year: "numeric", month: "long",
-  day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const UUID = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
+const ERRORS = { 401: "platform_auth_required", 403: "content_unavailable",
+  404: "content_unavailable", 429: "rate_limited" };
 
 function fail(response, status, code) {
   if (response.headersSent) return response.destroy();
@@ -37,128 +32,54 @@ async function readJson(request, limit) {
   throw Object.assign(new Error("bad json"), { status: 400, code: "invalid_json" });
 }
 
-const pause = (ms, signal) => new Promise((resolve) => {
-  const timer = setTimeout(resolve, ms);
-  signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
-});
-
-// 中台接口同步返回整段结果：按行、按字逐段推送（约 120 字/秒），小节标题整行给出。
-async function typeOut(text, send, signal, { step = 3, delay = 25 } = {}) {
-  for (const line of text.replace(/\r\n/g, "\n").split(/(?<=\n)/)) {
-    if (signal.aborted) return;
-    if (/^##\s/.test(line)) {
-      send({ type: "delta", text: line });
-      await pause(delay * 2, signal);
-      continue;
-    }
-    for (let index = 0; index < line.length && !signal.aborted; index += step) {
-      send({ type: "delta", text: line.slice(index, index + step) });
-      await pause(delay, signal);
-    }
-  }
-}
-
-/**
- * @param {object} options
- * @param {(path: string, signal: AbortSignal) => Promise<Response>} options.readContent 读取文章详情（沿用预览的鉴权和上游）
- * @param {string} options.deepseekOrigin 中台地址，用于 /v1/deepseek/chat/completions
- * @param {string} [options.deepseekAuthorization] 可选的成员令牌（中台目前不要求）
- * @param {string} options.ttsOrigin 本机 Qwen3-TTS 服务地址
- * @param {{ step?: number, delay?: number }} [options.typing] 逐段推送的节奏（测试可调快）
- */
-export function createBridges({ readContent, deepseekOrigin, deepseekAuthorization, ttsOrigin, typing }) {
-  async function contentJson(path, signal) {
-    const reply = await readContent(path, signal);
-    if (!reply.ok) throw Object.assign(new Error("content"), { status: reply.status });
-    return reply.json();
-  }
-
-  // 按文章 ID 在服务端组装材料（优先 /v2 内容块，退回 /v1）。前端不上传原文。
-  async function materialsFor(id, signal) {
-    let article;
-    let via = "v2";
-    try {
-      article = await contentJson(`/v2/contents/${id}`, signal);
-    } catch (error) {
-      if (signal.aborted || ![404, 405, 501].includes(error.status)) throw error;
-      via = "v1";
-      article = await contentJson(`/v1/contents/${id}`, signal);
-    }
-    const blocks = via === "v2" ? (Array.isArray(article.content_blocks) ? article.content_blocks : []) : [
-      ...(article.paragraphs || []).map((paragraph) => ({ type: "paragraph", text: paragraph?.text ?? paragraph })),
-      ...(article.images || []).map(() => ({ type: "image" })),
-      ...(/douyin\.com\/video\//.test(article.source_url || "") ? [{ type: "video" }] : []),
-    ];
-    const paragraphs = blocks.filter((block) => block.type === "paragraph" && typeof block.text === "string");
-    const body = paragraphs.map((block) => block.text).join("\n") || (typeof article.body_text === "string" ? article.body_text : "");
-    const images = blocks.filter((block) => block.type === "image").length;
-    const videos = blocks.filter((block) => block.type === "video").length;
-    // 预览拿不到中台缓存的配图识别和视频转写，如实标注覆盖情况。
-    const missing = [images && "配图识别", videos && "视频转写"].filter(Boolean);
-    const time = article.published_at || article.collected_at;
-    return {
-      platform: article.platform, author: article.author_name, title: article.title, body,
-      published: time && Number.isFinite(Date.parse(time)) ? timeFormat.format(new Date(time)) : "",
-      coverage: missing.length ? `部分材料未读取（${missing.join("、")}暂不可用）` : "完整",
-      stats: { paragraphs: paragraphs.length, images, videos, via },
-    };
-  }
-
-  async function complete(materials, signal) {
-    let reply;
-    try {
-      reply = await fetch(new URL("/v1/deepseek/chat/completions", deepseekOrigin), {
-        method: "POST", signal, redirect: "error",
-        headers: { "Content-Type": "application/json", Accept: "application/json",
-          ...(deepseekAuthorization && { Authorization: deepseekAuthorization }) },
-        // 中台请求体只接受 model / messages / max_tokens / thinking。
-        body: JSON.stringify({
-          model: MODEL_OPTIONS.model, max_tokens: MODEL_OPTIONS.max_tokens, thinking: false,
-          messages: [{ role: "system", content: SYSTEM_PROMPT }, { role: "user", content: buildUserPrompt(materials) }],
-        }),
-      });
-    } catch (error) {
-      if (signal.aborted) throw error;
-      throw Object.assign(new Error("platform"), { code: "platform_unavailable" });
-    }
-    const body = await reply.json().catch(() => ({}));
-    if (!reply.ok) {
-      const notConfigured = reply.status === 503 && /not configured/i.test(`${body.detail || body.message || ""}`);
-      throw Object.assign(new Error("deepseek"), { code: notConfigured ? "deepseek_not_configured" : PLATFORM_ERRORS[reply.status] || "model_failed" });
-    }
-    const text = body.choices?.[0]?.message?.content;
-    if (typeof text !== "string" || !text.trim()) throw Object.assign(new Error("empty"), { code: "model_failed" });
-    return { text, usage: body.usage && { prompt_tokens: body.usage.prompt_tokens, completion_tokens: body.usage.completion_tokens } };
-  }
-
+export function createBridges({ readProcessing, ttsOrigin, allowGlobalInterrupt = false, fusion = false }) {
   async function summary(request, response) {
     const input = await readJson(request, 2048);
-    if (typeof input.content_id !== "string" || !/^[0-9a-f-]{36}$/i.test(input.content_id)) return fail(response, 422, "invalid_content_id");
+    const { content_id: id, version } = input;
+    if (typeof id !== "string" || !UUID.test(id)) return fail(response, 422, "invalid_content_id");
+    if (!Number.isSafeInteger(version) || version < 1 || version > 2147483647) return fail(response, 422, "invalid_version");
     const controller = new AbortController();
     response.once("close", () => controller.abort());
-    response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store", "X-Accel-Buffering": "no" });
-    const send = (event) => response.write(`${JSON.stringify(event)}\n`);
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
+    response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "private, no-store", "X-Accel-Buffering": "no" });
+    const send = (event) => response.write(JSON.stringify(event) + "\n");
     try {
       send({ type: "stage", stage: "reading" });
-      const materials = await materialsFor(input.content_id, controller.signal);
-      send({ type: "material", coverage: materials.coverage, ...materials.stats });
-      if (!materials.body.trim() && !materials.title?.trim()) {
-        send({ type: "delta", text: "## 说明\n材料不足，无法生成摘要。" });
-        send({ type: "done", template: TEMPLATE_ID });
-        return response.end();
+      if (input.target === "summary") {
+        if (!fusion) return void send({type:"error",code:"summary_blocked"});
+        const data = await readProcessing(`/v2/contents/${id}/versions/${version}/analysis?target=summary`,signal,request);
+        if (!data.ok) return void send({type:"error",code:ERRORS[data.status] || "platform_unavailable"});
+        const state = await data.json(), r = state.published;
+        if (state.version !== version || state.origin !== "simulation") return void send({type:"error",code:"version_mismatch"});
+        if (r?.origin !== "simulation" || !UUID.test(r.revision_id) || !r.summary) return void send({type:"error",code:"summary_missing"});
+        send({type:"material",version,origin:r.origin,revision_id:r.revision_id,coverage_detail:r.coverage_detail});
+        send({type:"delta",text:r.summary});
+        return void send({type:"done",version,origin:r.origin,revision_id:r.revision_id,summary_sha256:createHash("sha256").update(r.summary).digest("hex")});
       }
-      send({ type: "stage", stage: "writing" });
-      const started = Date.now();
-      const completion = await complete(materials, controller.signal);
-      const waited = Date.now() - started;
-      await typeOut(completion.text, send, controller.signal, typing);
-      if (controller.signal.aborted) return response.destroy();
-      send({ type: "done", template: TEMPLATE_ID, first_token_ms: waited, total_ms: Date.now() - started, usage: completion.usage });
-      response.end();
-    } catch (error) {
-      if (controller.signal.aborted) return response.destroy();
-      send({ type: "error", code: error.code || ([403, 404].includes(error.status) ? "content_unavailable" : "summary_failed") });
-      response.end();
+      const reply = await readProcessing(`/v1/contents/${id}/versions/${version}/processing`, signal, request);
+      if (!reply.ok) {
+        send({ type: "error", code: ERRORS[reply.status] || "platform_unavailable" });
+        return;
+      }
+      const data = await reply.json();
+      if (data.input_content_version !== version) {
+        send({ type: "error", code: "version_mismatch" });
+        return;
+      }
+      if (data.processing_status !== "succeeded" || typeof data.summary !== "string" || !data.summary.trim()) {
+        const pending = ["queued", "running"].includes(data.generation_status);
+        send({ type: "error", code: pending ? "summary_pending" : data.can_generate ? "summary_missing" : "summary_blocked" });
+        return;
+      }
+      send({ type: "material", legacy: true, coverage: data.coverage, version,
+        generation_status: data.generation_status });
+      send({ type: "delta", text: data.summary });
+      send({ type: "done", version, template: data.prompt_version,
+        summary_sha256: createHash("sha256").update(data.summary).digest("hex") });
+    } catch {
+      if (!controller.signal.aborted) send({ type: "error", code: "platform_unavailable" });
+    } finally {
+      if (!response.destroyed) response.end();
     }
   }
 
@@ -167,6 +88,8 @@ export function createBridges({ readContent, deepseekOrigin, deepseekAuthorizati
     const text = typeof input.text === "string" ? input.text.trim() : "";
     if (!text || text.length > 6000) return fail(response, 422, "invalid_text");
     if (!VOICES.has(input.voice)) return fail(response, 422, "invalid_voice");
+    // 本机语音服务的 interrupt_current 会打断共享队列，成员只能中断自己的文章任务。
+    if (input.interrupt === true && !allowGlobalInterrupt) return fail(response, 403, "interrupt_denied");
     const controller = new AbortController();
     response.once("close", () => controller.abort());
     try {

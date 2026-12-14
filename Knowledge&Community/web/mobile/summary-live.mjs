@@ -1,9 +1,4 @@
-// 现场 AI 摘要：每次点击即时生成，不读取、不保存中台的版本摘要。
-// 同一篇文章在本次打开页面期间只生成一次（只存在内存里），摘要卡片和播放器共用同一次生成；
-// 用户点「重新生成」才会再请求一次。数据入口是 POST /bridge/summary/stream（NDJSON），
-// 预览服务再调用中台的 /v1/deepseek/chat/completions。
-const runs = new Map();
-
+// 每次打开都向中台复核版本与可见性，不跨成员或阅读会话复用页面缓存。
 async function* ndjson(body) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -23,14 +18,14 @@ async function* ndjson(body) {
 }
 
 const errorText = {
-  deepseek_not_configured: "AI 摘要服务未配置（中台需设置 DEEPSEEK_API_KEY）",
-  platform_auth_required: "中台 DeepSeek 接口仍要求登录（API 容器重建后生效）",
-  platform_unavailable: "连不上数据中台，请确认 API 已启动",
-  model_timeout: "生成超时，请重试",
+  platform_auth_required: "请登录后查看摘要",
+  platform_unavailable: "暂时无法连接数据中台",
   rate_limited: "请求太频繁，请稍后再试",
-  insufficient_balance: "AI 服务额度不足",
   content_unavailable: "这篇内容暂不可访问",
-  model_failed: "模型暂时没有返回结果，请稍后重试",
+  version_mismatch: "文章版本不一致，请重新打开原文",
+  summary_missing: "此版本暂无已发布摘要",
+  summary_pending: "摘要仍在处理中，请稍后刷新",
+  summary_blocked: "此版本暂无可用摘要，未获准生成",
 };
 
 function createRun(item) {
@@ -48,7 +43,7 @@ function createRun(item) {
       const response = await fetch("/bridge/summary/stream", {
         method: "POST", signal: controller.signal,
         headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
-        body: JSON.stringify({ content_id: item.id }),
+        body: JSON.stringify({ content_id: item.id, version: item.version }),
       });
       if (!response.ok || !response.body) {
         const code = await response.json().then((body) => body.code, () => "");
@@ -62,9 +57,12 @@ function createRun(item) {
         else if (event.type === "error") throw Object.assign(new Error(event.code), { code: event.code });
         emit();
       }
-      run.status = run.text.trim() ? "done" : "failed";
-      if (!run.text.trim()) run.error = "模型没有返回内容，请重试";
+      if (!run.text.trim() || run.meta?.version !== item.version || !/^[a-f0-9]{64}$/.test(run.meta?.summary_sha256 ?? "")) {
+        throw Object.assign(new Error("incomplete"), { code: "version_mismatch" });
+      }
+      run.status = "done";
     } catch (error) {
+      run.text = "";
       if (controller.signal.aborted) { run.status = "stopped"; }
       else { run.status = "failed"; run.error = errorText[error.code] || "网络中断，请重试"; }
     }
@@ -74,22 +72,10 @@ function createRun(item) {
   return run;
 }
 
-const key = (item) => `${item.id}:${item.version ?? ""}`;
-
-export function summaryRun(item, { fresh = false } = {}) {
-  const existing = runs.get(key(item));
-  if (existing && !fresh && !["failed", "stopped"].includes(existing.status)) return existing;
-  existing?.cancel();
-  const run = createRun(item);
-  runs.set(key(item), run);
-  return run;
+export function summaryRun(item) {
+  return createRun(item);
 }
 
-export function peekRun(item) {
-  return runs.get(key(item)) || null;
-}
-
-// ── 解析：按「## 小节」切分（见 summary-prompt.mjs 的输出格式）─────────────
 export function parseSummary(textIn) {
   const sections = [];
   let current = null;
@@ -104,7 +90,7 @@ export function parseSummary(textIn) {
   return sections;
 }
 
-// 朗读稿：把小节转成适合听的句子，不读关键词和分类。
+// 为已有调用方保留纯文本格式化接口。成员播放器仍由中台按版本和授权生成朗读稿。
 export function spokenSummary(item, textIn) {
   const sections = parseSummary(textIn);
   const get = (name) => sections.find((section) => section.name === name)?.lines.map((line) => line.replace(/^\s*(?:[-*•·]\s*)?(?:[(（]?\d{1,2}[)）.、．](?!\d)\s*)?/, "")) || [];

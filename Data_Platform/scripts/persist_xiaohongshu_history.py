@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import re
+import sys
 from collections import Counter
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
@@ -12,7 +13,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 import psycopg2
 from boto3.exceptions import S3UploadFailedError
 from botocore.exceptions import BotoCoreError, ClientError
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app import object_store
 from app.content_archive import content_asset_id
@@ -29,6 +30,7 @@ from scripts.probe_xiaohongshu_http import (
     checked_page,
     checkpoint,
     fetch_note,
+    latest_note,
     probe,
     profile_notes,
 )
@@ -44,8 +46,10 @@ class Note(BaseModel):
     source_url: str
     title: str = ""
     body_text: str = ""
+    published_at: str | None = None
     images: list[str] = []
     videos: list[str] = []
+    video_id: str | None = Field(default=None, pattern=r"^[0-9]{1,30}$")
     has_video_player: bool = False
 
 
@@ -114,13 +118,16 @@ def stage_note(cursor, source: dict, key: str, note: Note, basis: str) -> tuple[
         source_url=note.source_url,
         title=note.title,
         body_text=note.body_text,
+        published_at=note.published_at,
         retention_basis=basis,
     )
     payload = item.model_dump(mode="json")
     metadata = {
         "xiaohongshu_media": {
             "images": media_ids(note.images),
-            "videos": media_ids(note.videos),
+            "videos": ["video:" + note.video_id]
+            if note.video_id and len(note.videos) == 1
+            else media_ids(note.videos),
             "has_video_player": note.has_video_player,
         }
     }
@@ -204,7 +211,10 @@ def persist(report: dict, source_id: UUID, storage_basis: str | None = None) -> 
         }
         groups = {
             "raw": [{"role": "raw", "document": raw}],
-            "image": [{"role": "image", "urls": [url]} for url in note.images],
+            "image": [
+                {"role": "image", "urls": [url], "poster": note.has_video_player and i == 0}
+                for i, url in enumerate(note.images)
+            ],
             "video": [{"role": "video", "urls": [url]} for url in note.videos],
         }
         for role, assets in groups.items():
@@ -319,7 +329,13 @@ def existing_notes(source_id: UUID, ids: list[str]) -> dict[str, str]:
 
 
 def collect_account(
-    name: str, source_id: UUID | None, cookie: str, limit: int, storage_basis: str | None = None
+    name: str,
+    source_id: UUID | None,
+    cookie: str,
+    limit: int,
+    storage_basis: str | None = None,
+    *,
+    latest_one: bool = False,
 ) -> dict:
     """Ingest eligible notes from the verified profile's first page and report partial failures."""
     with measure_stage("discovery"):
@@ -335,7 +351,16 @@ def collect_account(
         ):
             raise ValueError("author_mismatch")
         candidates = profile_notes(page)
+        if latest_one:
+            if basic.get("userId") != author:
+                raise ValueError("author_identity_unverified")
+            newest = latest_note(page, author)
+            candidates = {newest: candidates[newest]}
         known = existing_notes(target, list(candidates))
+        if latest_one and newest in known:
+            if known[newest] != "stored":
+                raise ValueError("withdrawn_note")
+            return {"latest_note_id": newest, "new_versions": 0, "attempted": 0, "failures": []}
     observations = {}
     articles = []
     failures = []
@@ -357,6 +382,9 @@ def collect_account(
             if status["state"] in STOP_STATES:
                 break
             continue
+        if latest_one and not observation.get("published_at"):
+            failures.append({"note_id": key, "state": "publication_time_missing"})
+            continue
         observations[key] = observation
         articles.append({**status, "source_url": observation["source_url"]})
     saved = (
@@ -369,6 +397,7 @@ def collect_account(
         "account": name,
         "source_id": target,
         "scope": "profile_first_page",
+        "latest_note_id": newest if latest_one else None,
         "discovered": len(candidates),
         "already_stored": sum(state == "stored" for state in known.values()),
         "withdrawn": sum(state == "withdrawn" for state in known.values()),
@@ -383,12 +412,18 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--checkpoint", type=Path)
+    source.add_argument(
+        "--browser-note", action="store_true", help="Read one verified local note on stdin"
+    )
     source.add_argument("--url")
     source.add_argument("--account", help="exact name or handle of a followed Xiaohongshu account")
     parser.add_argument("--source-id", type=UUID, help="required outside account mode")
     parser.add_argument("--author-id", help="verified author ID for --url")
     parser.add_argument(
         "--limit", type=int, help="detail requests in account mode (default 5, 1–20)"
+    )
+    parser.add_argument(
+        "--latest-one", action="store_true", help="require a single newest dated profile note"
     )
     parser.add_argument("--enable-storage", action="store_true")
     parser.add_argument("--basis", default=DEFAULT_BASIS)
@@ -402,9 +437,31 @@ def main() -> int:
     cookie = os.getenv("DP_XHS_COOKIE", "").strip()
     basis = args.basis.strip() if args.enable_storage else None
     try:
-        if args.account is not None:
+        if args.browser_note:
+            report = json.loads(sys.stdin.buffer.read(8_000_001))
+            author, notes = read_notes(report)
+            if len(notes) != 1 or args.enable_storage:
+                raise ValueError("one_note_required")
+            key = next(iter(notes))
+            with database() as cursor:
+                source_for(cursor, args.source_id, author)
+            known = existing_notes(args.source_id, [key])
+            if key in known and known[key] != "stored":
+                raise ValueError("withdrawn_note")
+            result = (
+                {"new_versions": 0, "failures": []}
+                if key in known
+                else persist(report, args.source_id)
+            )
+            result["latest_note_id"] = key
+        elif args.account is not None:
             result = collect_account(
-                args.account.strip(), args.source_id, cookie, args.limit or 5, basis
+                args.account.strip(),
+                args.source_id,
+                cookie,
+                args.limit or 5,
+                basis,
+                latest_one=args.latest_one,
             )
         else:
             path = args.checkpoint

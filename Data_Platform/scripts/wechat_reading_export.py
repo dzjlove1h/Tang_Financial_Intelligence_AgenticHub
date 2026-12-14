@@ -12,7 +12,7 @@ verify = import_module(
 )
 
 
-def reading_export(payload: dict) -> dict:
+def reading_export(payload: dict, *, classify_verification: bool = False) -> dict:
     """Return a verified transport payload. The receiving adapter checks account and identity."""
     url = payload.get("url")
     if not isinstance(url, str):
@@ -48,6 +48,10 @@ def reading_export(payload: dict) -> dict:
     except (OSError, subprocess.SubprocessError, ValueError):
         return {**payload, "readingError": "request_failed"}
     if reply["code"] != 200:
+        if classify_verification and 300 <= reply["code"] < 400:
+            path = (reply.get("target") or "").lower()
+            if "captcha" in path or "verify" in path:
+                return {**payload, "readingError": "verification_required"}
         return {
             **payload,
             "readingError": "redirect" if 300 <= reply["code"] < 400 else "http_error",

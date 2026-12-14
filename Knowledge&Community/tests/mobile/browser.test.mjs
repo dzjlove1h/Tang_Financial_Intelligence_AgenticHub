@@ -225,7 +225,7 @@ test("05 the v1 fallback keeps archived pictures after the text and removes a ti
   assert.equal(await article.getByText("旧版详情接口").count(), 0);
 });
 
-test("06 AI summary streams on tap, survives closing the sheet and offers retry after a failure", async (t) => {
+test("06 AI summary reads a version on tap, retries and rechecks access when reopened", async (t) => {
   const target = item(1, { platform: "wechat", title: "陶冬最新分享" });
   const text = "## 一句话\n陶冬认为美股或将调整。\n## 关键信息\n- 市值为 GDP 的 2.3 倍\n## 观点\n1. 陶冬：AI 机会在应用\n## 关键词\n美股、AI\n## 分类\n宏观经济\n";
   let calls = 0;
@@ -236,13 +236,13 @@ test("06 AI summary streams on tap, survives closing the sheet and offers retry 
       content_blocks: [{ type: "paragraph", text: "正文。" }] } }),
     async summary(route, body) {
       calls++;
-      assert.deepEqual(body, { content_id: target.id });
+      assert.deepEqual(body, { content_id: target.id, version: 1 });
       if (calls === 1) return route.fulfill({ contentType: "application/x-ndjson", body: ndjson([{ type: "stage", stage: "reading" }, { type: "error", code: "rate_limited" }]) });
-      await new Promise((resolve) => { release = resolve; });
+      if (calls === 2) await new Promise((resolve) => { release = resolve; });
       return route.fulfill({ contentType: "application/x-ndjson", body: ndjson([
         { type: "stage", stage: "reading" }, { type: "material", coverage: "完整", paragraphs: 1, images: 0, videos: 0, via: "v2" },
         { type: "stage", stage: "writing" }, ...text.match(/[\s\S]{1,8}/g).map((piece) => ({ type: "delta", text: piece })),
-        { type: "done", template: "finance-zh-stream-v1" },
+        { type: "done", version: 1, summary_sha256: "a".repeat(64) },
       ]) });
     },
   });
@@ -252,17 +252,17 @@ test("06 AI summary streams on tap, survives closing the sheet and offers retry 
   await page.locator(".ai-entry").click();
   const sheet = page.locator("#summary-sheet");
   await sheet.getByText("请求太频繁，请稍后再试").waitFor();
-  await sheet.getByRole("button", { name: "重新生成" }).click();
+  await sheet.getByRole("button", { name: "重新读取" }).click();
   await sheet.locator(".gen").waitFor();
   await sheet.getByRole("button", { name: "关闭摘要" }).click();
   release();
   await page.locator(".ai-entry").click();
   await sheet.locator(".sum-lead", { hasText: "陶冬认为美股或将调整。" }).waitFor();
-  assert.equal(calls, 2, "closing the sheet keeps the running generation");
+  assert.equal(calls, 3, "reopening rechecks access");
   assert.deepEqual(await sheet.locator(".points li").allInnerTexts(), ["陶冬：AI 机会在应用"]);
   assert.equal(await sheet.locator(".num").first().innerText(), "2.3 倍");
   await sheet.getByRole("button", { name: "听摘要" }).waitFor();
-  await sheet.getByText("由 AI 根据原文现场生成").waitFor();
+  await sheet.getByText("中台已发布的 AI 摘要").waitFor();
   await page.goto(`${base}/#/`);
   assert.equal(await page.locator("#feed .ai-chip").count(), 0, "summaries are not previewed in the list");
 });
@@ -358,8 +358,10 @@ test("09 live API covers member reads and normal versus throttled mobile timing"
     await page.goto(ownerPreview);
     await page.locator("#feed .item").first().waitFor();
     report.firstListMs = Math.round(performance.now() - start);
-    await page.locator("#feed .more", { hasText: "已经到底了" }).scrollIntoViewIfNeeded();
+    // 先滚动触发第二页。只有末页返回后才显示“已经到底了”。
+    await page.locator("#feed .item").last().scrollIntoViewIfNeeded();
     await page.waitForFunction(() => document.querySelectorAll("#feed .item").length === 23);
+    await page.locator("#feed .more", { hasText: "已经到底了" }).waitFor();
 
     start = performance.now();
     await page.locator("#channels").getByRole("button", { name: "公众号", exact: true }).click();

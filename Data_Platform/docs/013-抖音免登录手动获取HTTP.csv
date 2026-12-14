@@ -1,0 +1,32 @@
+event,time_cst,method,route,http,result
+201,15:50:41,POST,/v1/sources/608caf63/collection-jobs,202,trigger=manual status=queued attempts=0
+202,15:50:46,GET,/v2/follows/608caf63/status,200,job_status=failed trigger=manual attempts=1 failure_stage=discovery purpose=latest_one reason_code=login_required
+203,15:50:48,POST,/v2/follows/608caf63/works,202,job_status=queued purpose=specified
+204,15:51:18,GET,/v2/follows/608caf63/status,200,job_status=failed trigger=manual attempts=1 failure_stage=worker purpose=specified reason_code=worker_lease_expired
+205,15:51:20,POST,/v2/follows/608caf63/works,202,job_status=queued purpose=specified
+206,15:51:25,GET,/v2/follows/608caf63/status,200,job_status=failed trigger=manual attempts=1 failure_stage=detail purpose=specified reason_code=access_denied
+207,15:51:29,POST,/v1/sources/608caf63/collection-jobs,202,trigger=manual status=queued attempts=0
+208,15:51:33,GET,/v2/follows/608caf63/status,200,job_status=failed trigger=manual attempts=1 failure_stage=discovery purpose=latest_one reason_code=rate_limited
+209,15:51:36,POST,/v2/follows/608caf63/works,202,job_status=queued purpose=specified
+210,15:51:40,GET,/v2/follows/608caf63/status,200,job_status=failed trigger=manual attempts=1 failure_stage=detail purpose=specified reason_code=verification_required
+211,15:51:43,POST,/v2/follows/608caf63/works,202,job_status=queued purpose=specified
+212,15:51:47,GET,/v2/follows/608caf63/status,200,job_status=failed trigger=manual attempts=1 failure_stage=detail purpose=specified reason_code=network_error
+213,15:52:04,GET,/v2/follows/2c76f149/status,200,
+214,15:52:04,POST,/v1/sources/2c76f149/collection-jobs,202,trigger=manual status=queued attempts=0
+215,15:52:04,GET,/v2/follows/2c76f149/status,200,job_status=queued trigger=manual attempts=0 purpose=latest_one
+216,15:52:07,POST,/v2/follows/2c76f149/unsubscribe,200,
+217,15:52:07,POST,/v2/follows/2c76f149/subscribe,201,result=saved_only
+218,15:52:08,GET,/v2/follows/2c76f149/status,200,job_status=failed trigger=manual attempts=1 purpose=latest_one reason_code=cancelled
+219,15:52:10,POST,/v1/sources/2c76f149/collection-jobs/95ddb082/retry,409,detail=job_cancelled
+220,15:52:10,POST,/v1/sources/2c76f149/actions/archive,200,status=ok
+221,15:52:10,POST,/v2/follows/2c76f149/subscribe,409,detail=archived
+222,15:52:11,GET,/v2/follows/2c76f149/status,200,job_status=failed trigger=manual attempts=1 purpose=latest_one reason_code=cancelled
+223,15:52:11,GET,/v2/account-capabilities?platform=douyin,200,local_session_configured=False
+224,15:52:13,GET,/v2/follows/608caf63/status,200,job_status=failed trigger=manual attempts=1 failure_stage=detail purpose=specified reason_code=network_error
+225,15:52:15,GET,/v2/follows/608caf63/status,200,job_status=queued trigger=manual attempts=0 purpose=specified
+226,15:52:40,GET,/v2/follows/608caf63/status,200,job_status=succeeded trigger=manual attempts=1 purpose=specified version=1 result=unchanged
+227,15:52:41,GET,/v2/follows/608caf63/contents,200,count=1
+228,15:52:41,GET,/v2/contents/a23a8ebc,200,version=1 published_at=2026-03-14T11:30:00+08:00 ready_media_count=1
+229,15:52:41,GET,/v2/contents/a23a8ebc/versions/1,200,version=1 published_at=2026-03-14T11:30:00+08:00 ready_media_count=1
+230,15:52:41,GET,/v2/contents/a23a8ebc,404,detail=Content not found
+231,15:53:05,GET,/v2/follows/608caf63/status,200,job_status=succeeded trigger=manual attempts=1 purpose=specified version=1 result=unchanged

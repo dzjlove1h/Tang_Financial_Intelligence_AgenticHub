@@ -11,6 +11,7 @@ from fastapi.security import HTTPAuthorizationCredentials
 
 from .auth import Actor, bearer, current_actor
 from .db import database
+from .session_store import COOKIE
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
@@ -39,8 +40,10 @@ def local_request(request: Request, gateway: str) -> bool:
 def install_local_access(app: FastAPI) -> None:
     """Enable local development only for one configured membership. Reject invalid UUIDs."""
     configured = os.getenv("DP_LOCAL_DEV_MEMBER")
-    if not configured:
+    if not configured and not os.getenv("DP_LOCAL_DEV_ENABLED"):
         return
+    if os.getenv("DP_ENV") != "local" or os.getenv("DP_LOCAL_DEV_ENABLED") != "1" or not configured:
+        raise RuntimeError("Local access requires an explicit development overlay and member")
     org, user = (str(UUID(part)) for part in configured.split("/"))
     gateway = os.getenv("DP_LOCAL_DEV_GATEWAY", "")
 
@@ -48,18 +51,28 @@ def install_local_access(app: FastAPI) -> None:
         request: Request,
         credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
     ) -> Actor:
-        if "authorization" in request.headers:
-            return current_actor(credentials)
+        if (
+            "authorization" in request.headers
+            or COOKIE in request.cookies
+            or "__Host-tang_session" in request.cookies
+            or "x-session-id" in request.headers
+            or "x-csrf-token" in request.headers
+            or "x-session-required" in request.headers
+        ):
+            return current_actor(credentials, request)
         if not local_request(request, gateway):
             raise HTTPException(403, "Local development client required")
         with database() as cursor:
             cursor.execute(
-                "SELECT org_id,user_id,role FROM identity.memberships WHERE org_id=%s AND user_id=%s",
+                """SELECT org_id,user_id,role FROM identity.memberships WHERE org_id=%s AND user_id=%s
+                   AND status IN ('active','legacy')""",
                 (org, user),
             )
             row = cursor.fetchone()
         if not row:
             raise HTTPException(403, "Development member is unavailable")
+        request.state.account = dict(row)
+        request.state.actor_kind = "local"
         return Actor(**row)
 
     app.dependency_overrides[current_actor] = local_actor

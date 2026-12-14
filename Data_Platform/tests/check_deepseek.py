@@ -13,16 +13,18 @@ from app.deepseek import ChatRequest, chat_completion, list_models, router
 
 
 class DeepSeekTests(unittest.TestCase):
+    def test_endpoints_require_member(self):
+        from app.auth import current_actor
 
-    def test_endpoints_need_no_member_token(self):
-        # 权限体系未上线前，DeepSeek 接口不要求成员令牌（端口只在本机发布）。
         for route in router.routes:
-            self.assertEqual(route.dependant.dependencies, [], route.path)
+            self.assertIn(
+                current_actor, [item.call for item in route.dependant.dependencies], route.path
+            )
 
     @patch.dict("os.environ", {"DEEPSEEK_API_KEY": "test-only-provider-key"})
     def test_models_match_upstream_access_and_filter_unknown_ids(self):
         with patch(
-            "app.deepseek.urlopen",
+            "app.ai_providers._client.open",
             return_value=io.BytesIO(b'{"data":[{"id":"unknown"},{"id":"deepseek-v4-pro"}]}'),
         ):
             models = list_models()
@@ -49,7 +51,7 @@ class DeepSeekTests(unittest.TestCase):
             model="deepseek-v4-pro", messages=[{"role": "user", "content": "Test"}], thinking=True
         )
         with patch(
-            "app.deepseek.urlopen", return_value=io.BytesIO(json.dumps(upstream).encode())
+            "app.ai_providers._client.open", return_value=io.BytesIO(json.dumps(upstream).encode())
         ) as forward:
             response = chat_completion(request)
         forwarded = forward.call_args.args[0]
@@ -68,7 +70,7 @@ class DeepSeekTests(unittest.TestCase):
         headers["Retry-After"] = "8"
         error = HTTPError("https://api.deepseek.com/models", 429, "provider error", headers, None)
         with (
-            patch("app.deepseek.urlopen", side_effect=error),
+            patch("app.ai_providers._client.open", side_effect=error),
             self.assertRaises(HTTPException) as failed,
         ):
             list_models()

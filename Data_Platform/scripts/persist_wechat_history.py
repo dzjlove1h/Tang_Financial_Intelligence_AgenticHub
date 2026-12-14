@@ -366,53 +366,109 @@ def persist(
         return {"articles": 0, "ready": {}, "failures": []}
     ready = Counter()
     with measure_stage("ingestion"), database() as cur:
-        source = _source(cur, state["account"], source_id)
-        if reading_repair:
-            cur.execute("SET LOCAL dp.reading_repair='on'")
-        cur.execute(
-            "SELECT storage_allowed FROM data.retention_policies WHERE source_id=%s AND kind='body' FOR SHARE",
-            (source["id"],),
-        )
-        policy = cur.fetchone()
-        if not policy or not policy["storage_allowed"]:
-            raise ValueError("WeChat body storage needs an enabled source policy")
-        operation = str(
-            uuid5(NAMESPACE_URL, "wechat-sync/" + str(source["id"]) + "/" + checksum(entries))
-        )
-        cur.execute(
-            """INSERT INTO data.collection_runs(config_id,operation_id,mode) VALUES(%s,%s,'incremental')
-                       ON CONFLICT(config_id,operation_id) DO UPDATE SET operation_id=excluded.operation_id RETURNING id""",
-            (source["config_id"], operation),
-        )
-        source["run_id"] = cur.fetchone()["id"]
-        jobs = []
-        added = 0
-        for key, observations in entries.items():
-            new_jobs, changed = _stage_article(cur, source, key, observations)
-            jobs.extend(new_jobs)
-            added += changed
-        cur.execute(
-            """UPDATE data.collection_runs SET status='succeeded',error_reason=NULL,finished_at=coalesce(finished_at,now()),
-                       detail_count=greatest(detail_count,%s),discovered_count=greatest(discovered_count,%s) WHERE id=%s""",
-            (added, added, source["run_id"]),
-        )
-        cur.execute(
-            """INSERT INTO data.source_sync_states(config_id,last_checked_at,last_success_at,last_new_content_at)
-               SELECT config_id,finished_at,finished_at,CASE WHEN detail_count>0 THEN finished_at END
-               FROM data.collection_runs WHERE id=%s ON CONFLICT(config_id) DO UPDATE SET
-               last_checked_at=excluded.last_checked_at,last_success_at=excluded.last_success_at,
-               last_new_content_at=coalesce(excluded.last_new_content_at,source_sync_states.last_new_content_at)
-               WHERE source_sync_states.last_success_at IS NULL OR source_sync_states.last_success_at<excluded.last_success_at""",
-            (source["run_id"],),
+        source, jobs, added = stage_history(
+            cur, state["account"], source_id, entries, reading_repair
         )
         if retry_missing:
-            cur.execute(
-                """SELECT id FROM data.content_objects WHERE id=ANY(%s::uuid[]) AND status='ready'""",
-                ([job.object_id for job in jobs],),
-            )
-            complete = {str(row["id"]) for row in cur.fetchall()}
-            ready.update(job.asset["role"] for job in jobs if job.object_id in complete)
-            jobs = [job for job in jobs if job.object_id not in complete]
+            jobs = missing_objects(cur, jobs, ready)
+    failures = archive_objects(jobs, ready, references_only)
+    if source_id is not None:
+        if failures:
+            with database() as cur:
+                cur.execute(
+                    "UPDATE data.collection_runs SET status='failed',error_reason='wechat_archive_incomplete' WHERE id=%s",
+                    (source["run_id"],),
+                )
+        return {
+            "articles": len(entries),
+            "new_versions": added,
+            "run_id": str(source["run_id"]),
+            "ready": dict(ready),
+            "failures": failures,
+        }
+    return {"articles": len(entries), "ready": dict(ready), "failures": failures}
+
+
+def stage_history(
+    cur,
+    account: str,
+    source_id: str | None,
+    entries: dict,
+    reading_repair: bool,
+    *,
+    defer_success: bool = False,
+) -> tuple[dict, list[ArticleObject], int]:
+    """Write the observations in the caller's transaction. Leave object transfer to the caller."""
+    source = _source(cur, account, source_id)
+    if reading_repair:
+        cur.execute("SET LOCAL dp.reading_repair='on'")
+    cur.execute(
+        "SELECT storage_allowed FROM data.retention_policies WHERE source_id=%s AND kind='body' FOR SHARE",
+        (source["id"],),
+    )
+    policy = cur.fetchone()
+    if not policy or not policy["storage_allowed"]:
+        raise ValueError("WeChat body storage needs an enabled source policy")
+    operation = str(
+        uuid5(NAMESPACE_URL, "wechat-sync/" + str(source["id"]) + "/" + checksum(entries))
+    )
+    cur.execute(
+        """INSERT INTO data.collection_runs(config_id,operation_id,mode) VALUES(%s,%s,'incremental')
+                   ON CONFLICT(config_id,operation_id) DO UPDATE SET operation_id=excluded.operation_id RETURNING id""",
+        (source["config_id"], operation),
+    )
+    source["run_id"] = cur.fetchone()["id"]
+    jobs = []
+    added = 0
+    for key, observations in entries.items():
+        new_jobs, changed = _stage_article(cur, source, key, observations)
+        jobs.extend(new_jobs)
+        added += changed
+    cur.execute(
+        """UPDATE data.collection_runs SET detail_count=greatest(detail_count,%s),
+                   discovered_count=greatest(discovered_count,%s) WHERE id=%s""",
+        (added, added, source["run_id"]),
+    )
+    if not defer_success:
+        finish_history(cur, source["run_id"])
+    return source, jobs, added
+
+
+def finish_history(cur, run_id: str) -> None:
+    """Record a successful sync in the transaction confirming the last required stage."""
+    cur.execute(
+        """UPDATE data.collection_runs SET status='succeeded',error_reason=NULL,
+             finished_at=CASE WHEN status='succeeded' THEN coalesce(finished_at,now()) ELSE now() END
+             WHERE id=%s""",
+        (run_id,),
+    )
+    cur.execute(
+        """INSERT INTO data.source_sync_states(config_id,last_checked_at,last_success_at,last_new_content_at)
+           SELECT config_id,finished_at,finished_at,CASE WHEN detail_count>0 THEN finished_at END
+           FROM data.collection_runs WHERE id=%s ON CONFLICT(config_id) DO UPDATE SET
+           last_checked_at=excluded.last_checked_at,last_success_at=excluded.last_success_at,
+           last_new_content_at=coalesce(excluded.last_new_content_at,source_sync_states.last_new_content_at)
+           WHERE source_sync_states.last_success_at IS NULL OR source_sync_states.last_success_at<excluded.last_success_at""",
+        (run_id,),
+    )
+
+
+def missing_objects(cur, jobs: list[ArticleObject], ready: Counter) -> list[ArticleObject]:
+    """Exclude objects already committed by a previous transfer."""
+    cur.execute(
+        """SELECT id FROM data.content_objects WHERE id=ANY(%s::uuid[]) AND status='ready'""",
+        ([job.object_id for job in jobs],),
+    )
+    complete = {str(row["id"]) for row in cur.fetchall()}
+    ready.update(job.asset["role"] for job in jobs if job.object_id in complete)
+    jobs = [job for job in jobs if job.object_id not in complete]
+    return jobs
+
+
+def archive_objects(
+    jobs: list[ArticleObject], ready: Counter, references_only: bool = False
+) -> list[dict]:
+    """Transfer only the supplied objects and report individual failures."""
     with measure_stage("archive"):
         object_store.ensure_bucket()
     failures = []
@@ -450,18 +506,4 @@ def persist(
                         "error": str(exc)[:200],
                     }
                 )
-    if source_id is not None:
-        if failures:
-            with database() as cur:
-                cur.execute(
-                    "UPDATE data.collection_runs SET status='failed',error_reason='wechat_archive_incomplete' WHERE id=%s",
-                    (source["run_id"],),
-                )
-        return {
-            "articles": len(entries),
-            "new_versions": added,
-            "run_id": str(source["run_id"]),
-            "ready": dict(ready),
-            "failures": failures,
-        }
-    return {"articles": len(entries), "ready": dict(ready), "failures": failures}
+    return failures

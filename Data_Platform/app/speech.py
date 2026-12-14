@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import FileResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 from . import object_store, qwen_tts, speech_stream
@@ -81,6 +81,8 @@ class SpeechRequest(BaseModel):
     format: NarrationFormat = "plain"
     regenerate: bool = False
     interrupt_job_id: UUID | None = None
+    expected_summary_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    expected_revision_id: UUID | None = None
 
 
 class ModelSwitch(BaseModel):
@@ -129,13 +131,16 @@ def allowed(
     language: str = "zh-CN",
 ) -> dict:
     cursor.execute(
-        f"""SELECT c.source_id,p.basis,p.retention_days,data.speech_narration(c.id,v.version,%s,%s,%s) AS body
+        f"""SELECT c.source_id,p.basis,p.retention_days,
+                        CASE WHEN %s='summary' THEN data.speech_text(c.id,v.version,'summary') END AS summary_text,
+                        data.speech_narration(c.id,v.version,%s,%s,%s) AS body
                     FROM data.contents c JOIN data.content_versions v ON v.content_id=c.id
                     JOIN data.retention_policies p ON p.source_id=c.source_id AND p.kind='audio'
                     WHERE c.id=%s AND v.version=%s AND c.status='active' AND p.storage_allowed
                     AND {VISIBILITY}
                     FOR SHARE OF p,v""",
         (
+            text_source,
             text_source,
             narration_format,
             language,
@@ -166,6 +171,13 @@ def enqueue(
     policy = allowed(
         cursor, content_id, version, actor, request.text_source, request.format, request.language
     )
+    if request.expected_summary_sha256 is not None:
+        if (
+            request.text_source != "summary"
+            or request.expected_summary_sha256
+            != hashlib.sha256((policy["summary_text"] or "").encode()).hexdigest()
+        ):
+            raise HTTPException(409, "Published summary changed. Read the version again.")
     digest = hashlib.sha256(policy["body"].encode()).hexdigest()
     key = (
         str(content_id),
@@ -276,6 +288,8 @@ def interrupt_for_switch(
 def request_speech(
     content_id: UUID, version: int, request: SpeechRequest, actor: CurrentActor, response: Response
 ) -> dict:
+    if request.expected_revision_id is not None:
+        raise HTTPException(409, "Use the revision-specific speech endpoint.")
     qwen_selected = "text_source" in request.model_fields_set or request.format == "with_intro"
     voice = request.voice or ("Serena" if qwen_selected else "standard")
     if voice in QWEN_VOICES:

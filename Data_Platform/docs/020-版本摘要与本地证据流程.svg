@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1472" width="1240" height="1472" role="img" aria-labelledby="ab-title ab-desc" lang="zh-CN">
+<title id="ab-title">020 已实现的版本读取与本地证据流程</title>
+<desc id="ab-desc">左侧 A 读取已有版本摘要，用户点听才核对摘要哈希并请求语音。右侧 B 手动白名单按版本估算，检查缓存，按原位置绑定已有证据，未识别页保留缺口。两条流程不触发云端生成。</desc>
+<defs><style>text{font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",Arial,sans-serif}.main,.optional,.reuse{fill:none;stroke-linejoin:round;stroke-linecap:round;stroke-width:2.8}.main{stroke:#69818a}.optional{stroke:#b36724;stroke-dasharray:7 7}.reuse{stroke:#07836e}</style>
+<marker id="ab-main-tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 10 5 0 10Z" fill="#69818a"/></marker>
+<marker id="ab-optional-tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 10 5 0 10Z" fill="#b36724"/></marker>
+<marker id="ab-reuse-tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 10 5 0 10Z" fill="#07836e"/></marker>
+</defs>
+<rect x="0" y="0" width="1240" height="1472" rx="0" fill="#f7faf9" stroke="none" stroke-width="1.8"/>
+<rect x="0" y="0" width="1240" height="139" rx="0" fill="#10363d" stroke="none" stroke-width="1.8"/>
+<text x="47" y="56" font-size="37" fill="#fff" text-anchor="start" font-weight="700">版本摘要与本地图片证据</text>
+<text x="48" y="103" font-size="21" fill="#c6e9e0" text-anchor="start" font-weight="500">指定文章版本分别进入 A 或 B。打开摘要不会启动图片处理。</text>
+<text x="1190" y="54" font-size="22" fill="#b2e8d9" text-anchor="end" font-weight="700">020   /   A + B</text>
+<text x="1190" y="103" font-size="18" fill="#dcece9" text-anchor="end" font-weight="500">增量验收通过   ·   未切换运行服务</text>
+<rect x="46" y="174" width="550" height="68" rx="12" fill="#dfeefa" stroke="none" stroke-width="1.8"/>
+<text x="72" y="217" font-size="24" fill="#285d88" text-anchor="start" font-weight="700">A    阅读与朗读</text>
+<text x="569" y="216" font-size="17" fill="#285d88" text-anchor="end" font-weight="600">只读已有摘要</text>
+<rect x="644" y="174" width="550" height="68" rx="12" fill="#dbf1e9" stroke="none" stroke-width="1.8"/>
+<text x="670" y="217" font-size="24" fill="#096a5e" text-anchor="start" font-weight="700">B    本地证据准备</text>
+<text x="1167" y="216" font-size="17" fill="#096a5e" text-anchor="end" font-weight="600">默认关闭 · 明确提交</text>
+<rect x="46" y="274" width="550" height="116" rx="13" fill="#eaf3fb" stroke="#acc9e3" stroke-width="1.8"/>
+<text x="321" y="311" font-size="24" fill="#285d88" text-anchor="middle" font-weight="700">打开 AI 摘要</text>
+<text x="321" y="344" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">文章 ID  +  版本号</text>
+<text x="321" y="371" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">桥接仅请求 GET processing</text>
+<path d="M321 390V431" class="main" marker-end="url(#ab-main-tip)"/>
+<rect x="46" y="433" width="550" height="118" rx="13" fill="#fff" stroke="#b8ced0" stroke-width="1.8"/>
+<text x="321" y="471" font-size="24" fill="#12333c" text-anchor="middle" font-weight="700">版本与读取权限是否有效？</text>
+<text x="321" y="504" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">核对版本号、发布状态和非空摘要</text>
+<text x="321" y="531" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">刷新失败时仍可读取合法旧稿</text>
+<path d="M321 551V585H174V622" class="main" marker-end="url(#ab-main-tip)"/>
+<path d="M321 585H467V622" class="main" marker-end="url(#ab-main-tip)"/>
+<rect x="143" y="576" width="62" height="29" rx="4" fill="#f7faf9" stroke="none" stroke-width="1.8"/>
+<text x="174" y="597" font-size="18" fill="#9a4f0f" text-anchor="middle" font-weight="600">否</text>
+<rect x="436" y="576" width="62" height="29" rx="4" fill="#f7faf9" stroke="none" stroke-width="1.8"/>
+<text x="467" y="597" font-size="18" fill="#096a5e" text-anchor="middle" font-weight="600">是</text>
+<rect x="46" y="624" width="256" height="139" rx="13" fill="#fff7eb" stroke="#e3b87c" stroke-width="1.8"/>
+<text x="174" y="672.5" font-size="23" fill="#9a4f0f" text-anchor="middle" font-weight="700">展示原因</text>
+<text x="174" y="705.5" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">无权限、未发布</text>
+<text x="174" y="732.5" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">或仍在处理中</text>
+<rect x="338" y="624" width="258" height="139" rx="13" fill="#eaf3fb" stroke="#acc9e3" stroke-width="1.8"/>
+<text x="467" y="672.5" font-size="23" fill="#285d88" text-anchor="middle" font-weight="700">展示已有摘要</text>
+<text x="467" y="705.5" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">附旧版覆盖局限</text>
+<text x="467" y="732.5" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">不补造原文引用</text>
+<path d="M467 763V797H321V841" class="main" marker-end="url(#ab-main-tip)"/>
+<rect x="238" y="794" width="166" height="29" rx="4" fill="#f7faf9" stroke="none" stroke-width="1.8"/>
+<text x="321" y="815" font-size="18" fill="#285d88" text-anchor="middle" font-weight="600">用户点听摘要</text>
+<rect x="46" y="843" width="550" height="116" rx="13" fill="#fff" stroke="#b8ced0" stroke-width="1.8"/>
+<text x="321" y="880" font-size="24" fill="#12333c" text-anchor="middle" font-weight="700">校验音频权限与摘要哈希</text>
+<text x="321" y="913" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">只传版本、音色和摘要哈希</text>
+<text x="321" y="940" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">摘要有变化则返回 409，提示重新读取</text>
+<path d="M321 959V1001" class="main" marker-end="url(#ab-main-tip)"/>
+<rect x="46" y="1003" width="550" height="117" rx="13" fill="#eaf3fb" stroke="#acc9e3" stroke-width="1.8"/>
+<text x="321" y="1040.5" font-size="24" fill="#285d88" text-anchor="middle" font-weight="700">Qwen3-TTS 版本朗读</text>
+<text x="321" y="1073.5" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">优先复用同稿、同音色的语音资产</text>
+<text x="321" y="1100.5" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">没有缓存时进入现有语音任务队列</text>
+<rect x="644" y="274" width="550" height="116" rx="13" fill="#e8f6f1" stroke="#95c9b9" stroke-width="1.8"/>
+<text x="919" y="311" font-size="24" fill="#096a5e" text-anchor="middle" font-weight="700">只读估算</text>
+<text x="919" y="344" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">核验来源、文章、版本白名单与留存授权</text>
+<text x="919" y="371" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">返回预计文件数、命中数和计划哈希</text>
+<path d="M919 390V431" class="reuse" marker-end="url(#ab-reuse-tip)"/>
+<rect x="644" y="433" width="550" height="118" rx="13" fill="#fff" stroke="#b8ced0" stroke-width="1.8"/>
+<text x="919" y="471" font-size="24" fill="#12333c" text-anchor="middle" font-weight="700">手动提交本地任务</text>
+<text x="919" y="504" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">核验计划哈希与操作 ID，保存有序清单</text>
+<text x="919" y="531" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">封面单列，缺页保留原编号</text>
+<path d="M919 551V585H772V622" class="reuse" marker-end="url(#ab-reuse-tip)"/>
+<path d="M919 585H1065V622" class="reuse" marker-end="url(#ab-reuse-tip)"/>
+<rect x="702.5" y="576" width="139" height="29" rx="4" fill="#f7faf9" stroke="none" stroke-width="1.8"/>
+<text x="772" y="597" font-size="18" fill="#096a5e" text-anchor="middle" font-weight="600">已命中缓存</text>
+<rect x="995" y="576" width="140" height="29" rx="4" fill="#f7faf9" stroke="none" stroke-width="1.8"/>
+<text x="1065" y="597" font-size="18" fill="#096a5e" text-anchor="middle" font-weight="600">缺少本地结果</text>
+<rect x="644" y="624" width="256" height="139" rx="13" fill="#e8f6f1" stroke="#95c9b9" stroke-width="1.8"/>
+<text x="772" y="672.5" font-size="23" fill="#096a5e" text-anchor="middle" font-weight="700">复用证据</text>
+<text x="772" y="705.5" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">同来源、同文件</text>
+<text x="772" y="732.5" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">同 OCR 配方</text>
+<rect x="936" y="624" width="258" height="139" rx="13" fill="#e8f6f1" stroke="#95c9b9" stroke-width="1.8"/>
+<text x="1065" y="672.5" font-size="23" fill="#096a5e" text-anchor="middle" font-weight="700">保留缺口</text>
+<text x="1065" y="705.5" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">不启动图片识别</text>
+<text x="1065" y="732.5" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">不自动外发</text>
+<path d="M772 763V795H1065V763" class="reuse"/>
+<path d="M919 795V841" class="reuse" marker-end="url(#ab-reuse-tip)"/>
+<rect x="644" y="843" width="550" height="116" rx="13" fill="#fff" stroke="#b8ced0" stroke-width="1.8"/>
+<text x="919" y="880" font-size="24" fill="#12333c" text-anchor="middle" font-weight="700">绑定旧结果，标明缺页</text>
+<text x="919" y="913" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">撤权后拒绝访问，缺页不自动重试</text>
+<text x="919" y="940" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">同图多次出现，分别保留位置与页码</text>
+<path d="M919 959V1001" class="reuse" marker-end="url(#ab-reuse-tip)"/>
+<rect x="644" y="1003" width="550" height="117" rx="13" fill="#e8f6f1" stroke="#95c9b9" stroke-width="1.8"/>
+<text x="919" y="1040.5" font-size="24" fill="#096a5e" text-anchor="middle" font-weight="700">读取指定位置的证据</text>
+<text x="919" y="1073.5" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">正文回到原始段落，旧图返回词框与置信度</text>
+<text x="919" y="1100.5" font-size="19" fill="#3f5a63" text-anchor="middle" font-weight="500">读不清就标出疑点，不认定财经数字</text>
+<rect x="46" y="1165" width="1148" height="142" rx="14" fill="#103e43" stroke="none" stroke-width="1.8"/>
+<text x="75" y="1212" font-size="24" fill="#b4e8d6" text-anchor="start" font-weight="700">已核验</text>
+<text x="75" y="1254" font-size="19" fill="#fff" text-anchor="start" font-weight="500">小红书两次读取 271 字旧稿，X 保持拒绝生成。20 页图集缺第 9 页不移位，公众号 15 张图保留原位置。</text>
+<text x="75" y="1284" font-size="19" fill="#fff" text-anchor="start" font-weight="500">合成样本验证重复图片复用、替换单页、失败重试、断点恢复、成员隔离和撤权清理。</text>
+<text x="620" y="1363" font-size="22" fill="#9a4f0f" text-anchor="middle" font-weight="700">独立视频任务与模拟综合</text>
+<text x="620" y="1402" font-size="21" fill="#3f5a63" text-anchor="middle" font-weight="500">C 已验证视频、音轨与字幕     /     D、E 仅在隔离环境验证预览与同版试听</text>
+<text x="620" y="1442" font-size="19" fill="#096a5e" text-anchor="middle" font-weight="600">无自动回填     ·     无付费模型调用     ·     全量回归留到全部阶段完成后</text>
+</svg>

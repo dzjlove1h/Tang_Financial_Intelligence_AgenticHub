@@ -70,3 +70,18 @@ def observation(payload: object, account: str, expected_id: str | None) -> dict:
         "assets": [],
         "media_status": "not_provided",
     }
+
+
+def can_retain_text(reason: str, last_attempt: bool) -> bool:
+    """Only transport and missing-page failures may fall back to verified client text."""
+    if reason in {"verification_required", "response_too_large"}:
+        return True
+    return last_attempt and reason in {
+        "http_error",
+        "redirect",
+        "request_failed",
+        "article_body_missing",
+        "article_page_invalid",
+        "article_publication_missing",
+        "article_body_too_large",
+    }

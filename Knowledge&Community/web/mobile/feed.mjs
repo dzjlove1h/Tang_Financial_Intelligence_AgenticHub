@@ -55,6 +55,10 @@ export function createFeed({ channels, root, onOpen }) {
         list.append(el("h2", "day", label.name, el("small", null, label.sub)));
       }
       const row = contentItem(item, onOpen);
+      if (item.analysisPreview && document.querySelector('meta[name="reader-fusion"]')) {
+        const a=item.analysisPreview;
+        row.querySelector(".item-text")?.append(el("small","flag","模拟摘要 · "+a.coverage_label+(a.upgrade_available?" · 可更新":"")));
+      }
       rows.set(item.id, row);
       items.push(item);
       // 文章卡片仍打开站内阅读器，原文链接是独立的点击目标。

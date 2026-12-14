@@ -17,6 +17,12 @@ function continuation(rest) {
 // 用文本节点拼出加粗、斜体、高亮和链接，不注入原站 HTML。
 function rich(node, block, override) {
   const value = override ?? block.text;
+  if (override != null && globalThis.privateReader) {
+    const trimmed = block.text.trimEnd();
+    const generated = !trimmed.endsWith(value) && value.startsWith("…") ? 1 : 0;
+    node.dataset.synthetic = String(generated);
+    node.dataset.origin = String(Array.from(trimmed).length - Array.from(value).length + generated);
+  }
   const marks = override == null ? block.marks : [];
   for (const segment of markSegments(value, marks)) {
     let child = document.createTextNode(segment.text);
@@ -57,11 +63,14 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
   const body = el("div");
   const listen = button("fab", "听", () => current && onListen(current), { "aria-label": "听这篇文章" });
   const unavailable = button("fab", "原", null, { "aria-label": "暂无原文链接", disabled: "" });
-  const comment = button("fab", "评", () => toast("评论暂未开放"), { "aria-label": "评论（暂未开放）", "aria-disabled": "true" });
+  const comment = globalThis.community
+    ? button("fab", "评", () => current?.version && community.article(current), { "aria-label": "文章评论与转发" })
+    : button("fab", "评", () => toast("评论暂未开放"), { "aria-label": "评论（暂未开放）", "aria-disabled": "true" });
   const fabs = el("div", "fab-bar", listen, unavailable, comment);
   fabs.setAttribute("role", "group");
   fabs.setAttribute("aria-label", "文章操作");
   page.append(top, pop, body, fabs);
+  globalThis.privateReader?.toolbar(top, aa);
 
   function updateOriginal(item) {
     const link = sourceLink(item, "fab", "原");
@@ -238,7 +247,14 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
         const raw = entry.block.text.trim();
         const repeated = article.layout !== "original" && !sawText && heading.length >= 12 && raw.startsWith(heading.trim());
         const value = repeated ? continuation(raw.slice(heading.trim().length)) : null;
-        if (repeated && !value) continue;
+        if (repeated && !value) {
+          if (globalThis.privateReader) {
+            const full = rich(el("p"),entry.block);
+            full.hidden = true;
+            prose.append(full);
+          }
+          continue;
+        }
         prose.append(rich(el("p"), entry.block, value));
         sawText = true;
       }
@@ -346,8 +362,12 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
   }
 
   function summaryEntry(item) {
-    const entry = button("ai-entry", [el("i", "spark", icon("spark")), el("span", null, el("b", null, "AI 摘要"), el("small", null, "点击即时生成，30 秒读懂要点")), icon("chevronRight")],
+    const entry = button("ai-entry", [el("i", "spark", icon("spark")), el("span", null, el("b", null, "AI 摘要"), el("small", null, "查看当前版本已发布的摘要")), icon("chevronRight")],
       () => onSummary(current || item));
+    if (document.querySelector('meta[name="reader-fusion"]')) {
+      const tag=item.analysisPreview;
+      entry.querySelector("small").textContent="第 "+item.version+" 版 · "+(tag?"模拟摘要 · "+tag.coverage_label:"查看模拟预览或正式摘要");
+    }
     entry.querySelector(".spark").style.fontStyle = "normal";
     return entry;
   }
@@ -378,14 +398,17 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
     try {
       const article = await readArticle(item.id, { version, signal });
       if (signal.aborted) return;
-      current = { ...item, ...article, author: article.author || item.author, title: article.title || item.title,
+      current = { ...item, ...article, analysisPreview: item.version===article.version?item.analysisPreview:null, author: article.author || item.author, title: article.title || item.title,
         displayTime: item.displayTime || article.displayTime, dateOnly: item.dateOnly ?? article.dateOnly,
         precision: item.precision ?? article.precision,
         sourceUrl: article.sourceUrl || (item.version === article.version ? item.sourceUrl : "") || "",
         preview: item.preview || article.bodyText.slice(0, 120) };
       updateOriginal(current);
+      const privateState = globalThis.privateReader?.prepare(current);
       render(current, article);
+      globalThis.privateReader?.open(body, current, signal, privateState);
       if (scrollTop) window.scrollTo(0, scrollTop);
+      globalThis.community?.track?.(body,current,signal);
     } catch (error) {
       if (signal.aborted) return;
       const problem = articleError(error, version);

@@ -1,0 +1,233 @@
+--- a/Knowledge&Community/web/pc/api.mjs
++++ b/Knowledge&Community/web/pc/api.mjs
+@@ -2,5 +2,5 @@
+ // 读接口短时缓存，避免切换页面时重复请求；写操作成功后清掉相关缓存。
+ import { createContentsClient } from "/mobile/contents-api.mjs";
+-import { LIVE, uuid, scheduleOf } from "./model.mjs";
++import { PLATFORMS, uuid, scheduleOf } from "./model.mjs";
+
+ const client = createContentsClient({ onUnauthorized: () => {}, timeoutMs: 15000, log: () => {} });
+@@ -27,5 +27,5 @@
+   sources: () => cached("sources", () => get("/v1/sources?include_latest=true")),
+   settings: () => cached("settings", async () => {
+-    const entries = await Promise.all(LIVE.map(async (p) => {
++    const entries = await Promise.all(PLATFORMS.filter((p) => !p.planned).map(async (p) => {
+       try { return [p.id, await get(`/v1/collectors/${p.id}/settings`)]; } catch (error) { return [p.id, { error }]; }
+     }));
+@@ -87,6 +87,15 @@
+     return data;
+   },
+-  async setPlatform(platform, enabled) {
+-    const result = await send("PUT", `/v1/collectors/${platform}/settings`, { enabled });
++  flashStats: () => cached("flash:stats", () => get("/v1/flash-news/stats"), 5000),
++  flashSettings: (platform) => get(`/v1/collectors/${platform}/settings`),
++  async flashCommand(platform, action, extra = {}) {
++    const result = await send("POST", `/v1/collectors/${platform}/commands`, {
++      action, ...(action === "sync" ? { operation_id: uuid() } : {}), ...extra,
++    });
++    invalidate("settings", "monitoring", "jobs:", "failures:", "flash:");
++    return result;
++  },
++  async setPlatform(platform, enabled, options) {
++    const result = await send("PUT", `/v1/collectors/${platform}/settings`, { enabled, options });
+     invalidate("settings", "jobs:", "monitoring");
+     return result;
+--- a/Knowledge&Community/web/pc/ops.mjs
++++ b/Knowledge&Community/web/pc/ops.mjs
+@@ -19,7 +19,8 @@
+ export async function loadOps() {
+   const since = new Date(Date.now() - DAY).toISOString();
+-  const [rawSources, settings, failures, recent, schedules] = await Promise.all([
++  const [rawSources, settings, failures, recent, schedules, flash] = await Promise.all([
+     api.sources(), api.settings(), api.failures({ unresolved: true }), api.jobsSince(since),
+     api.sources().then((raw) => api.schedules(raw.map((x) => x.id))),
++    api.flashStats().catch(() => null),
+   ]);
+   const sources = rawSources.map(sourceOf);
+@@ -51,5 +52,5 @@
+     band: bandOf(jobs.filter((j) => j.platform === p.id), { paused: !enabledOf(p.id) }),
+   });
+-  return { sources, byId, settings, schedules, failures: live, issues, jobs, jobsComplete: recent.complete, summaries, loadedAt: Date.now() };
++  return { sources, byId, settings, schedules, flash, failures: live, issues, jobs, jobsComplete: recent.complete, summaries, loadedAt: Date.now() };
+ }
+
+@@ -102,4 +103,14 @@
+
+     const rows = d.summaries.map((p) => {
++      if (p.flash) {
++        const s = d.settings.get(p.id), stats = d.flash?.platforms?.find((v) => v.platform === p.id);
++        return `<tr data-go="#/sources?platform=${p.id}" tabindex="0">
++          <td class="main"><span class="with-pf">${pfIcon(p.id, { size: "lg" })}<span>${esc(p.name)}<small>实时快讯</small></span></span></td>
++          <td><button class="switch" role="switch" data-platform="${p.id}" aria-checked="${p.enabled}" ${s?.manageable ? "" : "disabled"} aria-label="${esc(p.name)}平台开关"></button></td>
++          <td class="num">1</td><td class="num">常驻</td>
++          <td>今日 ${stats?.today ?? "—"} 条<small>入库 P95 ${stats?.p95_ms == null ? "—" : Math.round(stats.p95_ms)+" ms"}</small></td>
++          <td>${flashState(s)}<small>最近心跳 ${s?.heartbeat_at ? when(s.heartbeat_at) : "—"}</small></td>
++          <td><a class="btn small" href="#/sources?platform=${p.id}">管理</a></td></tr>`;
++      }
+       if (p.planned) return `<tr class="planned"><td class="main"><span class="with-pf">${pfIcon(p.id, { size: "lg" })}<span>${esc(p.name)}<small>${esc(p.kind)}</small></span></span></td>
+         <td><button class="switch" role="switch" aria-checked="false" disabled aria-label="${esc(p.name)}待接入"></button></td><td class="num">—</td><td class="num">—</td>
+@@ -143,5 +154,5 @@
+       act({
+         title: `${on ? "打开" : "关闭"}${nameSp(p.name)}平台开关`, confirm: on ? "打开" : "关闭",
+-        body: on ? `<p>打开后，${nameSp(p.name)}已设定时采集的 ${p.scheduled} 个来源会按各自频率派发任务；本机需要运行对应的采集程序才会真正执行。</p><p class="hint">这项操作需要管理员权限。</p>`
++        body: p.flash ? `<p>将${on ? "启用" : "关闭"}独立快讯采集。已保存的快讯仍可查询，暂停状态会保留。</p>` : on ? `<p>打开后，${nameSp(p.name)}已设定时采集的 ${p.scheduled} 个来源会按各自频率派发任务；本机需要运行对应的采集程序才会真正执行。</p><p class="hint">这项操作需要管理员权限。</p>`
+           : `<p>关闭后，${nameSp(p.name)}的到期任务不再派发，已经在运行的尝试会继续保存结果。已入库的内容不受影响。</p><p class="hint">这项操作需要管理员权限。</p>`,
+         run: () => api.setPlatform(p.id, on), done: () => `${nameSp(p.name)}平台开关已${on ? "打开" : "关闭"}`, after: rerender,
+@@ -322,6 +333,9 @@
+     if (params.get("source")) ui.source = params.get("source");
+   }
++  const p = ui.platform !== "all" ? platformOf(ui.platform) : null;
++  if (p?.flash) {
++    return page(view, {}, () => api.flashSettings(p.id), (setting) => flashControls(view, p, setting, rerender));
++  }
+   page(view, {}, loadOps, (d) => {
+-    const p = ui.platform !== "all" ? platformOf(ui.platform) : null;
+     const scoped = d.sources.filter((s) => !p || s.platform === p.id);
+     const counts = Object.fromEntries(STATE_FILTERS.map(([k, , f]) => [k, scoped.filter(f).length]));
+@@ -498,4 +512,61 @@
+ function selectRow(view, tr) {
+   view.querySelectorAll("[data-source]").forEach((r) => r.setAttribute("aria-selected", r === tr));
++}
++
++const FLASH_HEALTH = { running: "运行中", paused: "暂停中", stopped: "已停止", retrying: "重连中", blocked: "需要检查", connecting: "连接中", heartbeat_timeout: "心跳超时" };
++function flashState(s) {
++  const tone = !s || s.error || ["heartbeat_timeout", "blocked"].includes(s.health) ? "bad" : s.health === "running" ? "ok" : "off";
++  return `<span class="tag ${tone}">${FLASH_HEALTH[s?.health] ?? "暂时无法读取"}</span>`;
++}
++
++// 复用现有来源管理和详情栏，不创建文章来源，也不启动本机文章采集脚本。
++function flashControls(view, p, s, rerender) {
++  const disabled = s?.manageable ? "" : "disabled";
++  const command = (action, label) => `<button class="btn small" data-flash="${action}" ${disabled} ${s?.enabled ? "" : "disabled"}>${label}</button>`;
++  view.innerHTML = `<section class="pane">
++    <div class="head"><div><h1>${esc(p.name)}</h1><p class="sub">实时快讯独立运行，关闭浏览器后采集仍会继续。</p></div>
++      <button class="btn small" data-refresh>刷新</button></div>
++    <div class="section-head"><h2>平台开关</h2>
++      <button class="switch" role="switch" aria-label="${esc(p.name)}平台开关" aria-checked="${!!s?.enabled}" data-enable ${disabled}></button>
++      ${flashState(s)}</div>
++    <div class="insp-actions">${command(s?.desired === "running" ? "pause" : "resume", s?.desired === "running" ? "暂停" : "恢复")}
++      ${command("restart","重启")}${command("sync","同步当前列表")}${command("stop","停止")}</div>
++    <div class="section"><h2>今日采集</h2><table class="plain"><thead><tr><th>新增</th><th>重要</th><th>更正及撤回</th><th>入库 P95</th><th>最近心跳</th></tr></thead>
++      <tbody data-flash-stats><tr><td colspan="5">读取中</td></tr></tbody></table></div>
++    <div class="section"><h2>待处理异常</h2><div data-errors>${loading(2)}</div></div>
++    </section><aside class="inspector" aria-label="采集配置"><h2>采集配置</h2>
++      <p class="hint">读取间隔只影响本机队列，网页不会定时刷新。</p>
++      <label>读取间隔（毫秒）<input class="select" type="number" min="50" max="2000" required data-poll value="${s?.options?.poll_ms ?? 100}" ${disabled}></label>
++      <p><label><input type="checkbox" data-collector ${s?.options?.collector_enabled ? "checked" : ""} ${disabled}> 启用采集器</label></p>
++      <button class="btn primary" data-save ${disabled}>保存配置</button>
++      <p class="hint">最近接收 ${s?.received_at ? when(s.received_at) : "—"}</p>
++      <p class="hint">下次重试 ${s?.next_retry_at ? when(s.next_retry_at) : "—"}</p>
++    </aside>`;
++  const apply = (label, run) => act({ title: label, body: `<p>${esc(p.name)}将应用本次操作，其他平台不受影响。</p>`, run,
++    done: () => "已提交，刷新可查看采集状态", after: rerender });
++  view.querySelector("[data-refresh]").onclick = () => { invalidate(); rerender(); };
++  view.querySelector("[data-enable]").onclick = () => apply(s.enabled ? "关闭平台" : "开启平台", () => api.setPlatform(p.id, !s.enabled));
++  view.querySelector("[data-save]").onclick = () => {
++    const poll = view.querySelector("[data-poll]");
++    if (!poll.reportValidity()) return;
++    const options = { poll_ms: poll.valueAsNumber, collector_enabled: view.querySelector("[data-collector]").checked };
++    apply("保存配置", () => api.setPlatform(p.id, s.enabled, options));
++  };
++  view.querySelectorAll("[data-flash]").forEach((b) => b.onclick = () => apply(b.textContent, () => api.flashCommand(p.id, b.dataset.flash)));
++  const tbody = view.querySelector("[data-flash-stats]");
++  api.flashStats().then((result) => {
++    const stats = result.platforms.find((v) => v.platform === p.id);
++    tbody.innerHTML = `<tr><td>${stats.added}</td><td>${stats.important}</td><td>${stats.updates}</td>
++      <td>${stats.p95_ms == null ? "—" : Math.round(stats.p95_ms)+" ms"}</td><td>${s.heartbeat_at ? when(s.heartbeat_at) : "—"}</td></tr>`;
++  }).catch(() => { tbody.innerHTML = '<tr><td colspan="5">暂时读不到统计</td></tr>'; });
++  const reasons = { invalid_entry: "消息校验失败", no_checkpoint_overlap: "断线前的消息已不在列表中", coverage_unverified: "无法核实整个补采区间", range_not_visible: "补采区间不在页面中", disconnected: "页面连接中断", worker_exit: "采集进程异常退出", database_write: "数据库写入失败", challenge: "来源要求人工验证", http_429: "来源限制访问频率" };
++  const box = view.querySelector("[data-errors]");
++  api.failures({ platform:p.id, limit:20 }).then((failures) => {
++    box.innerHTML = failures.map((e) => `<div class="callout">${esc(reasons[e.reason] ?? e.reason)} · ${when(e.occurred_at)}
++      ${e.retryable && e.status === "open" && s?.enabled ? `<button class="btn small" data-retry="${esc(e.id)}" ${disabled}>重试</button>` : ""}
++      <button class="btn small" data-close="${esc(e.id)}" ${disabled}>关闭异常</button></div>`).join("") || '<p class="hint">暂无待处理异常</p>';
++    box.querySelectorAll("[data-retry],[data-close]").forEach((b) => b.onclick = () => apply(b.textContent, () =>
++      api.flashCommand(p.id, b.dataset.retry ? "retry" : "close", { failure_id: b.dataset.retry || b.dataset.close })));
++  }).catch((error) => { box.innerHTML = errorBlock(error); });
+ }
+
+@@ -728,5 +799,5 @@
+       const label = (k) => `${Number(k.slice(5, 7))}/${Number(k.slice(8))}`;
+       const max = Math.max(1, ...[...rows.values()].flat());
+-      const multiples = PLATFORMS.map((p) => {
++      const multiples = LIVE.map((p) => {
+         if (p.planned) return `<div class="mrow planned"><span class="name with-pf">${pfIcon(p.id, { size: "sm" })}${esc(p.name)}</span><span class="bars" style="display:flex;align-items:center">待接入</span><span class="total">—</span><span class="chg"></span></div>`;
+         const vals = rows.get(p.id);
+--- a/Knowledge&Community/scripts/serve-pc.mjs
++++ b/Knowledge&Community/scripts/serve-pc.mjs
+@@ -27,8 +27,15 @@
+
+ const U = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+-const PLATFORM = "(?:x|wechat|douyin|xiaohongshu)";
++const PLATFORM = "(?:x|wechat|douyin|xiaohongshu|cls|jin10)";
+ const re = (source) => new RegExp(`^${source}$`, "i");
+ // 每条规则：方法、路径、允许的查询参数。查询参数逐个检查，未列出的一律拒绝。
+ const ROUTES = [
++  ["POST", re("/v1/collectors/(?:cls|jin10)/commands"), []],
++  ["GET", re("/v1/flash-news"), ["platform","important_only","keyword","category","start_time","end_time","cursor","limit"]],
++  ["GET", re("/v1/flash-news/stats"), ["platform","start_time","end_time"]],
++  ["GET", re("/v1/flash-news/changes"), ["platform","important_only","after","limit"]],
++  ["GET", re("/v1/flash-news/stream"), ["platform","important_only","after"]],
++  ["GET", re(`/v1/flash-news/${U}`), []],
++  ["GET", re(`/v1/flash-news/${U}/versions`), ["cursor","limit"]],
+   ["GET", re("/v1/monitoring"), []],
+   ["GET", re("/v1/sources"), ["include_latest"]],
+@@ -89,5 +96,7 @@
+   async function proxy(request, response, url) {
+     const media = url.pathname.includes("/media/");
+-    const headers = { Accept: media ? "image/*, video/*" : "application/json" };
++    const sse = url.pathname === "/v1/flash-news/stream";
++    const headers = { Accept: sse ? "text/event-stream" : media ? "image/*, video/*" : "application/json" };
++    if (sse && request.headers["last-event-id"]) headers["Last-Event-ID"] = request.headers["last-event-id"];
+     if (token) headers.Authorization = `Bearer ${token}`;
+     let body;
+@@ -104,6 +113,7 @@
+         method: request.method, headers, body, redirect: "error", signal: abort.signal,
+       });
++      if (sse) clearTimeout(timer);
+       const forwarded = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+-      for (const name of ["content-type", "content-length", "x-request-id", "retry-after"]) {
++      for (const name of ["content-type", "content-length", "x-request-id", "retry-after", "x-accel-buffering"]) {
+         const value = upstreamResponse.headers.get(name);
+         if (value) forwarded[name] = value;
+--- a/Knowledge&Community/web/pc/model.mjs
++++ b/Knowledge&Community/web/pc/model.mjs
+@@ -8,8 +8,9 @@
+   { id: "douyin", name: "抖音", kind: "视频", icon: "/assets/platform-douyin.svg", manualOnly: true },
+   { id: "x", name: "X", kind: "短帖", icon: "/assets/platform-x.svg" },
+-  { id: "cls", name: "财联社电报", kind: "快讯", mark: "财", tone: "#c8102e", planned: true },
+-  { id: "jin10", name: "金十数据", kind: "快讯", mark: "金十", tone: "#1f5fbf", planned: true },
++  { id: "cls", name: "财联社电报", kind: "快讯", mark: "财", tone: "#c8102e", flash: true },
++  { id: "jin10", name: "金十数据", kind: "快讯", mark: "金十", tone: "#1f5fbf", flash: true },
+ ];
+-export const LIVE = PLATFORMS.filter((p) => !p.planned);
++// 关注、文章统计与定时任务保持原有平台范围。
++export const LIVE = PLATFORMS.filter((p) => !p.planned && !p.flash);
+ // 拉丁字母结尾的平台名（如 X）后面接中文时补一个空格。
+ export const nameSp = (name) => (/[A-Za-z0-9]$/.test(name) ? `${name} ` : name);
+--- a/Knowledge&Community/tests/pc/server.test.mjs
++++ b/Knowledge&Community/tests/pc/server.test.mjs
+@@ -29,5 +29,9 @@
+   assert.equal(matchRoute("POST", u(`/v1/sources/${SID}/actions/archive`)), null);
+   assert.equal(matchRoute("POST", u(`/v1/sources/${SID}/actions/request-delete`)), null);
+-  assert.equal(matchRoute("GET", u("/v1/collectors/cls/settings")), null);
++  assert.equal(matchRoute("GET", u("/v1/collectors/cls/settings")), "ok");
++  assert.equal(matchRoute("POST", u("/v1/collectors/jin10/commands")), "ok");
++  assert.equal(matchRoute("POST", u("/v1/collectors/x/commands")), null);
++  assert.equal(matchRoute("GET", u("/v1/flash-news/stream?after=1&important_only=true")), "ok");
++  assert.equal(matchRoute("GET", u("/v1/flash-news/stream?token=ignored")), "query");
+   assert.equal(matchRoute("DELETE", u(`/v1/sources/${SID}/collection-schedule`)), "method");
+   assert.equal(matchRoute("GET", u("/v1/sources?owner=me")), "query");
+--- a/Knowledge&Community/tests/pc/model.test.mjs
++++ b/Knowledge&Community/tests/pc/model.test.mjs
+@@ -8,7 +8,7 @@
+ const NOW = Date.parse("2026-12-14T06:30:00Z"); // 北京时间 14:30
+
+-test("平台登记表：已接入四个，快讯两个待接入", () => {
+-  assert.deepEqual(PLATFORMS.filter((p) => !p.planned).map((p) => p.id), ["wechat", "xiaohongshu", "douyin", "x"]);
+-  assert.ok(PLATFORMS.filter((p) => p.planned).every((p) => p.mark && p.tone));
++test("统一登记六个平台，单独识别两个快讯来源", () => {
++  assert.deepEqual(PLATFORMS.filter((p) => !p.planned).map((p) => p.id), ["wechat", "xiaohongshu", "douyin", "x", "cls", "jin10"]);
++  assert.ok(PLATFORMS.filter((p) => p.flash).every((p) => p.mark && p.tone));
+   assert.equal(nameSp("X"), "X ");
+   assert.equal(nameSp("公众号"), "公众号");

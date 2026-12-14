@@ -130,8 +130,20 @@ def archive_content_asset(
             if size <= 0 or head["ContentLength"] != size:
                 raise ValueError("rustfs_size_mismatch")
             cur.execute(
-                "UPDATE data.content_objects SET status='ready',sha256=%s,media_type=%s WHERE id=%s",
-                (digest, mime, oid),
+                """UPDATE data.content_objects SET status='ready',sha256=%s,media_type=%s,
+                   presentation=CASE WHEN %s AND presentation IS NULL
+                         THEN jsonb_build_object('role','poster') ELSE presentation END WHERE id=%s""",
+                (
+                    digest,
+                    mime,
+                    (platform == "douyin" and role == "poster")
+                    or (
+                        platform == "xiaohongshu"
+                        and role == "image"
+                        and asset.get("poster") is True
+                    ),
+                    oid,
+                ),
             )
             audit(cur, content["source_id"], oid, None, "stored", policy["basis"])
     return {**base, "status": "ready", "sha256": digest, "bytes": size}

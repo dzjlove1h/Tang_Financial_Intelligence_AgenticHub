@@ -1,0 +1,69 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "mobile-current",
+      "url": "http://127.0.0.1:4173",
+      "port": 4173
+    },
+    {
+      "name": "mobile-v2-design",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "scripts/serve-design-v2.mjs"
+      ],
+      "port": 4174
+    },
+    {
+      "name": "mobile-dev",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "set DATA_PLATFORM_URL=http://127.0.0.1:4173&& set MOBILE_DEEPSEEK_URL=http://127.0.0.1:18764&& set MOBILE_PORT=4176&& node scripts/serve-mobile.mjs"
+      ],
+      "port": 4176
+    },
+    {
+      "name": "pc-design",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "scripts/serve-design-pc.mjs"
+      ],
+      "port": 4177
+    },
+    {
+      "name": "pc",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "scripts/serve-pc.mjs"
+      ],
+      "port": 4178
+    },
+    {
+      "name": "flash-mock",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "tests/pc/flash-mock.mjs"
+      ],
+      "port": 18799
+    },
+    {
+      "name": "flash-mock-readonly",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "set FLASH_MOCK_READONLY=1&& node tests/pc/flash-mock.mjs"
+      ],
+      "port": 18799
+    },
+    {
+      "name": "pc-isolated",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "set DATA_PLATFORM_URL=http://127.0.0.1:18799&& set PC_PORT=4179&& node scripts/serve-pc.mjs"
+      ],
+      "port": 4179
+    }
+  ]
+}

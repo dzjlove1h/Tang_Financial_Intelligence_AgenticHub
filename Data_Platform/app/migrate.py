@@ -14,6 +14,10 @@ def upgrade() -> None:
         if not cursor.fetchone():
             cursor.execute("CREATE ROLE dp_app LOGIN")
         cursor.execute("ALTER ROLE dp_app PASSWORD %s", (os.environ["APP_DB_PASSWORD"],))
+        cursor.execute("SELECT 1 FROM pg_roles WHERE rolname = 'id_app'")
+        if not cursor.fetchone():
+            cursor.execute("CREATE ROLE id_app LOGIN")
+        cursor.execute("ALTER ROLE id_app PASSWORD %s", (os.environ["IDENTITY_DB_PASSWORD"],))
         cursor.execute("CREATE SCHEMA IF NOT EXISTS dp_meta")
         cursor.execute(
             "CREATE TABLE IF NOT EXISTS dp_meta.migrations "

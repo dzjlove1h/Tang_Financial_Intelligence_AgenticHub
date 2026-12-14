@@ -1,0 +1,40 @@
+# Separate from the collection stack. Use this overlay only for knowledge services.
+x-knowledge: &knowledge
+  image: ${KNOWLEDGE_IMAGE:-tang-knowledge:dev}
+  environment: &db
+    PGHOST: db
+    PGDATABASE: platform
+    KNOWLEDGE_DB_PASSWORD: ${KNOWLEDGE_DB_PASSWORD:?run scripts/init-local.ps1}
+services:
+  knowledge-migrate:
+    <<: *knowledge
+    command: ["python", "-m", "knowledge.migrate"]
+    environment:
+      <<: *db
+      PGUSER: postgres
+      PGPASSWORD: ${DB_ADMIN_PASSWORD}
+  knowledge:
+    <<: *knowledge
+    build:
+      context: .
+      dockerfile: Dockerfile.knowledge
+      additional_contexts:
+        community: "../Knowledge&Community/service"
+        ddl: ./database/knowledge
+      args:
+        PLATFORM: ${DP_API_IMAGE:-tang-data-platform-api:dev}
+    environment:
+      <<: *db
+      PGUSER: dp_app
+      PGPASSWORD: ${APP_DB_PASSWORD}
+      IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD}
+      DP_ENV: ${DP_ENV:-production}
+      DP_PUBLIC_ORIGIN: ${DP_PUBLIC_ORIGIN:-}
+    ports:
+      - "127.0.0.1:${KNOWLEDGE_PORT:-18765}:8000"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 8s
+      timeout: 4s
+      retries: 6

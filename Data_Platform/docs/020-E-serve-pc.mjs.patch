@@ -1,0 +1,72 @@
+--- a/Knowledge&Community/scripts/serve-pc.mjs
++++ b/Knowledge&Community/scripts/serve-pc.mjs
+@@ -7,6 +7,7 @@
+ //   PC_API_TOKEN       可选的成员令牌，只在服务端使用
+ //   DATA_PLATFORM_DIR  中台代码目录，默认同仓 ../Data_Platform；用来启动本机采集程序
+ // /pc/workers 管理本机采集程序（见 scripts/pc-workers.mjs）：只接受同源 JSON 写请求，平台名走白名单。
++import { analysisBody, analysisRoute, fusionAllowed, markAnalysis } from "./analysis-routes.mjs";
+ import { createServer } from "node:http";
+ import { readFile } from "node:fs/promises";
+ import { extname, resolve } from "node:path";
+@@ -90,19 +91,22 @@ async function readBody(request) {
+   return body;
+ }
+
+-export function createPcServer({ upstream = "http://127.0.0.1:18761", token, fetcher = globalThis.fetch, workers = null } = {}) {
++export function createPcServer({ upstream = "http://127.0.0.1:18761", token, fusion = process.env.READER_FUSION === "simulation", fetcher = globalThis.fetch, workers = null } = {}) {
+   const upstreamOrigin = new URL(upstream).origin;
++  const analysis = Boolean(token) && fusionAllowed(fusion,upstreamOrigin);
+
+   async function proxy(request, response, url) {
+     const media = url.pathname.includes("/media/");
+     const sse = url.pathname === "/v1/flash-news/stream";
+     const headers = { Accept: sse ? "text/event-stream" : media ? "image/*, video/*" : "application/json" };
+     if (sse && request.headers["last-event-id"]) headers["Last-Event-ID"] = request.headers["last-event-id"];
++    if (media && !url.search && /^bytes=(?:\d+-\d*|-\d+)$/.test(request.headers.range || "")) headers.Range=request.headers.range;
+     if (token) headers.Authorization = `Bearer ${token}`;
+     let body;
+     if (request.method !== "GET") {
+       if (!/^application\/json(?:\s*;|$)/i.test(request.headers["content-type"] ?? "")) return answer(response, 415, "json_required");
+       body = await readBody(request);
++      if (url.pathname.includes("/analysis") && !analysisBody(url.pathname, body)) return answer(response,422,"invalid_analysis");
+       headers["Content-Type"] = "application/json";
+     }
+     const abort = new AbortController();
+@@ -114,7 +118,7 @@ export function createPcServer({ upstream = "http://127.0.0.1:18761", token, fet
+       });
+       if (sse) clearTimeout(timer);
+       const forwarded = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+-      for (const name of ["content-type", "content-length", "x-request-id", "retry-after", "x-accel-buffering"]) {
++      for (const name of ["content-type", "content-length", "content-range", "accept-ranges", "x-request-id", "retry-after", "x-accel-buffering"]) {
+         const value = upstreamResponse.headers.get(name);
+         if (value) forwarded[name] = value;
+       }
+@@ -160,7 +164,13 @@ export function createPcServer({ upstream = "http://127.0.0.1:18761", token, fet
+     const path = url.pathname;
+
+     if (path.startsWith("/v1/") || path.startsWith("/v2/")) {
+-      const verdict = matchRoute(request.method, url);
++      let verdict;
++      if (path.includes("/analysis")) {
++        const code = analysis ? analysisRoute(url, request.method) : 404;
++        if (code !== 200) return answer(response,code,"analysis_unavailable");
++        if (request.headers["sec-fetch-site"] === "cross-site" || ["forwarded","x-forwarded-for","x-forwarded-host","x-forwarded-proto"].some(k => k in request.headers)) return answer(response,403,"origin_denied");
++        verdict = "ok";
++      } else verdict = matchRoute(request.method, url);
+       if (verdict === null) return answer(response, 404, "not_found");
+       if (verdict === "method") return answer(response, 405, "method_not_allowed");
+       if (verdict === "query") return answer(response, 400, "invalid_query");
+@@ -181,10 +191,12 @@ export function createPcServer({ upstream = "http://127.0.0.1:18761", token, fet
+     if (path === "/") file = new URL("index.html", pcRoot);
+     else if (/^\/[a-z-]+\.(?:mjs|css)$/.test(path)) file = new URL(path.slice(1), pcRoot);
+     else if (/^\/assets\/[a-z0-9-]+\.(?:svg|png)$/.test(path)) file = new URL(path.slice(1), pcRoot);
++    else if (analysis && ["/mobile/fusion-panel.mjs","/mobile/fusion.css"].includes(path)) file=new URL(path.slice(8),mobileRoot);
+     else if (/^\/mobile\/[a-z-]+\.mjs$/.test(path) && SHARED.has(path.slice(8))) file = new URL(path.slice(8), mobileRoot);
+     if (!file) return answer(response, 404, "not_found");
+     try {
+-      const content = await readFile(file);
++      let content = await readFile(file);
++      if (path === "/" && analysis) content = Buffer.from(markAnalysis(content.toString()));
+       response.writeHead(200, {
+         "Content-Type": types[extname(file.pathname)] ?? "application/octet-stream",
+         "Content-Length": content.length, "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff",

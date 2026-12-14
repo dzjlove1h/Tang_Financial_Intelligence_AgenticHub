@@ -21,8 +21,8 @@ import sys
 from unittest.mock import patch
 
 from app.db import database
-from app.enrichment import Analysis, CloudAnalysis, process_one
-from app.listen_preparation import queue_media_summary, queue_summary_speech, queue_transcripts
+from app.enrichment import Analysis, CloudAnalysis, process_one, queue_summary
+from app.listen_preparation import queue_summary_speech, queue_transcripts
 
 source_id = sys.argv[1]
 with database() as cursor:
@@ -35,18 +35,23 @@ with database() as cursor:
         cursor.execute("""INSERT INTO data.content_objects(content_id,version,kind,object_key,status)
                         VALUES (%s,1,%s,%s,'ready')""", (id, kind, f"test/{id}/{object_name}"))
     queue_transcripts(cursor)
+    cursor.execute("""SELECT o.kind FROM data.content_transcripts t JOIN data.content_objects o
+                    ON t.object_id=o.id WHERE o.content_id=ANY(%s::uuid[])""", (list(contents.values()),))
+    assert [row["kind"] for row in cursor.fetchall()] == ["video"], "Expect video only"
+    # Earlier authorized image results must remain usable without a running OCR engine.
     cursor.execute(
-        """UPDATE data.content_transcripts t SET transcript='营业收入增长。',processing_status='succeeded'
-           FROM data.content_objects o WHERE o.id=t.object_id AND o.content_id=%s""",
+        """INSERT INTO data.content_transcripts
+            (object_id,model_name,input_content_version,transcript,processing_status)
+            SELECT id,'legacy-ocr-fixture',1,'营业收入增长。','succeeded'
+            FROM data.content_objects WHERE content_id=%s AND kind='image'""",
         (contents["image-only"],),
     )
-    assert cursor.rowcount == 1, "The authorized image must have a transcript job"
-    queue_media_summary(cursor)
-    cursor.execute(
-        "SELECT id FROM data.content_processing_runs WHERE content_id=%s",
-        (contents["image-only"],),
-    )
-    run = cursor.fetchone()["id"]
+    assert cursor.rowcount == 1
+    # 034 requires an explicit version. Never select another fixture from the global queue.
+    cursor.execute("SELECT digest FROM data.summary_candidate(%s,1)", (contents["image-only"],))
+    digest = cursor.fetchone()["digest"]
+    assert digest
+    run = queue_summary(cursor, contents["image-only"], 1, digest)["id"]
 with database() as cursor:
     cursor.execute("SELECT pg_advisory_xact_lock(731022)")
     summary = Analysis(summary="收入提升。", keywords=[], category="其他", tags=[], entities=[], viewpoints=[])
@@ -119,7 +124,7 @@ with database() as cursor:
     cursor.execute("SAVEPOINT refresh_fixture")
     cursor.execute(
         """UPDATE data.content_summaries a SET summary='该版本的摘要已重新生成。'
-           FROM data.current_summary_run(%s,1) r WHERE a.run_id=r.id""", (id,),
+           FROM data.summary_view(%s,1) r WHERE a.run_id=r.published_id""", (id,),
     )
     assert cursor.rowcount == 1
     cursor.execute("SELECT data.listen_status(%s,1,%s,%s) AS listen", (id, MODEL, list(VOICES)))

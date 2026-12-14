@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1050" width="1240" height="1050" role="img" aria-labelledby="ztitle zdesc" font-family="Microsoft YaHei, PingFang SC, sans-serif">
+<title id="ztitle">026 · 手动对照两张原图和一段视频</title>
+<desc id="zdesc">三次手动调用。DeepSeek 对照原图，GLM 只收一段带声短片，分别评估字幕、画面与听写。保留本地 ASR。未切换生产路由。</desc>
+<defs><marker id="endz" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#64848a"/></marker></defs>
+<rect x="0" y="0" width="1240" height="1050" rx="0" fill="#f5f9f8" stroke="none" stroke-width="1.5"/>
+<rect x="0" y="0" width="1240" height="135" rx="0" fill="#10363d" stroke="none" stroke-width="1.5"/>
+<text x="45" y="56" font-size="36" fill="white" font-weight="700" text-anchor="start">原图与视频的手动对照</text>
+<text x="45" y="101" font-size="21" fill="#c6e9e0" font-weight="500" text-anchor="start">同一份材料分别交给本地和云端。按原件核对，不提供旧识别结果。</text>
+<text x="1194" y="52" font-size="21" fill="#b2e8d9" font-weight="700" text-anchor="end">026   /   模型验证</text>
+<text x="1194" y="100" font-size="18" fill="#dcece9" font-weight="500" text-anchor="end">2026-12-14   ·   3 次调用，0 重试</text>
+<g>
+<rect x="40" y="163" width="372" height="110" rx="14" fill="#e6f5ef" stroke="#95c9b9" stroke-width="1.5"/>
+<text x="63" y="204" font-size="25" fill="#086a61" font-weight="700" text-anchor="start">01   两张原图</text>
+<text x="63" y="244" font-size="21" fill="#3e5963" font-weight="500" text-anchor="start">解禁表与第 9 页各发一次</text>
+</g>
+<g>
+<rect x="434" y="163" width="766" height="110" rx="14" fill="#eaf2fc" stroke="#adc5df" stroke-width="1.5"/>
+<text x="457" y="204" font-size="25" fill="#255990" font-weight="700" text-anchor="start">02   黄金视频只发一次，画面与语音分开评分</text>
+<text x="457" y="244" font-size="21" fill="#3e5963" font-weight="500" text-anchor="start">截取开头 18 秒，保留音轨。前 6 秒遮住底部字幕，后 12 秒可见。</text>
+</g>
+<path d="M226 273 V307" stroke="#64848a" stroke-width="2.4" fill="none" marker-end="url(#endz)"/>
+<g>
+<rect x="40" y="310" width="372" height="205" rx="14" fill="white" stroke="#c5d6d6" stroke-width="1.5"/>
+<text x="63" y="346" font-size="19" fill="#086a61" font-weight="700" text-anchor="start">原图识别</text>
+<text x="63" y="388" font-size="27" fill="#10363d" font-weight="700" text-anchor="start">DeepSeek Flash</text>
+<text x="63" y="426" font-size="20" fill="#3e5963" font-weight="500" text-anchor="start">表格数据 60 / 60，表头 6 / 6</text>
+<text x="63" y="459" font-size="20" fill="#3e5963" font-weight="500" text-anchor="start">第 9 页错 0 字，公式 2 / 2</text>
+<text x="63" y="492" font-size="18" fill="#3e5963" font-weight="500" text-anchor="start">两次分别为 1.476 和 1.196 秒</text>
+</g>
+<g>
+<rect x="40" y="527" width="372" height="166" rx="14" fill="#ecf2f2" stroke="#c5d6d6" stroke-width="1.5"/>
+<text x="63" y="566" font-size="23" fill="#10363d" font-weight="700" text-anchor="start">本地 OCR</text>
+<text x="63" y="607" font-size="20" fill="#3e5963" font-weight="500" text-anchor="start">表格数据 57 / 60，表头 4 / 6</text>
+<text x="63" y="638" font-size="20" fill="#3e5963" font-weight="500" text-anchor="start">第 9 页错 8 字，公式 0 / 2</text>
+<text x="63" y="671" font-size="18" fill="#3e5963" font-weight="500" text-anchor="start">中位用时为 1.191 和 1.466 秒</text>
+</g>
+<path d="M226 693 V728" stroke="#64848a" stroke-width="2.4" fill="none" marker-end="url(#endz)"/>
+<g>
+<rect x="40" y="731" width="372" height="108" rx="14" fill="#e6f5ef" stroke="#95c9b9" stroke-width="1.5"/>
+<text x="63" y="773" font-size="24" fill="#086a61" font-weight="700" text-anchor="start">难图可手动复核</text>
+<text x="63" y="811" font-size="19" fill="#3e5963" font-weight="500" text-anchor="start">只有两张，仍需核对原图</text>
+</g>
+<path d="M226 839 V866 H620" stroke="#64848a" stroke-width="2.4" fill="none" />
+<path d="M620 273 V307" stroke="#64848a" stroke-width="2.4" fill="none" marker-end="url(#endz)"/>
+<g>
+<rect x="434" y="310" width="372" height="205" rx="14" fill="white" stroke="#c5d6d6" stroke-width="1.5"/>
+<text x="457" y="346" font-size="19" fill="#255990" font-weight="700" text-anchor="start">画面与字幕</text>
+<text x="457" y="388" font-size="27" fill="#10363d" font-weight="700" text-anchor="start">GLM-5.3-Flash</text>
+<text x="457" y="426" font-size="20" fill="#3e5963" font-weight="500" text-anchor="start">识别 4 / 4 场景，字幕完整 8 / 10</text>
+<text x="457" y="459" font-size="20" fill="#3e5963" font-weight="500" text-anchor="start">7 条完整且起点误差在半秒内</text>
+<text x="457" y="492" font-size="18" fill="#3e5963" font-weight="500" text-anchor="start">整段视频请求耗时 51.416 秒</text>
+</g>
+<g>
+<rect x="434" y="527" width="372" height="166" rx="14" fill="#ecf2f2" stroke="#c5d6d6" stroke-width="1.5"/>
+<text x="457" y="566" font-size="23" fill="#10363d" font-weight="700" text-anchor="start">本地抽帧与 OCR</text>
+<text x="457" y="607" font-size="20" fill="#3e5963" font-weight="500" text-anchor="start">扫描 43 帧，抽取 6 帧识读</text>
+<text x="457" y="638" font-size="20" fill="#3e5963" font-weight="500" text-anchor="start">整句字幕命中 2 / 10</text>
+<text x="457" y="671" font-size="18" fill="#3e5963" font-weight="500" text-anchor="start">抽帧和识别用时 6.413 秒</text>
+</g>
+<path d="M620 693 V728" stroke="#64848a" stroke-width="2.4" fill="none" marker-end="url(#endz)"/>
+<g>
+<rect x="434" y="731" width="372" height="108" rx="14" fill="#eaf2fc" stroke="#adc5df" stroke-width="1.5"/>
+<text x="457" y="773" font-size="24" fill="#255990" font-weight="700" text-anchor="start">仅补充画面与定位</text>
+<text x="457" y="811" font-size="19" fill="#3e5963" font-weight="500" text-anchor="start">短句有漏识，时间不能精确到帧</text>
+</g>
+<path d="M620 839 V866 H620" stroke="#64848a" stroke-width="2.4" fill="none" />
+<path d="M1014 273 V307" stroke="#64848a" stroke-width="2.4" fill="none" marker-end="url(#endz)"/>
+<g>
+<rect x="828" y="310" width="372" height="205" rx="14" fill="white" stroke="#c5d6d6" stroke-width="1.5"/>
+<text x="851" y="346" font-size="19" fill="#99500c" font-weight="700" text-anchor="start">音轨盲测</text>
+<text x="851" y="388" font-size="27" fill="#10363d" font-weight="700" text-anchor="start">GLM-5.3-Flash</text>
+<text x="851" y="426" font-size="20" fill="#3e5963" font-weight="500" text-anchor="start">模型报告音频不可用</text>
+<text x="851" y="459" font-size="20" fill="#3e5963" font-weight="500" text-anchor="start">前后两段均未返回听写内容</text>
+<text x="851" y="492" font-size="18" fill="#3e5963" font-weight="500" text-anchor="start">与左侧画面共用同一次请求</text>
+</g>
+<g>
+<rect x="828" y="527" width="372" height="166" rx="14" fill="#ecf2f2" stroke="#c5d6d6" stroke-width="1.5"/>
+<text x="851" y="566" font-size="23" fill="#10363d" font-weight="700" text-anchor="start">本地 ASR</text>
+<text x="851" y="607" font-size="20" fill="#3e5963" font-weight="500" text-anchor="start">未露出的 24 字全部正确</text>
+<text x="851" y="638" font-size="20" fill="#3e5963" font-weight="500" text-anchor="start">全段 92 字仅 1 个同音字差异</text>
+<text x="851" y="671" font-size="18" fill="#3e5963" font-weight="500" text-anchor="start">三次中位数为 7.849 秒</text>
+</g>
+<path d="M1014 693 V728" stroke="#64848a" stroke-width="2.4" fill="none" marker-end="url(#endz)"/>
+<g>
+<rect x="828" y="731" width="372" height="108" rx="14" fill="#fff3e2" stroke="#e3b87c" stroke-width="1.5"/>
+<text x="851" y="773" font-size="24" fill="#99500c" font-weight="700" text-anchor="start">保留本地语音转录</text>
+<text x="851" y="811" font-size="19" fill="#3e5963" font-weight="500" text-anchor="start">优先复用已有转录，避免重复解析</text>
+</g>
+<path d="M1014 839 V866 H620" stroke="#64848a" stroke-width="2.4" fill="none" />
+<path d="M620 866 V894" stroke="#64848a" stroke-width="2.4" fill="none" marker-end="url(#endz)"/>
+<rect x="40" y="897" width="1160" height="122" rx="14" fill="#10363d" stroke="none" stroke-width="1.5"/>
+<text x="64" y="945" font-size="26" fill="#fff" font-weight="700" text-anchor="start">维持手动模式，未切换生产路由</text>
+<text x="64" y="987" font-size="19" fill="#c6e9e0" font-weight="500" text-anchor="start">不自动外发，不批量处理历史内容。本次结果仅适用于这三个样本。</text>
+<text x="1175" y="945" font-size="29" fill="#fff" font-weight="700" text-anchor="end">¥0.032326</text>
+<text x="1175" y="987" font-size="18" fill="#c6e9e0" font-weight="500" text-anchor="end">按返回用量与公开价估算，未核对实扣</text>
+</svg>

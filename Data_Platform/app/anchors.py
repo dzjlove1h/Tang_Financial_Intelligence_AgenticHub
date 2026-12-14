@@ -22,13 +22,14 @@ class Anchor(BaseModel):
 
 
 def locate(paragraphs: list[dict], anchor: Anchor) -> list[dict]:
+    """Find up to two exact contextual hits, measured in Unicode code points."""
     candidates = []
     for paragraph in paragraphs:
         text = paragraph["text"]
         position = text.find(anchor.selected_text)
         while position >= 0:
             end = position + len(anchor.selected_text)
-            if text[:position].endswith(anchor.prefix) and text[end:].startswith(anchor.suffix):
+            if text.endswith(anchor.prefix, 0, position) and text.startswith(anchor.suffix, end):
                 candidates.append({"paragraph_id": paragraph["id"], "start": position, "end": end})
                 if len(candidates) > 1:
                     return candidates
@@ -38,10 +39,21 @@ def locate(paragraphs: list[dict], anchor: Anchor) -> list[dict]:
 
 @router.post("/{content_id}/anchors/resolve")
 def resolve(content_id: UUID, anchor: Anchor, actor: CurrentActor) -> dict:
+    """Resolve one authorized V1 segment or raise 422 on an invalid original."""
     original = read(content_id, actor, anchor.original_version)
-    original_text = next(
-        (p["text"] for p in original["paragraphs"] if p["id"] == anchor.paragraph_id), None
-    )
+    validate_original(original["paragraphs"], anchor)
+    target = read(content_id, actor, anchor.target_version)
+    return {
+        "content_id": str(content_id),
+        "version": target["version"],
+        "source_url": target["source_url"],
+        **resolve_position(anchor, target["paragraphs"], target["version"]),
+    }
+
+
+def validate_original(paragraphs: list[dict], anchor: Anchor) -> None:
+    """Check the saved quote against its original version, raising 422 on mismatch."""
+    original_text = next((p["text"] for p in paragraphs if p["id"] == anchor.paragraph_id), None)
     end = anchor.start + len(anchor.selected_text)
     if (
         original_text is None
@@ -50,21 +62,18 @@ def resolve(content_id: UUID, anchor: Anchor, actor: CurrentActor) -> dict:
         or not original_text[end:].startswith(anchor.suffix)
     ):
         raise HTTPException(422, "Selection does not match its original version")
-    target = read(content_id, actor, anchor.target_version)
-    result = {
-        "content_id": str(content_id),
-        "version": target["version"],
-        "source_url": target["source_url"],
-    }
-    if target["version"] == original["version"]:
+
+
+def resolve_position(anchor: Anchor, paragraphs: list[dict], version: int) -> dict:
+    """Resolve a validated anchor with the same rules for V1 and private reading."""
+    if version == anchor.original_version:
         return {
-            **result,
             "status": "resolved",
             "paragraph_id": anchor.paragraph_id,
             "start": anchor.start,
-            "end": end,
+            "end": anchor.start + len(anchor.selected_text),
         }
-    hits = locate(target["paragraphs"], anchor)
+    hits = locate(paragraphs, anchor)
     if len(hits) == 1:
-        return {**result, "status": "resolved", **hits[0]}
-    return {**result, "status": "ambiguous" if hits else "missing"}
+        return {"status": "resolved", **hits[0]}
+    return {"status": "ambiguous" if hits else "missing"}

@@ -9,7 +9,10 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from scripts.collect_weixinmp import PACKAGES
-from scripts.run_collectors import failure
+from scripts.read_wechat_latest import read_latest
+from scripts.run_collectors import command_for, failure
+from scripts.run_wechat_lookup import _read, refreshed
+from scripts.wechat_locator import lead_key
 
 PACKAGE = PACKAGES["weixinmp_v2"]
 with patch.object(sys, "path", [str(PACKAGE), *sys.path]):
@@ -51,6 +54,136 @@ def local():
 
 
 class ProfileTests(unittest.TestCase):
+    def test_public_locator_matches_only_one_fresh_lead_without_loading_the_article(self):
+        key = lead_key(URL.replace("http:", "https:"))
+        self.assertIsNotNone(key)
+        self.assertEqual(
+            key, lead_key("https://mp.weixin.qq.com/s?sn=xyz&mid=123&idx=1&__biz=abc==")
+        )
+        self.assertNotIn("private", key)
+        first = local()
+        rows = {profile.DATA + b"\x01first": first}
+        with (
+            patch.object(profile, "_database"),
+            patch.object(profile, "_rows", return_value=rows),
+            patch.object(profile, "_profile", side_effect=lambda db, data, k: data[k]),
+            patch.object(profile.Head, "fetch", side_effect=AssertionError("unexpected read")),
+            patch("time.time", return_value=NOW),
+        ):
+            self.assertEqual(_read(key, profile)["uid"], "gh_one")
+            self.assertEqual(_read("lead:" + "0" * 64, profile)["state"], "wechat_not_found")
+            first["TimeNow"] = NOW - 21601
+            self.assertEqual(_read(key, profile)["state"], "wechat_not_found")
+            rows[profile.DATA + b"\x01second"] = local()
+            first["TimeNow"] = NOW - 100
+            self.assertEqual(_read(key, profile)["state"], "wechat_ambiguous")
+
+    def test_exact_original_id_resolves_the_real_name_but_never_a_matching_nickname(self):
+        first = local()
+        second = dict(local(), AccountInfo={"NickName": "gh_one", "UserName": "gh_two"})
+        rows = {profile.DATA + b"\x01" + bytes([i]): v for i, v in enumerate([first, second])}
+        with (
+            patch.object(profile, "_database"),
+            patch.object(profile, "_rows", return_value=rows),
+            patch.object(profile, "_profile", side_effect=lambda db, data, k: data[k]),
+            patch("time.time", return_value=NOW),
+        ):
+            self.assertEqual(profile.read_profiles({"gh_one"}), {"gh_one": second})
+            result = _read("gh_one", profile)
+            self.assertEqual((result["name"], result["uid"]), (NAME, "gh_one"))
+            self.assertEqual(result, _read(NAME, profile))
+            self.assertEqual(_read("gh_notfound", profile)["state"], "wechat_not_found")
+            first["TimeNow"] = NOW - 21601
+            self.assertIsNone(_read("gh_one", profile)["published"])
+            rows[profile.DATA + b"\x01dup"] = first
+            self.assertEqual(_read("gh_one", profile)["state"], "wechat_ambiguous")
+
+    def test_ambiguous_cache_never_yields_a_candidate(self):
+        with patch.object(profile, "read_profiles", return_value={NAME: None}):
+            self.assertEqual(_read(NAME, profile), {"state": "wechat_ambiguous"})
+
+    def test_candidate_reports_verified_time_and_keeps_only_identity_when_stale(self):
+        row = local()
+        with (
+            patch.object(profile, "read_profiles", return_value={NAME: row}),
+            patch("time.time", return_value=NOW),
+        ):
+            fresh = _read(NAME, profile)
+            self.assertEqual(fresh["uid"], "gh_one")
+            self.assertEqual(fresh["published"], "1970-01-02T01:33:20+00:00")
+            row["TimeNow"] = NOW - 21601
+            stale = _read(NAME, profile)
+            self.assertEqual(stale["uid"], fresh["uid"])
+            self.assertIsNone(stale["published"])
+            row["TimeNow"] = NOW + 60
+            self.assertEqual(_read(NAME, profile)["state"], "wechat_cache_unavailable")
+            item = dict(id="j", account_name=NAME, external_account_id="gh_one", after_ms=0)
+            self.assertEqual(refreshed([item], profile), [])
+
+    def test_follow_scope_never_dispatches_desktop_on_failure(self):
+        cmd = command_for(
+            dict(platform="wechat", source_id="s", collector_type="weixinmp_v2", follow_flow=True),
+            Path("."),
+            "unused",
+        )
+        self.assertIn("--profile-only", cmd)
+        self.assertNotIn("--run-weixinmp", cmd)
+
+    def test_refresh_requires_both_clocks_and_same_identity(self):
+        ok = dict(
+            account_name=NAME, external_account_id="gh_one", id="j", after_ms=(NOW - 102) * 1000
+        )
+        row = local()
+        with (
+            patch.object(profile, "read_profiles", return_value={NAME: row}),
+            patch("time.time", return_value=NOW),
+        ):
+            self.assertEqual(
+                [
+                    r["id"]
+                    for r in refreshed(
+                        [
+                            ok,
+                            dict(ok, external_account_id="gh_other"),
+                            dict(ok, after_ms=NOW * 1000),
+                        ],
+                        profile,
+                    )
+                ],
+                ["j"],
+            )
+            for field in ("TimeNow", "updateTime"):
+                row[field] = 1
+                self.assertFalse(refreshed([ok], profile))
+                row.update(local())
+
+    def test_profile_only_rechecks_head_and_never_uses_stale_or_swapped_data(self):
+        old = local()
+        changed = local()
+        changed["ArticleTab"]["MsgList"]["Msg"].append(message(NOW - 400))
+        with (
+            patch.object(profile, "read_profiles", return_value={NAME: old}) as read,
+            patch("time.time", return_value=NOW),
+            patch.object(
+                profile.Head,
+                "fetch",
+                side_effect=lambda *, confirmed: {"text": "正文"} if confirmed else {},
+            ) as fetch,
+        ):
+            self.assertEqual(
+                read_latest(profile, NAME, "gh_one")["freshness"], "verified_profile_snapshot"
+            )
+            fetch.assert_called_once_with(confirmed=True)
+            with self.assertRaisesRegex(profile.ProfileError, "identity_mismatch"):
+                read_latest(profile, NAME, "gh_other")
+            read.side_effect = [{NAME: old}, {NAME: changed}]
+            with self.assertRaisesRegex(profile.ProfileError, "latest_unconfirmed"):
+                read_latest(profile, NAME, "gh_one")
+            read.side_effect = [{NAME: dict(old, TimeNow=1)}]
+            with self.assertRaisesRegex(profile.ProfileError, "cache_stale"):
+                read_latest(profile, NAME, "gh_one")
+            self.assertEqual(fetch.call_count, 2)
+
     def test_original_commands_are_byte_identical(self):
         hashes = {
             "WeixinMp.py": "0c2b64e0be8ce861b9f07b57c65d30756316ecebfd0ec2d4ec67fbc2040eafd5",
