@@ -11,6 +11,7 @@ from app.login import Account
 
 from .activity import DELIVERED, SUMMARY, VISIBLE, collection, feedback, flags, notice, page
 from .discussion import POSTS, comment, first, post, render, scope
+from .groups import audience
 from .publication import remove
 from .store import owner
 
@@ -171,6 +172,8 @@ def read_page(body: Batch, member: Account) -> dict:
 
 
 class Search(Input):
+    group_id: UUID | None = None
+    organization_only: bool = False
     query: str = Field(default="", max_length=120)
     order: Literal["recent", "hot"] = "recent"
     cursor: UUID | None = None
@@ -181,6 +184,10 @@ class Search(Input):
 def discover(body: Search, member: Account) -> dict:
     """Search original post text and author; rank by distinct recent contributors."""
     with scope(member) as (db, _):
+        gid = str(body.group_id) if body.group_id else None
+        if gid and body.organization_only:
+            raise HTTPException(422, "Ambiguous audience")
+        audience(db, member, gid)
         rank = (
             """WITH contributions AS (
           SELECT target_id AS id,user_id AS contributor,1 AS weight FROM community.reactions
@@ -194,7 +201,9 @@ def discover(body: Search, member: Account) -> dict:
         ), scores AS (SELECT id,contributor,max(weight) weight FROM contributions GROUP BY id,contributor),
         matches AS ("""
             + POSTS
-            + """ AND (strpos(lower(p.body),lower(%s))>0 OR strpos(lower(p.nickname),lower(%s))>0
+            + """ AND (%s::uuid IS NULL OR p.group_id=%s)
+                AND (NOT %s OR p.group_id IS NULL)
+                AND (strpos(lower(p.body),lower(%s))>0 OR strpos(lower(p.nickname),lower(%s))>0
                 OR EXISTS (SELECT 1 FROM community.comments z WHERE z.org_id=p.org_id
                   AND z.thread_id=t.id AND z.status='published' AND strpos(lower(z.body),lower(%s))>0))),
         rated AS (SELECT m.*,coalesce((SELECT sum(weight) FROM scores s WHERE s.id=m.id AND s.contributor<>m.author_id),0) score FROM matches m),
@@ -205,7 +214,18 @@ def discover(body: Search, member: Account) -> dict:
         cur = str(body.cursor) if body.cursor else None
         db.execute(
             rank,
-            (body.query, body.query, body.query, body.order == "hot", cur, cur, body.limit + 1),
+            (
+                gid,
+                gid,
+                body.organization_only,
+                body.query,
+                body.query,
+                body.query,
+                body.order == "hot",
+                cur,
+                cur,
+                body.limit + 1,
+            ),
         )
         rows = db.fetchall()
         return dict(

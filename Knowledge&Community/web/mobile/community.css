@@ -117,3 +117,23 @@
   #plaza-tabs .c-btn.c-compose { padding-inline:8px;font-size:13px; }
   .a-seg button { padding:7px 10px; }
 }
+
+/* 群组沿用阅读主题。范围和原帖标题分开，长群名也能完整查看。 */
+.g-toolbar { margin:0 var(--right) 0 var(--left);display:flex;gap:10px;align-items:center;justify-content:space-between; }
+.g-toolbar[hidden] { display:none; }
+.g-toolbar .c-btn { flex:none; }
+.g-filter { min-width:0;max-width:68%;border:0;background:var(--paper);color:var(--ink);font:600 14px/1.5 var(--sans);padding:8px 0; }
+.g-badge { justify-self:start;background:var(--accent-soft);color:var(--accent);font:600 12px/1.55 var(--sans);padding:3px 9px;border-radius:6px;overflow-wrap:anywhere; }
+.g-picker,.g-entry,.g-audit[open] { display:grid;gap:9px; }
+.g-entry { border-top:1px solid var(--line);padding:16px 0; }
+.g-entry:last-child { padding-bottom:0; }
+.g-roster { max-height:38dvh;overflow:auto;overscroll-behavior:contain; }
+.g-person { display:flex;gap:13px;align-items:center;min-height:54px;padding:6px 8px;border-bottom:1px solid var(--line);cursor:pointer; }
+.g-person:has(:checked) { background:var(--accent-soft); }
+.g-person input { flex:none;width:18px;height:18px;accent-color:var(--accent); }
+.g-person span { flex:1;min-width:0; }
+.g-person small { display:block;color:var(--muted);font:400 13px/1.5 var(--sans); }
+.g-add,.g-remove { line-height:1.65;margin:0; }
+.g-add { color:var(--accent); }
+.g-remove { color:var(--danger,#b54d36); }
+.g-audit summary { cursor:pointer;padding:8px 0; }

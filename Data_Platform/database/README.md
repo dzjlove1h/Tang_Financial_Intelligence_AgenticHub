@@ -12,7 +12,9 @@
 
 023 已部署独立的 [002_community.sql](knowledge/migrations/002_community.sql)。[公开讨论 ER 图与约束](knowledge/023-企业讨论数据字典.md) · [社区字段索引](knowledge/社区表字段索引.md) · [部署与回退](../docs/023-观点广场实施手册.md#部署与回退)。使用 `./scripts/export-schema.ps1 -Community -Check` 单独校验。编号与下方中台迁移独立。
 
-024 追加 [003_activity.sql](knowledge/migrations/003_activity.sql)，为知识与社区各增加三张表。[ER 图和权限](knowledge/024-互动与阅读数据字典.md) · [私人知识十表索引](knowledge/表字段索引.md) · [社区十表索引](knowledge/社区表字段索引.md) · [部署与回退](../docs/024-互动与个人知识实施手册.md#部署与回退)。
+024 追加 [003_activity.sql](knowledge/migrations/003_activity.sql)，为知识与社区各增加三张表。[ER 图和权限](knowledge/024-互动与阅读数据字典.md) · [私人知识十表索引](knowledge/表字段索引.md) · [社区字段索引](knowledge/社区表字段索引.md) · [部署与回退](../docs/024-互动与个人知识实施手册.md#部署与回退)。
+
+024 群组补充 [004_groups.sql](knowledge/migrations/004_groups.sql) · [群组 ER 图、字段与权限](knowledge/024-企业群组数据设计.md) · [部署与回退](../docs/024-企业群组实施手册.md#部署与回退)。社区共 13 张表，个人知识 10 张表。
 
 公众号入库沿用现有表。按 `platform='wechat'` 在 `data.contents` 查文章，按内容 ID 和版本关联 `data.content_versions` 与 `data.content_objects`。快照、图片和视频的 RustFS 对象键、校验与复核命令见[018 分层存储](../docs/018-分层存储验收.md)。
 

@@ -1,6 +1,7 @@
 // 成员广场只使用同源企业会话。所有外部文本都按文本节点渲染。
 import { button, el, icon, toast } from "./ui.mjs";
 import {createActivity} from "./activity.mjs";
+import {createGroups} from "./groups.mjs";
 
 const BASE = "/v1/community/";
 const messages = {401:"请重新登录",403:"当前没有操作权限，或来源许可已变更",404:"内容已撤回或当前不可见",
@@ -124,6 +125,7 @@ export function createCommunity(member) {
     return el("div","c-by",el("i","c-initial",Array.from(item.author)[0]),
       el("b",null,item.author),context && el("small",null,context),el("time",null,date(item.created_at)));
   }
+  const badge=item=>item.group_id ? el("span","g-badge","仅群组 · "+groups.label(item.group_id)) : null;
   function actions(item,type,back) {
     if(!item.mine && !admin) return null;
     const menu=el("details","c-more",el("summary",null,"管理"));
@@ -155,7 +157,7 @@ export function createCommunity(member) {
       const parts=item.body.split(/(#[\p{L}\p{N}_]{1,40})/gu);
       if(parts.length>1) body.replaceChildren(...parts.map((part,i)=>i%2 ? button("a-topic",part,()=>search(part)) : part));
     }
-    const node=el("article","c-post",byline(item,kinds[item.kind]),body);
+    const node=el("article","c-post",byline(item,kinds[item.kind]),badge(item),body);
     node.dataset.post=id;
     if(item.has_image) {
       const img=el("img","c-image");
@@ -181,6 +183,7 @@ export function createCommunity(member) {
       if(item.status!=="published") entry.append(hint("此评论已移除"));
       else {
         entry.append(byline(item,item.content_version ? "第 "+item.content_version+" 版" : "帖内讨论"));
+        if(item.group_id) entry.append(badge(item));
         if(item.parent_id) entry.append(el("small","c-address","回复 "+(names.get(item.parent_id)||"上级评论")));
         entry.append(text(item.body));
         const card=citation(item.citation);
@@ -193,7 +196,12 @@ export function createCommunity(member) {
     }
     return list;
   }
-  function commentEditor(path,back,parent=null,doc=null) {
+  async function commentEditor(path,back,parent=null,doc=null,postGroup=null) {
+    const stamp=page;
+    if(doc) await groups.refresh();
+    if(stamp!==page) return;
+    const picker=doc && groups.picker(null,null,true);
+    const fixed=postGroup || parent?.group_id;
     const input=el("textarea","k-input");
     input.rows=5;
     input.maxLength=5000;
@@ -204,13 +212,27 @@ export function createCommunity(member) {
       if(!input.value.trim()) return input.focus();
       const stamp=page;
       const body={body:input.value,operation_id:op};
-      if(doc) Object.assign(body,{kind:"text",content_id:doc.id,version:doc.version});
+      if(doc) {
+        Object.assign(body,{kind:"text",content_id:doc.id,version:doc.version},picker.fields());
+        if(body.group_id) {
+          const {operation_id,...draft}=body;
+          const preview=await api("publication-previews",draft);
+          if(page!==stamp) return;
+          return show("评论预览",el("p","c-audience","仅群组 · "+preview.group_name+" 中有本文阅读权的成员"),
+            text(preview.body),row(act("取消",back),act("确认评论",async()=>{
+              const current=page;
+              await api(path,{...body,preview_token:preview.preview_token});
+              if(current===page) await back();
+            },"primary")));
+        }
+      }
       await api(path,body);
       if(stamp===page) await back();
       if(active()) void refreshFeed();
     },"primary");
     show(parent?"回复 "+parent.author:"写评论",
-      hint(doc || parent?.content_id ? "对有权阅读这篇文章的同事公开" : "对本企业成员公开"),
+      picker?.node || hint(fixed ? "仅群组 · "+groups.label(fixed)+(parent?.content_id?" · 需原文阅读权":"") :
+        parent?.content_id ? "对有权阅读这篇文章的同事公开" : "对本企业成员公开"),
       parent && el("blockquote","c-parent",parent.body),input,row(act("取消",back),send));
     input.focus();
   }
@@ -218,7 +240,7 @@ export function createCommunity(member) {
     const back=()=>detail(id,pages);
     const path="posts/"+id;
     return load("观点讨论",()=>Promise.all([api(path),list(path+"/comments",pages)]),([item,data])=>{
-      show("观点讨论",itemCard(item,true),row(el("h3",null,"评论 "+item.comment_count),act("写评论",()=>commentEditor(path+"/comments",back),"primary")),
+      show("观点讨论",itemCard(item,true),row(el("h3",null,"评论 "+item.comment_count),act("写评论",()=>commentEditor(path+"/comments",back,null,null,item.group_id),"primary")),
         threadRows(data,back),data.more && act("查看更多",()=>detail(id,pages+1)));
       refreshPage=()=>detail(id,pages,true);
     },refresh);
@@ -248,7 +270,7 @@ export function createCommunity(member) {
     const path="articles/"+doc.id;
     return load("文章评论",()=>Promise.all([api(path+"/permissions"),list(path+"/comments",pages),api(path+"/reactions")]),([access,data,flags])=>{
       const enabled=access.items.some(s=>s.allow_article);
-      const section=el("div","c-options",hint("第 "+doc.version+" 版 · 评论对可阅读本文的同事公开"),
+      const section=el("div","c-options",hint("第 "+doc.version+" 版 · 可选择有阅读权的同事或指定群组"),
         activity.feedback({id:doc.id,...flags},"articles",back),
         row(act("写评论",()=>commentEditor(path+"/comments",back,null,doc),"primary"),
           act("转发到广场",()=>compose({kind:"quote_article",content_id:doc.id,version:doc.version},back,doc),"outline"),
@@ -276,6 +298,17 @@ export function createCommunity(member) {
     const audience=isSelection ? "可阅读本文的同事" : "本企业全体成员";
     const title=kind==="quote_highlight"?"分享到观点广场":kinds[kind];
     const stamp=show(title,hint("核对可见范围…"));
+    let destination;
+    try {
+      const initial=Object.hasOwn(saved,"body") ? saved.group_id :
+        (active() && !form.hidden && groups.filter.value!=="org" ? groups.filter.value : "");
+      await groups.refresh();
+      if(page!==stamp) return;
+      destination=groups.picker(initial,kind==="quote_post" && context.group_id,isSelection);
+    } catch(error) {
+      if(page===stamp) show(title,hint(error.message),act("返回",back));
+      return;
+    }
     const options=needsArticle ? (await api("articles/"+base.content_id+"/permissions").catch(error=>{
       if(stamp===page) show(title,hint(error.message),act("返回",back));
       return null;
@@ -301,7 +334,7 @@ export function createCommunity(member) {
     const preview=act("预览发布",async()=>{
       if(!input.value.trim()) return input.focus();
       const current=page;
-      const body={...base,body:input.value};
+      const body={...base,body:input.value,...destination.fields()};
       if(needsArticle) body.source_id=picker.value;
       if(kind==="original") {
         const data=file.files[0] ? await imageData(file.files[0]) : saved.image;
@@ -318,17 +351,18 @@ export function createCommunity(member) {
         if(page!==view) return;
         if(isSelection) await back();
         else {
-          if(active()) {query="";inputSearch.value="";tab="posts";depth=1;void refreshFeed();}
+          if(active()) {query="";inputSearch.value="";groups.filter.value=body.group_id||"";tab="posts";depth=1;void refreshFeed();}
           await detail(result.id);
         }
       },"primary");
       const img=body.image && el("img","c-image");
       if(img) {img.src="data:image/"+(body.image.startsWith("iV")?"png":body.image.startsWith("Ukl")?"webp":"jpeg")+";base64,"+body.image;img.alt="待公开附图";}
-      show("发布预览",el("p","c-audience","可见范围 · "+audience),text(shown.body),img,citation(shown.citation,true),
+      const range=shown.group_id ? "仅群组 · "+shown.group_name+(isSelection?" · 需原文阅读权":"") : audience;
+      show("发布预览",el("p","c-audience","可见范围 · "+range),text(shown.body),img,citation(shown.citation,true),
         hint("确认后将以你的昵称发布。预览 5 分钟内有效。"),
         row(act("返回修改",()=>compose(base,back,context,body)),confirm));
     },"primary");
-    show(title,el("p","c-audience","可见范围 · "+audience),
+    show(title,destination.node,
       kind==="quote_highlight" && hint("仅分享确认过的选文。私人笔记、颜色和上下文保持私密。"),
       needsArticle && el("div","c-context",el("strong",null,context?.title || "文章"),hint("引用第 "+base.version+" 版")),
       selected && el("blockquote","c-parent",selected),
@@ -346,7 +380,18 @@ export function createCommunity(member) {
       highlight_id:highlight.id,highlight_revision:highlight.revision},()=>article(doc),doc);
   }
 
-  const activity=createActivity({member,api,act,load,show,close,detail,threadRows,article,openArticle,refreshFeed,showTab,dialog});
+  const groups=createGroups({api,admin,show,load,act,
+    open:()=>{close();query="";inputSearch.value="";showTab(tab==="hot"?"hot":"posts");},
+    change:lost=>{
+      if(lost) {
+        close();feedEpoch++;feedRoot?.replaceChildren();query="";inputSearch.value="";depth=1;
+        toast("群组权限已更新，已关闭原讨论");
+      }
+      activity.sync();
+      if(active()) void refreshFeed();
+    },
+  });
+  const activity=createActivity({member,api,act,load,show,close,detail,threadRows,article,openArticle,refreshFeed,showTab,dialog,groups});
   const tabs=[["posts","最新"],["hot","热门"],["mine","我的发布"],["comments","我的评论"]];
   let query="";
   const inputSearch=el("input");
@@ -363,7 +408,9 @@ export function createCommunity(member) {
     const items=[];
     let cursor,remaining=depth;
     do {
-      const data=await api("search",{query,order:tab==="hot"?"hot":"recent",cursor});
+      const id=groups.filter.value;
+      const scope=id==="org"?{organization_only:true}:id?{group_id:id}:{};
+      const data=await api("search",{query,order:tab==="hot"?"hot":"recent",cursor,...scope});
       items.push(...data.items);
       cursor=data.next_cursor;
     } while(cursor && --remaining>0);
@@ -382,7 +429,10 @@ export function createCommunity(member) {
     const path=tab==="mine"?"posts?mine=true":tab;
     try {
       form.hidden=!["posts","hot"].includes(tab);
-      const data=await (tab==="hot" || (tab==="posts" && query)?discover():list(path,depth));
+      groups.toolbar.hidden=form.hidden;
+      if(!form.hidden) await groups.refresh();
+      if(seq!==feedEpoch || !active()) return;
+      const data=await (tab==="hot" || (tab==="posts" && (query || groups.filter.value))?discover():list(path,depth));
       if(seq!==feedEpoch || !active())return;
       const section=el("section","c-timeline");
       if(!form.hidden && query) section.append(row(hint("搜索结果 · "+query),act("清除",()=>search(""))));
@@ -401,13 +451,14 @@ export function createCommunity(member) {
     }
   }
   function plaza(nav,root) {
-    feedRoot=el("div");root.replaceChildren(form,feedRoot);feedTabs=nav;
+    feedRoot=el("div");root.replaceChildren(form,groups.toolbar,feedRoot);feedTabs=nav;
     nav.replaceChildren(...tabs.map(([name,label])=>button("channel",label,()=>showTab(name),{"data-scope":name})),
       act("＋ 发布",()=>compose({kind:"original"},close),"primary c-compose"));
     return {start:refreshFeed};
   }
   function sync(){
     if(document.hidden) return;
+    groups.watch();
     activity.sync();
     if(active() && !dialog.open) void refreshFeed();
     if(refreshPage && !dialog.querySelector("details[open]")) void refreshPage();

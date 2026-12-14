@@ -42,6 +42,10 @@ const routes = [
 ];
 
 const privateRoutes = [
+  ["GET", /^\/v1\/community\/groups(?:\/[a-f\d-]{36})?$/],
+  ["POST", /^\/v1\/community\/groups(?:\/[a-f\d-]{36}\/archive)?$/],
+  ["PUT", /^\/v1\/community\/groups\/[a-f\d-]{36}$/],
+  ["DELETE", /^\/v1\/community\/groups\/[a-f\d-]{36}\/membership$/],
   ["GET", /^\/v1\/knowledge\/(?:history|articles\/[a-f\d-]{36}\/progress|bot\/permissions)$/],
   ["PUT", /^\/v1\/knowledge\/(?:articles\/[a-f\d-]{36}\/progress|bot\/permissions)$/],
   ["POST", /^\/v1\/knowledge\/(?:articles\/[a-f\d-]{36}\/opens|history\/clear|bot\/search)$/],
@@ -136,14 +140,16 @@ async function proxy(req,res,url,headers,destination=upstream) {
     method:req.method, headers, body, redirect:"error", cache:"no-store",
     signal:flashStream ? controller.signal : AbortSignal.any([controller.signal, AbortSignal.timeout(300000)])
   });
-  // 只在版本媒体首次取响应前重试一次。不得重放写请求或已开始的音视频流。
+  // 仅在首次响应前恢复一次断开的只读连接。写请求、已开始的流和权限拒绝均不重放。
   const mediaRead = req.method==="GET" && url.pathname.startsWith("/v2/contents/") && url.pathname.includes("/media/");
+  const discussionRead = req.method==="GET" && destination===knowledge && url.pathname.startsWith("/v1/community/");
   let reply;
   try {
     reply = await retrieve();
   } catch(error) {
-    if (!mediaRead || controller.signal.aborted ||
+    if (!(mediaRead || discussionRead) || controller.signal.aborted ||
         !["UND_ERR_SOCKET","ECONNRESET","EPIPE"].includes(error.cause?.code)) throw error;
+    if (discussionRead) reply = await retrieve();
   }
   if (mediaRead && (!reply || reply.status===503) && !controller.signal.aborted) {
     await reply?.body?.cancel();

@@ -8,6 +8,7 @@ from app.session_store import install_session_controls
 
 from .community import router as community_router
 from .engagement import router as engagement_router
+from .groups import router as group_router
 from .personal_bot import router as bot_router
 from .reading import router as reading_router
 from .reads import router as read_router
@@ -20,6 +21,7 @@ install_error_contract(app)
 app.include_router(anchor_router)
 app.include_router(reading_router)
 app.include_router(bot_router)
+app.include_router(group_router)
 app.include_router(engagement_router)
 app.include_router(read_router)
 app.include_router(write_router)
@@ -42,6 +44,6 @@ def health() -> dict:
 
     with database() as db:
         db.execute(
-            "SELECT 1 FROM community.posts, community.reactions, community.notifications, community.reports LIMIT 0"
+            "SELECT 1 FROM community.posts, community.reactions, community.notifications, community.reports, community.groups, community.group_members LIMIT 0"
         )
     return {"status": "ready"}

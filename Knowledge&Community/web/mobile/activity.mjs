@@ -17,7 +17,7 @@ const reasonBox = placeholder => {
 };
 const menu = (label,fn,tail) => button("me-row",[el("span",null,label),tail,icon("chevronRight")].filter(Boolean),fn,{"aria-label":label});
 
-export function createActivity({member,api,act,load,show,close,detail,threadRows,article,openArticle,refreshFeed,showTab,dialog}) {
+export function createActivity({member,api,act,load,show,close,detail,threadRows,article,openArticle,refreshFeed,showTab,dialog,groups}) {
   const reader=createProgress(api,openArticle);
   const admin=member.role==="admin";
   let badgeEpoch=0, inboxMode="all", inboxPages=1, liveInbox=null;
@@ -63,7 +63,7 @@ export function createActivity({member,api,act,load,show,close,detail,threadRows
   }
   function report(type,item,back){
     const input=reasonBox("请说明需要管理员核查的问题");
-    show("举报"+targets[type],hint("仅交给企业管理员处理，请勿填写私人笔记或敏感资料。"),
+    show("举报"+targets[type],hint(item.group_id?"仅加入本组的企业管理员可处理。请勿填写私人资料。":"仅交给企业管理员处理，请勿填写私人笔记或敏感资料。"),
       el("blockquote","c-parent",item.body),input,line(act("取消",back),act("提交举报",async()=>{
         if(!input.value.trim())return input.focus();
         await api("reports",{target:type,target_id:item.id,reason:input.value});
@@ -233,6 +233,7 @@ export function createActivity({member,api,act,load,show,close,detail,threadRows
   function myEntry(){
     const group=el("section","me-group k-library",el("h3",null,"消息与权限"),
       menu("消息中心",()=>inbox(),el("em","a-count","")),
+      menu(admin?"群组管理":"我的群组",groups.home),
       menu("个人 Bot 检索权限",permissions),admin && menu("举报管理",()=>queue()));
     void count();
     return group;

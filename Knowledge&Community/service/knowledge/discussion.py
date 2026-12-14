@@ -14,12 +14,16 @@ from .store import owner, transaction
 
 
 @contextmanager
-def scope(member: dict, *, write: bool = False):
+def scope(member: dict, *, write: bool = False, acl: bool = False):
     """Serialize with private edits and session revocation. Grants and publications share one commit."""
     with transaction(member, write=True) if write else nullcontext() as private:
         with database() as db:
             db.execute("SET LOCAL lock_timeout='5s'")
             db.execute("SET LOCAL statement_timeout='12s'")
+            # A roster change waits for ongoing reads and publishes in this org. Read
+            # access is recomputed after acquiring the lock, including preview retries.
+            lock = "pg_advisory_xact_lock" if acl else "pg_advisory_xact_lock_shared"
+            db.execute(f"SELECT {lock}(hashtextextended(%s,24))", (member["org_id"],))
             db.execute(
                 "SELECT set_config('community.org',%s,true),set_config('community.member',%s,true)",
                 owner(member),
@@ -177,6 +181,7 @@ def render(db, member, rows: list, kind: str) -> list:
             thread_id=row["thread_id"],
             status=row["status"],
             parent_id=row.get("parent_id"),
+            group_id=row["group_id"],
             created_at=row["created_at"],
         )
         if live:

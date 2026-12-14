@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1520" height="1436" viewBox="0 0 1520 1436" role="img" aria-labelledby="title desc">
+<title id="title">企业群组的发布、检索与撤权架构</title>
+<desc id="desc">管理名单与阅读群组分开。发布前核对可见范围。数据库先过滤再检索。成员离组后，所有新请求使用新名单，浏览器清理已显示内容。</desc>
+<defs>
+  <marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#20796d"/></marker>
+  <style>
+  text{font:20px "Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#234243}
+  .tag{font-weight:700;fill:#81dbce;letter-spacing:2px;font-size:18px}
+  .heading{font-weight:700;fill:#fffdf7;font-size:38px}
+  .sub{fill:#d8ece7;font-size:20px}
+  .name{font-size:24px;font-weight:700;fill:#173c40}
+  .part{font-size:26px;font-weight:700;fill:#173c40}
+  .key{font-size:17px;font-weight:700;fill:#127369;letter-spacing:1px}
+  .num{font-weight:700;fill:#ffffff;font-size:18px}
+  .strong{fill:#126b60;font-weight:700}
+  .warn{fill:#9b462d;font-weight:700}
+  .path{fill:none;stroke:#20796d;stroke-width:2.6;marker-end:url(#arr)}
+  </style>
+</defs>
+<rect width="1520" height="1436" fill="#f7f6f0"/>
+<rect width="1520" height="146" fill="#123e3d"/>
+<text x="48" y="36" class="tag">领宽科技　/　知识与社区 × 数据中台　/　024　企业群组</text>
+<text x="48" y="87" class="heading">谁能看见一条群组观点</text>
+<text x="48" y="125" class="sub">数据中台验证企业身份与文章授权。知识与社区维护群组成员关系。每个读取入口都按当前名单过滤。</text>
+<rect x="48" y="166" width="45" height="36" rx="9" fill="#17685f" stroke="none"/>
+<text x="59" y="192" class="num">01</text>
+<text x="108" y="192" class="part">从成员入口到业务服务</text>
+<text x="1472" y="192" class="key" text-anchor="end">沿用企业账号 · 管理员加入群组后才有正文阅读权</text>
+<rect x="48" y="218" width="423" height="188" rx="16" fill="#fff" stroke="#cfded6"/>
+<text x="67" y="250" class="key">手机与 PC　 /　4180</text>
+<text x="67" y="291" class="name">成员站点与网关</text>
+<text x="67" y="323" class="">群组管理、发布范围、广场筛选</text>
+<text x="67" y="354" class="">同源会话、CSRF 与 If-Match</text>
+<text x="67" y="384" class="strong">免登录预览 4173 不开放群组</text>
+<rect x="546" y="218" width="425" height="188" rx="16" fill="#e4f2ec" stroke="#cfded6"/>
+<text x="565" y="250" class="key">知识与社区　 /　18765</text>
+<text x="565" y="291" class="name">成员业务服务</text>
+<text x="565" y="323" class="">按会话识别企业、用户和角色</text>
+<text x="565" y="354" class="">校验群组及原讨论，签署发布预览</text>
+<text x="565" y="384" class="strong">拒绝伪造身份、扩大范围或过期确认</text>
+<rect x="1048" y="218" width="424" height="188" rx="16" fill="#fff" stroke="#cfded6"/>
+<text x="1067" y="250" class="key">数据中台　 /　18761</text>
+<text x="1067" y="291" class="name">企业成员与原文权限</text>
+<text x="1067" y="323" class="">管理员读取同企业成员目录</text>
+<text x="1067" y="354" class="">校验文章版本、阅读权与来源许可</text>
+<text x="1067" y="384" class="strong">加入群组不会增加原文权限</text>
+<path class="path" d="M478 312L536 312"/>
+<path class="path" d="M979 312L1038 312"/>
+<rect x="48" y="427" width="45" height="36" rx="9" fill="#17685f" stroke="none"/>
+<text x="59" y="453" class="num">02</text>
+<text x="108" y="453" class="part">发布时确定讨论范围</text>
+<text x="1472" y="453" class="key" text-anchor="end">群组是企业内的附加条件 · 旧记录沿用原有范围</text>
+<rect x="48" y="477" width="448" height="188" rx="16" fill="#e4f2ec" stroke="#cfded6"/>
+<text x="67" y="509" class="key">观点与转发</text>
+<text x="67" y="550" class="name">企业公开或一个明确群组</text>
+<text x="67" y="582" class="">帖子与附件沿用同一范围</text>
+<text x="67" y="613" class="">转发和分享仍核对来源许可</text>
+<text x="67" y="643" class="strong">私人笔记不进入讨论</text>
+<rect x="536" y="477" width="448" height="188" rx="16" fill="#fff" stroke="#cfded6"/>
+<text x="555" y="509" class="key">文章评论与回复</text>
+<text x="555" y="550" class="name">文章阅读权与组员身份取交集</text>
+<text x="555" y="582" class="">普通评论、选句可以指定群组</text>
+<text x="555" y="613" class="">帖内评论与回复继承上级范围</text>
+<text x="555" y="643" class="strong">服务端和数据库双重校验</text>
+<rect x="1024" y="477" width="448" height="188" rx="16" fill="#fcf0dd" stroke="#cfded6"/>
+<text x="1043" y="509" class="key">观点引用</text>
+<text x="1043" y="550" class="name">组内引用只能留在原群组</text>
+<text x="1043" y="582" class="">企业公开观点可以引入群组</text>
+<text x="1043" y="613" class="">禁止转为企业公开或跨组引用</text>
+<text x="1043" y="643" class="warn">即使同时属于两个群组也不能扩大范围</text>
+<rect x="48" y="690" width="45" height="36" rx="9" fill="#17685f" stroke="none"/>
+<text x="59" y="716" class="num">03</text>
+<text x="108" y="716" class="part">查询先过滤，再计算结果</text>
+<text x="1472" y="716" class="key" text-anchor="end">PostgreSQL · community · 迁移 004</text>
+<rect x="48" y="740" width="308" height="188" rx="16" fill="#fff" stroke="#cfded6"/>
+<text x="67" y="772" class="key">A　/　会话</text>
+<text x="67" y="813" class="name">校验请求身份</text>
+<text x="67" y="845" class="">企业、账号与当前会话</text>
+<text x="67" y="876" class="">管理员角色仅授予管理权</text>
+<text x="67" y="906" class="strong">客户端不提供身份</text>
+<rect x="419" y="740" width="308" height="188" rx="16" fill="#e4f2ec" stroke="#cfded6"/>
+<text x="438" y="772" class="key">B　/　名单</text>
+<text x="438" y="813" class="name">查询有效群组</text>
+<text x="438" y="845" class="">groups 与 group_members</text>
+<text x="438" y="876" class="">同企业、已加入、未归档</text>
+<text x="438" y="906" class="strong">按请求读取最新名单</text>
+<rect x="790" y="740" width="308" height="188" rx="16" fill="#e4f2ec" stroke="#cfded6"/>
+<text x="809" y="772" class="key">C　/　数据库行权限</text>
+<text x="809" y="813" class="name">筛选帖子和评论</text>
+<text x="809" y="845" class="">图片、举报和互动跟随目标</text>
+<text x="809" y="876" class="">消息仍限定本人接收</text>
+<text x="809" y="906" class="strong">组外请求按不可见处理</text>
+<rect x="1161" y="740" width="311" height="188" rx="16" fill="#fff" stroke="#cfded6"/>
+<text x="1180" y="772" class="key">D　/　结果</text>
+<text x="1180" y="813" class="name">只展示可见内容</text>
+<text x="1180" y="845" class="">搜索、热榜、收藏、未读</text>
+<text x="1180" y="876" class="">个人 Bot 再查本人授权</text>
+<text x="1180" y="906" class="strong">无权内容不参与计数</text>
+<path class="path" d="M362 834L409 834"/>
+<path class="path" d="M733 834L780 834"/>
+<path class="path" d="M1104 834L1151 834"/>
+<rect x="48" y="952" width="45" height="36" rx="9" fill="#17685f" stroke="none"/>
+<text x="59" y="978" class="num">04</text>
+<text x="108" y="978" class="part">移出成员、主动退出或归档</text>
+<text x="1472" y="978" class="key" text-anchor="end">同企业的名单变更与讨论请求按事务协调</text>
+<rect x="48" y="1001" width="1424" height="266" rx="16" fill="#fff" stroke="#cfded6"/>
+<text x="75" y="1040" class="name">提交变更</text>
+<text x="564" y="1040" class="name">数据库提交后</text>
+<text x="1058" y="1040" class="name">浏览器同步</text>
+<path d="M528 1025V1244" stroke="#cfded6" stroke-width="2"/>
+<path d="M1023 1025V1244" stroke="#cfded6" stroke-width="2"/>
+<text x="75" y="1088" class="">核对操作者、成员状态和名单修订号</text>
+<text x="75" y="1128" class="">同企业名单更新取得独占事务锁</text>
+<text x="75" y="1168" class="">写入成员差异、修订号和审计事件</text>
+<text x="75" y="1208" class="strong">旧修订返回 412，避免覆盖同事的改动</text>
+<text x="564" y="1088" class="">下一次请求即使用新名单，无需重新登录</text>
+<text x="564" y="1128" class="">直链和图片拒绝访问，搜索与消息剔除</text>
+<text x="564" y="1168" class="">旧预览和重试也重新查权限</text>
+<text x="564" y="1208" class="strong">移出个人不删除其历史发言</text>
+<text x="1058" y="1088" class="">前台约每 10 秒复核群组</text>
+<text x="1058" y="1128" class="">窗口恢复焦点时主动检查</text>
+<text x="1058" y="1168" class="">清除讨论窗口和列表，更新未读</text>
+<text x="1058" y="1208" class="warn">无法远程收回已保存的副本</text>
+<path class="path" d="M436 1032L504 1032"/>
+<path class="path" d="M934 1032L1002 1032"/>
+<rect x="48" y="1296" width="1424" height="103" rx="14" fill="#123e3d" stroke="none"/>
+<text x="74" y="1334" class="tag">权限变化示例　 /　利率研究组</text>
+<text x="74" y="1373" class="sub">陈、林两人都能阅读企业文章。林离组后，原文仍可读，组内的转发、选句、回复和图片不再可见。陈仍能查阅原讨论。</text>
+</svg>

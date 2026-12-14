@@ -19,6 +19,7 @@ from app.references import QuoteRequest, authorized_snapshot, issue_reference, r
 
 from .activity import published
 from .discussion import comment, event, first, post, root, sources, view
+from .groups import audience
 from .store import one, owner
 
 
@@ -42,7 +43,8 @@ class Draft(Text):
     kind: Literal[
         "original", "quote_article", "quote_highlight", "quote_post", "selection_comment", "text"
     ]
-    audience: Literal["organization"] = "organization"
+    audience: Literal["organization", "group"] = "organization"
+    group_id: UUID | None = None
     content_id: UUID | None = None
     version: int | None = Field(None, ge=1, le=MAX_INT)
     source_id: UUID | None = None
@@ -68,6 +70,8 @@ class Draft(Text):
             },
             "selection_comment": {"content_id", "version", "source_id", "segments"},
         }[self.kind]
+        if self.audience == "group":
+            expected.add("group_id")
         supplied = self.model_fields_set - {
             "operation_id",
             "preview_token",
@@ -157,9 +161,13 @@ def prepare(
     policy_time = None
     request = None
     card = None
+    gid = str(draft.group_id) if draft.group_id else None
+    group = audience(db, member, gid)
     media = _image(draft.image)
     if draft.kind == "quote_post":
         p = post(db, str(draft.quoted_post_id), lock=True)
+        if p["group_id"] and p["group_id"] != gid:
+            raise HTTPException(403, "Cannot expand a group discussion")
         card = dict(
             kind="post",
             post_id=p["id"],
@@ -197,8 +205,16 @@ def prepare(
         if not draft.preview_token:
             raise HTTPException(428, "Preview required")
         expiry = int(draft.preview_token.split(".")[0])
+    binding = [group["revision"]] if group else []
     signature = _sign(
-        "preview", owner(member), member["session_id"], _draft(draft), card, policy_time, expiry
+        "preview",
+        owner(member),
+        member["session_id"],
+        _draft(draft),
+        card,
+        policy_time,
+        expiry,
+        *binding,
     ).hex()
     token = f"{expiry}.{signature}"
     ref = None
@@ -224,7 +240,11 @@ def prepare(
         kind=draft.kind,
         body=draft.body,
         citation=card,
-        audience="article_readers"
+        group_id=gid,
+        group_name=group["name"] if group else None,
+        audience="group"
+        if gid
+        else "article_readers"
         if draft.kind in ("selection_comment", "text")
         else "organization",
         has_image=bool(media),
@@ -251,22 +271,24 @@ def publish(
             raise HTTPException(409, "Operation reused")
         return view(db, member, target, prior["result_id"])
     ref = media = version = None
+    gid = None
     if isinstance(draft, Publish):
+        gid = str(draft.group_id) if draft.group_id else None
         if (
             cid
             and (cid != str(draft.content_id) or draft.kind not in ("text", "selection_comment"))
         ) or (not cid and draft.kind in ("text", "selection_comment")):
             raise HTTPException(422, "Invalid destination")
-        if draft.kind != "text":
+        if draft.kind != "text" or gid or draft.preview_token:
             _, ref, media = prepare(db, private, member, draft, confirm=True)
         version = draft.version
     uid = str(uuid4())
     fields = (*owner(member), uid, member["nickname"], draft.body)
     if target == "posts":
         db.execute(
-            """INSERT INTO community.posts(org_id,author_id,id,nickname,body,kind)
-                     VALUES(%s,%s,%s,%s,%s,%s)""",
-            (*fields, draft.kind),
+            """INSERT INTO community.posts(org_id,author_id,id,nickname,body,kind,group_id)
+                     VALUES(%s,%s,%s,%s,%s,%s,%s)""",
+            (*fields, draft.kind, gid),
         )
         root(db, member, pid=uid, create=True)
         if media:
@@ -280,15 +302,18 @@ def publish(
             if previous["status"] != "published":
                 raise HTTPException(409, "This comment was removed")
             thread = previous["thread_id"]
+            gid = previous["group_id"]
             version = previous["content_version"]
         else:
             if cid:
                 article(member, cid, version)
+            elif pid:
+                gid = post(db, pid, lock=True)["group_id"]
             thread = root(db, member, cid=cid, pid=pid, create=True)["id"]
         db.execute(
             """INSERT INTO community.comments(org_id,author_id,id,nickname,body,thread_id,
-                     parent_id,kind,content_version) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-            (*fields, thread, parent, "selection" if ref else "text", version),
+                     parent_id,kind,content_version,group_id) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+            (*fields, thread, parent, "selection" if ref else "text", version, gid),
         )
     if ref:
         db.execute(
