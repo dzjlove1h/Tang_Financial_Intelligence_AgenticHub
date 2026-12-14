@@ -26,5 +26,6 @@
 .fx-image {position:relative}
 .fx-image span {position:absolute;outline:2px solid var(--accent);background:#f6ca4329}
 .fx-anchor {outline:2px solid var(--accent);background:var(--accent-soft);scroll-margin:90px}
-.fx-panel .fx-actions[hidden] {display:none}
+.fx-voice {display:flex;gap:7px;flex-wrap:wrap;margin:10px 0}
+.fx-voice small {flex-basis:100%}
 .fx-panel button.fx-primary {background:var(--accent); color:var(--accent-ink); border-color:transparent}

@@ -5,6 +5,10 @@ param(
     [switch]$ExportSchema
 )
 $ErrorActionPreference='Stop'
+if ($Stage -eq 'E4' -and -not $PSBoundParameters.ContainsKey('Image')) {
+    # The media-only test image predates the membership dependencies of app.main.
+    $Image='tang-data-platform-api:flash-015-1214'
+}
 $root=Split-Path -Parent $PSScriptRoot
 $test='tests.check_fusion_'+$Stage.ToLowerInvariant()
 $flags=@('run','--rm','--pull','never','--entrypoint','python','-w','/srv',
@@ -32,6 +36,16 @@ if ($Stage -in 'D3','D4','E1','E3','E4') {
             & "$root/scripts/export-schema.ps1" -Check
         }
         $cases=@($test)
+        if ($Stage -eq 'E4') {
+            # Mount just the import dependencies of app.main, matching the API Dockerfile.
+            foreach ($path in @('scripts/probe_xiaohongshu_http.py','scripts/x_direct.py','scripts/x_public_io.py',
+                    'tools/WeixinMp-Python-Collector-Verify-Windows-x64/WeixinMp-Windows-x64/WeixinMpVerify.py')) {
+                if (!(Test-Path -LiteralPath "$root/$path" -PathType Leaf)) { throw 'Missing API import dependency' }
+                $flags+=@('-v',"$root/${path}:/srv/${path}:ro")
+            }
+            $cases+=@('tests.check_summary_access.SummaryAccess.test_preview_read_only_and_speech_pin',
+                'tests.check_fusion_d4.Jobs.test_authenticated_http_preview_and_citation')
+        }
         if ($Stage -eq 'E3') {
             $cases=@('tests.check_fusion_d4.Jobs.test_authenticated_http_preview_and_citation',
                 'tests.check_fusion_d4.Jobs.test_cancel_only_own_subscription_and_release',

@@ -1,4 +1,5 @@
 // Shared mobile drawer and desktop margin. No model transport, markdown or persistent article cache.
+import {previewAudio} from "./listen-api.mjs";
 const id = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const sections = {reported_fact:"原文陈述",author_view:"作者观点",key_metric:"核心数据",
   investment_logic:"投资逻辑",risk:"风险",uncertainty:"待核实"};
@@ -112,6 +113,48 @@ export function mountFusion(root,item,{legacy,article=document}={}) {
     if(!res.ok) throw Object.assign(new Error("analysis"),{status:res.status,code:data.detail});
     return data;
   }
+  let stopVoice;
+  function speechTools(rev){
+    const area=node("div","","fx-voice"), voice=node("select"),msg=node("small");
+    voice.setAttribute("aria-label","模拟摘要音色");
+    for(const [code,label] of [["Serena","温柔女声"],["Vivian","明亮女声"],["Dylan","青年男声"],["Uncle_Fu","成熟男声"]]){
+      const option=node("option",label);option.value=code;voice.append(option);
+    }
+    msg.setAttribute("role","status");
+    let run,player,url;
+    stopVoice=()=>{
+      run?.abort();run=null;
+      if(player){player.pause();player.removeAttribute("src");player.load();player=null}
+      if(url) URL.revokeObjectURL(url);
+      url=null;play.textContent="听模拟摘要";msg.textContent="";
+    };
+    const play=btn("听模拟摘要",async()=>{
+      if(run){stopVoice();return}
+      run=new AbortController();
+      const current=run;
+      play.textContent="停止";
+      msg.textContent="正在核对修订和语音权限…";
+      try {
+        const {blob,cached}=await previewAudio(item,rev,voice.value,AbortSignal.any([signal,current.signal,AbortSignal.timeout(300000)]));
+        if(run!==current||!active())return;
+        url=URL.createObjectURL(blob);
+        player=new Audio(url);
+        player.onended=()=>{if(run===current)stopVoice()};
+        await player.play();
+        if(run===current) msg.textContent=cached?"正在播放 · 已复用同版音频":"正在播放 · 本地模拟预览";
+      }catch(error){
+        if(run!==current||!active())return;
+        stopVoice();
+        if([401,403,404,409].includes(error.status)){
+          main.replaceChildren();actions.replaceChildren(btn("重新读取",load));
+          note.textContent="修订或权限已变化，请重新读取。";
+        }else msg.textContent=error.status===429?"语音服务忙，请稍后重试。":"朗读暂不可用，请重新尝试。";
+      }
+    });
+    voice.onchange=()=>stopVoice();
+    area.append(voice,play,msg);
+    return area;
+  }
   let timer, quote, operation, releaseMedia;
   const message = {
     plan_changed:"证据或配置已变化，请重新估算。", unknown_charge:"用量待核对，已停止重发。",
@@ -123,7 +166,7 @@ export function mountFusion(root,item,{legacy,article=document}={}) {
   function report(error) {
     if (!active() || signal.aborted) return;
     if ([401,403,404].includes(error.status)) {
-      releaseMedia?.();
+      stopVoice?.();releaseMedia?.();
       main.replaceChildren(); actions.replaceChildren(btn("重新读取",load));
       note.textContent="当前修订或证据已不可访问，请重新读取。";
       return;
@@ -257,6 +300,7 @@ export function mountFusion(root,item,{legacy,article=document}={}) {
     return part;
   }
   function openClaim(claim,trigger) {
+    stopVoice?.();
     const rid=state.published.revision_id;
     const holder=root.closest(".sheet-body,.margin")||root,top=holder.scrollTop;
     const detail=node("div","","fx-evidence");
@@ -287,7 +331,7 @@ export function mountFusion(root,item,{legacy,article=document}={}) {
     if(/^[a-f0-9]{64}$/.test(claim.claim_id))void page(0);
   }
   function paint() {
-    releaseMedia?.();quote=null;
+    stopVoice?.();releaseMedia?.();quote=null;
     const r=state.published, job=state.generation, c=state.coverage_detail;
     const partial=c.state==="partial";
     note.textContent="模拟预览 · 第 "+item.version+" 版"+(job?" · "+(phases[job.state]||"状态未知"):"");
@@ -301,7 +345,9 @@ export function mountFusion(root,item,{legacy,article=document}={}) {
     if(partial) main.append(node("p","有未覆盖或待核实的内容，请结合原文查看。","fx-alert"));
     main.append(info);
     if(r) {
-      main.append(node("p",r.summary,"fx-lead"),...claims(r,openClaim));
+      main.append(node("p",r.summary,"fx-lead"));
+      if(state.capabilities?.preview_speech)main.append(speechTools(r));
+      main.append(...claims(r,openClaim));
       main.append(node("p","原文陈述和数据仅代表来源所述，未独立核实。","fx-disclaimer"));
     }
     actions.replaceChildren(btn("重新读取",load));
@@ -309,7 +355,7 @@ export function mountFusion(root,item,{legacy,article=document}={}) {
     if(legacy) actions.append(btn("查看正式摘要",legacy));
   }
   async function load() {
-    clearTimeout(timer); releaseMedia?.();quote=null;
+    clearTimeout(timer);stopVoice?.();releaseMedia?.();quote=null;
     const current=++sequence;
     try {
       const next=await request("?target=summary");
@@ -326,11 +372,11 @@ export function mountFusion(root,item,{legacy,article=document}={}) {
       if(legacy) actions.append(btn("查看正式摘要",legacy));
     }
   }
-  const recheck=()=>{if(!document.hidden&&active()) void load()};
+  const recheck=()=>{if(document.hidden){stopVoice?.();clearTimeout(timer)}else if(active()) void load()};
   document.addEventListener("visibilitychange",recheck,{signal});
   const observer=new MutationObserver(()=>{if(!panel.isConnected) stop()});
   observer.observe(document.body,{childList:true,subtree:true});
-  function stop(){clearTimeout(timer);releaseMedia?.();controller.abort();observer.disconnect();panel.remove()}
+  function stop(){stopVoice?.();clearTimeout(timer);releaseMedia?.();controller.abort();observer.disconnect();panel.remove()}
   void load();
   return stop;
 }

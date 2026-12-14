@@ -40,6 +40,11 @@ test("desktop uses explicit server member only, denies cross-origin and paid sub
     assert.equal((await fetch(pc+path+"/jobs",post(pc,{...payload,...change}))).status,422);
   assert.equal((await fetch(pc+path+"/jobs",post(pc))).status,200);
   assert.deepEqual(seen,[["GET","Bearer synthetic"],["POST","Bearer synthetic"]]);
+  const voice=pc+path+"/revisions/"+id+"/speech", valid={voice:"Serena",expected_revision_id:id,expected_summary_sha256:"1".repeat(64)};
+  assert.equal((await fetch(voice,post(pc,valid))).status,200);
+  assert.equal((await fetch(voice,post(pc,{...valid,text:"forbidden"}))).status,422);
+  assert.equal((await fetch(voice,post(pc,{...valid,expected_revision_id:randomUUID()}))).status,422);
+  assert.equal((await fetch(voice+"/"+id)).status,200);
 });
 test("mobile preview does not borrow shared identity",async t=>{
   const upstream=await start(t,createServer((req,res)=>res.end(req.headers.authorization)));

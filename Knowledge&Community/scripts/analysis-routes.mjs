@@ -3,6 +3,8 @@ const uuid = "[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}";
 const root = new RegExp("^/v2/contents/" + uuid + "/versions/([1-9]\\d{0,9})/analysis(.*)$", "i");
 const jobs = new RegExp("^/jobs/" + uuid + "$", "i");
 const cancel = new RegExp("^/jobs/" + uuid + "/cancel$", "i");
+const speech=new RegExp("^/revisions/"+uuid+"/speech$","i");
+const clip=new RegExp("^/revisions/"+uuid+"/speech/"+uuid+"$","i");
 const citation = new RegExp("^/revisions/" + uuid + "/evidence$", "i");
 
 export function fusionAllowed(enabled, upstream) {
@@ -16,9 +18,9 @@ export function analysisRoute(url, method) {
   if (q.size !== new Set(q.keys()).size) return 400;
   const only = (...allowed) => [...q.keys()].every(key => allowed.includes(key));
   const valid = (key, pattern) => !q.has(key) || pattern.test(q.get(key));
-  if (suffix === "/jobs" || cancel.test(suffix)) return method !== "POST" ? 405 : q.size ? 400 : 200;
+  if (suffix === "/jobs" || cancel.test(suffix) || speech.test(suffix)) return method !== "POST" ? 405 : q.size ? 400 : 200;
   if (method !== "GET") return 405;
-  if (jobs.test(suffix)) return q.size ? 400 : 200;
+  if (jobs.test(suffix)||clip.test(suffix)) return q.size ? 400 : 200;
   if (citation.test(suffix)) return only("claim_id", "after", "limit") && /^[a-f0-9]{64}$/.test(q.get("claim_id"))
     && valid("after", /^(0|[1-9]\d{0,7})$/) && valid("limit", /^([1-9]\d?|100)$/) ? 200 : 400;
   if (suffix === "") return only("target") && q.get("target") === "summary" ? 200 : 400;
@@ -32,6 +34,9 @@ export function analysisBody(path, body) {
   if (body.length > 4096) return false;
   try {
     const data = JSON.parse(body.toString("utf8"));
+    const suffix=root.exec(path)?.[2];
+    if(speech.test(suffix)) return Object.keys(data).length===3 && data.expected_revision_id===suffix.split("/")[2]
+      && ["Vivian","Dylan","Serena","Uncle_Fu"].includes(data.voice) && /^[a-f0-9]{64}$/.test(data.expected_summary_sha256);
     if (!new RegExp("^" + uuid + "$", "i").test(data.operation_id)) return false;
     if (cancel.test(root.exec(path)?.[2])) return Object.keys(data).length === 1;
     return data.target === "summary" && data.execution === "local_only" && data.max_cost_cny === "0.00"

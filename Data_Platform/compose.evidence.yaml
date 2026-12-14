@@ -12,6 +12,7 @@ services:
   api:
     environment:
       <<: *scope
+      DP_MM_PREVIEW_TTS: ${DP_MM_PREVIEW_TTS:-off}
   fusion-worker:
     profiles: ["fusion-preview"]
     image: ${DP_API_IMAGE:-tang-data-platform-api:dev}

@@ -12,7 +12,7 @@
 <text x="48" y="56" font-size="37" fill="#ffffff" text-anchor="start" font-weight="700">多模态摘要处理流程</text>
 <text x="49" y="102" font-size="21" fill="#c6e9e0" text-anchor="start" font-weight="500">版本与媒体证据已接入模拟综合。云端调用仍关闭。</text>
 <text x="1190" y="52" font-size="20" fill="#b2e8d9" text-anchor="end" font-weight="700">020   /   分阶段实施</text>
-<text x="1190" y="101" font-size="18" fill="#dcece9" text-anchor="end" font-weight="500">A–C 已验    ·    D 模拟通过    ·    E–F 待实施</text>
+<text x="1190" y="101" font-size="18" fill="#dcece9" text-anchor="end" font-weight="500">A–C 已验    ·    D、E 模拟通过    ·    F 待实施</text>
 </g>
 <g id="sources">
 <text x="48" y="177" font-size="20" fill="#096a5e" text-anchor="start" font-weight="700">四平台接入与版本管理</text>

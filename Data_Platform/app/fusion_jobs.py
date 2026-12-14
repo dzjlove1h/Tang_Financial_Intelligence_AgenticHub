@@ -186,6 +186,8 @@ def estimate(db, actor: Actor, cid: UUID, version: int, partial: bool, action: A
 
 def status(db, actor: Actor, cid: UUID, version: int) -> dict:
     """Separate last preview from the latest attempt. Never present it as the v1 result."""
+    from .fusion_voice import available
+
     require_preview()
     source = material(db, actor, cid, version)
     published = store.revision(db, source)
@@ -208,6 +210,14 @@ def status(db, actor: Actor, cid: UUID, version: int) -> dict:
     )
     pending = bool(db.fetchone())
     allowed = bool(source.units) and not active and not pending
+    voice = False
+    if published and available():
+        db.execute(
+            """SELECT 1 FROM data.retention_policies p LEFT JOIN data.speech_model_settings s ON s.org_id=%s
+           WHERE p.source_id=%s AND p.kind='audio' AND p.storage_allowed AND coalesce(s.enabled,true)""",
+            (actor.org_id, source.manifest.source_id),
+        )
+        voice = bool(db.fetchone())
     return {
         "target": "summary",
         "origin": "simulation",
@@ -228,6 +238,7 @@ def status(db, actor: Actor, cid: UUID, version: int) -> dict:
             "retry_allow_partial": latest["allow_partial"] if latest else True,
             "cancel_operation_id": operation,
             "unknown_charge": pending,
+            "preview_speech": voice,
             "cloud": False,
             "can_publish_to_reader": False,
         },

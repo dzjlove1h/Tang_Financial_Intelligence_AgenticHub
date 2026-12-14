@@ -171,3 +171,45 @@ test("E3 blocked estimate cannot submit a billable route",async t=>{
   assert.equal(await f.page.getByText("确认提交").count(),0);
   assert.ok(f.calls.every(([,method])=>method==="GET"));
 });
+
+import { createHash } from "node:crypto";
+
+function wav() {
+  const raw=Buffer.alloc(44+16000*2*4);
+  raw.write("RIFF");raw.writeUInt32LE(raw.length-8,4);raw.write("WAVEfmt ",8);
+  raw.writeUInt32LE(16,16);raw.writeUInt16LE(1,20);raw.writeUInt16LE(1,22);
+  raw.writeUInt32LE(16000,24);raw.writeUInt32LE(32000,28);raw.writeUInt16LE(2,32);
+  raw.writeUInt16LE(16,34);raw.write("data",36);raw.writeUInt32LE(raw.length-44,40);
+  return raw;
+}
+for (const pc of [false,true]) test("E4 "+(pc?"desktop":"mobile")+" revision pin, WAV, stop, voice change, stale response",async t=>{
+  const f=await setup(t,pc),p=f.page,job=randomUUID(),posted=[];
+  assert.equal(await p.locator(".fx-voice").count(),0);
+  f.state.capabilities.preview_speech=true;
+  f.intercept=async(route,s,req)=>{
+    if(!s.includes("/speech"))return false;
+    assert(s.includes("/revisions/"+rev+"/speech"));
+    if(req.method()==="POST"){
+      posted.push(req.postDataJSON());
+      if(posted.length===3){await route.fulfill({status:409,json:{detail:"revision_changed"}});return true}
+      await route.fulfill({status:202,json:{origin:"simulation",revision_id:rev,job_id:job}});
+    }else{
+      assert(s.endsWith("/speech/"+job));
+      await route.fulfill({contentType:"audio/wav",body:wav()});
+    }
+    return true;
+  };
+  await p.getByText("重新读取").click();
+  await p.getByText("听模拟摘要").click();
+  await p.getByText(/正在播放 · 本地模拟预览/).waitFor();
+  await p.getByLabel("模拟摘要音色").selectOption("Dylan");
+  await p.getByText("听模拟摘要").click();
+  await p.getByText(/正在播放 · 本地模拟预览/).waitFor();
+  await p.getByRole("button",{name:"停止",exact:true}).click();
+  await p.getByText("听模拟摘要").click();
+  await p.getByText(/修订或权限已变化/).waitFor();
+  assert.equal(await p.locator(".fx-claim").count(),0);
+  assert.deepEqual(posted.map(r=>r.voice),["Serena","Dylan","Dylan"]);
+  assert.deepEqual(posted[0],{voice:"Serena",expected_revision_id:rev,expected_summary_sha256:createHash("sha256").update(text).digest("hex")});
+  assert.deepEqual(f.errors,[]);
+});

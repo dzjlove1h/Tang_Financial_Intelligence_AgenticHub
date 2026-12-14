@@ -18,6 +18,7 @@ from .events import router as events_router
 from .flash.api import router as flash_router
 from .flash.management import router as flash_management_router
 from .follows import router as follows_router
+from .fusion_voice import router as preview_voice_router
 from .http_errors import install_error_contract
 from .ingestion import router as ingestion_router
 from .local_access import install_local_access
@@ -64,6 +65,7 @@ app.include_router(media_router)
 app.include_router(agent_tools_router)
 app.include_router(references_router)
 app.include_router(speech_router)
+app.include_router(preview_voice_router)
 app.include_router(speech_model_router)
 app.include_router(events_router)
 app.include_router(anchors_router)
