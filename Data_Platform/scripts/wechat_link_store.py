@@ -19,6 +19,7 @@ from scripts.persist_wechat_history import (
 from scripts.persist_weixinmp import describe
 from scripts.wechat_article_detail import verified_detail
 from scripts.wechat_identity import bind, resolve
+from scripts.wechat_reconcile import bind_card, wants_proof
 from scripts.weixinmp_adapter import can_retain_text, observation
 
 V1 = "weixinmp_v1"
@@ -183,13 +184,14 @@ def handoff(job: dict, link: dict) -> dict:
         return {"phase": "detail", "link": clean}
 
 
-def precheck(job: dict) -> dict:
+def precheck(job: dict, card: dict | None = None) -> dict:
     """Prefer a verified full edition. A cache hit does not issue an HTTP request."""
     with database() as cur:
         row = _locked(cur, job)
         if not row:
             raise ValueError("handoff_missing")
         phase = row["phase"]
+        needs_card = False
         if phase == "detail":
             link = row["link"]
             article = row["pending"] or observation(link, link["account"], None)
@@ -209,6 +211,13 @@ def precheck(job: dict) -> dict:
             if cur.fetchone():
                 raise ValueError("weixinmp_latest_unconfirmed")
             match = resolve(cur, job["source_id"], article, verified=bool(row["pending"]))
+            if not match and wants_proof(cur, job["source_id"], link):
+                # Read the native profile outside this transaction and re-lock on return.
+                if card is None:
+                    needs_card = True
+                else:
+                    bind_card(cur, job["source_id"], link, card, article)
+                    match = resolve(cur, job["source_id"], article, verified=bool(row["pending"]))
             if match and match["layout"]:
                 if "".join(match["title"].split()) != "".join(article["title"].split()):
                     raise ValueError("article_title_mismatch")
@@ -234,6 +243,7 @@ def precheck(job: dict) -> dict:
             link=row["link"],
             has_text=phase == "detail" and bool((row["pending"] or {}).get("public_text")),
             last_attempt=row["last_attempt"],
+            **({"needs_card": True} if needs_card else {}),
         )
 
 
@@ -426,7 +436,7 @@ def dispatch(req: dict) -> dict:
     if command == "handoff":
         return handoff(job, req["link"])
     if command == "precheck":
-        return precheck(job)
+        return precheck(job, req.get("card"))
     if command == "complete":
         saved = complete(Completion.model_validate(req["payload"]))
         return {

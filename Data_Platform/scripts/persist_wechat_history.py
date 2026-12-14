@@ -26,6 +26,7 @@ from app.reading_images import inspect_image
 from app.storage import audit
 from scripts.collector_timing import measure_stage
 from scripts.wechat_articles import checked_assets
+from scripts.wechat_identity import resolve
 from scripts.wechat_layout import asset_reference
 from scripts.wechat_media import downloadable
 
@@ -380,6 +381,7 @@ def persist(
                     (source["run_id"],),
                 )
         return {
+            **source.get("canonical", {}),
             "articles": len(entries),
             "new_versions": added,
             "run_id": str(source["run_id"]),
@@ -421,6 +423,18 @@ def stage_history(
     jobs = []
     added = 0
     for key, observations in entries.items():
+        # The single-export and queue paths share the same source lock. A known
+        # alias must also return the stored key in the legacy collector receipt.
+        if not defer_success and len(entries) == 1 and set(observations) == {"weixinmp"}:
+            checked_assets(account, key, observations)
+            article = observations["weixinmp"]
+            match = resolve(cur, source["id"], article)
+            if match and match["mapped"] and key != match["external_content_id"]:
+                key = match["external_content_id"]
+                source["canonical"] = dict(article_id=key, article_url=match["source_url"])
+                if match["layout"] and not reading_repair:
+                    continue
+                observations = {"weixinmp": {**article, **source["canonical"]}}
         new_jobs, changed = _stage_article(cur, source, key, observations)
         jobs.extend(new_jobs)
         added += changed

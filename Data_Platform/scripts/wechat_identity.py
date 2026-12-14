@@ -89,6 +89,17 @@ def resolve(
         if r and (r["status"] != "active" or r["body_erased_at"] or not r["visible"]):
             raise ValueError("withdrawn_article")
     if mapped:
+        if exact and exact["id"] != mapped["id"]:
+            raise ValueError("ambiguous_article_identity")
+        if not _same_title(mapped, article):
+            raise ValueError("article_title_mismatch")
+        if (
+            minute
+            and mapped["published_at"]
+            and mapped["published_at"].replace(second=0, microsecond=0)
+            != datetime.fromisoformat(minute).replace(second=0, microsecond=0)
+        ):
+            raise ValueError("article_publication_mismatch")
         return mapped
     if exact and exact["layout"]:
         return exact
