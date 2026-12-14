@@ -42,6 +42,18 @@ services:
     depends_on:
       db:
         condition: service_healthy
+  # Private stdio helpers launched by the host worker. No listener, API healthcheck or model keys.
+  collector-store:
+    <<: *app
+    profiles: ["collectors"]
+    command: ["python", "-u", "-m", "scripts.collection_batch_store"]
+    environment:
+      <<: *objects
+      PGHOST: db
+      PGDATABASE: platform
+      PGUSER: dp_app
+      PGPASSWORD: ${APP_DB_PASSWORD}
+      DP_ENV: ${DP_ENV:-production}
   api:
     <<: *app
     build: .
@@ -59,6 +71,18 @@ services:
       DP_PUBLIC_ORIGIN: ${DP_PUBLIC_ORIGIN:-}
       DP_LEGACY_MEMBERS: ${DP_LEGACY_MEMBERS:-}
       DP_MEMBER_SUMMARIES_PER_HOUR: ${DP_MEMBER_SUMMARIES_PER_HOUR:-30}
+      DP_MM_MODE: ${DP_MM_MODE:-off}
+      DP_MM_ALLOWLIST: ${DP_MM_ALLOWLIST:-}
+      DP_MM_MEDIA_API: ${DP_MM_MEDIA_API:-false}
+      DP_MM_ALLOW_PAID: ${DP_MM_ALLOW_PAID:-false}
+      DP_MM_AUTO_UPGRADE: "false"
+      DP_MM_NATIVE_VIDEO: ${DP_MM_NATIVE_VIDEO:-false}
+      DP_MM_MAX_CALLS: ${DP_MM_MAX_CALLS:-4}
+      DP_MM_ARTICLE_CNY: ${DP_MM_ARTICLE_CNY:-0}
+      DP_MM_DAILY_CNY: ${DP_MM_DAILY_CNY:-0}
+      DP_MM_IMAGE_REVISION: ${DP_MM_IMAGE_REVISION:-flash-vision-1}
+      DP_MM_VIDEO_VISUAL_REVISION: ${DP_MM_VIDEO_VISUAL_REVISION:-glm-visual-1}
+      DP_MM_SUMMARY_REVISION: ${DP_MM_SUMMARY_REVISION:-deepseek-flash-1}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       DP_AI_DEFAULT_MODEL: ${DP_AI_DEFAULT_MODEL:-deepseek-flash}
       DP_GLM_ENABLED: ${DP_GLM_ENABLED:-false}

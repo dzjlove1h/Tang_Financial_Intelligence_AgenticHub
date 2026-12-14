@@ -14,6 +14,7 @@ from .contents import VISIBILITY
 from .db import database
 from .deepseek import DEFAULT_MODEL, request_deepseek
 from .evidence_api import router as evidence_router
+from .manual_api import router as manual_router
 from .summary_images import cloud_material
 
 CLOUD_PROMPT = "finance-zh-multimedia-v1"
@@ -33,6 +34,7 @@ CATEGORIES = [
 ]
 router = APIRouter(tags=["enrichment"])
 router.include_router(evidence_router)
+router.include_router(manual_router)
 
 
 class Analysis(BaseModel):

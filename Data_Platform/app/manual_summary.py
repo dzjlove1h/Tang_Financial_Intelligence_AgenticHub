@@ -209,7 +209,19 @@ def _line(c: dict, kind: ClaimType) -> tuple[str, str]:
     return kind, text
 
 
-def summarize(material: Material, dispatch: Dispatch, *, allow_partial: bool = True) -> dict:
+def batch_key(prepared: Packed, batch: list[dict]) -> str:
+    """A validated selector is reusable only against this exact numbered batch and recipe."""
+    return digest([recipe(), prepared.header, batch])
+
+
+def summarize(
+    material: Material,
+    dispatch: Dispatch,
+    *,
+    allow_partial: bool = True,
+    checkpoints: dict | None = None,
+    save=None,
+) -> dict:
     """Run one short selection or bounded map/reduce. Never publish a provider-authored figure."""
     prepared = pack(material)
     if not prepared.batches:
@@ -219,7 +231,15 @@ def summarize(material: Material, dispatch: Dispatch, *, allow_partial: bool = T
     if len(prepared.batches) > 1:
         finalists = []
         for batch in prepared.batches:
-            stage = _select(dispatch, prepared.header, batch, False)
+            key = batch_key(prepared, batch)
+            if checkpoints and key in checkpoints:
+                stage = Selection.model_validate({"points": checkpoints[key]})
+                if not {p.n for p in stage.points} <= {item["n"] for item in batch}:
+                    raise ValueError("foreign_claim")
+            else:
+                stage = _select(dispatch, prepared.header, batch, False)
+                if save:
+                    save(key, [point.model_dump() for point in stage.points])
             selected = {point.n: point.type for point in stage.points}
             finalists.extend(
                 {**item, "suggested": selected[item["n"]]}
