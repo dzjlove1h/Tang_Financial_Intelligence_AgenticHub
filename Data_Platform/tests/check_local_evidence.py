@@ -192,6 +192,29 @@ class EvidenceChecks(TestCase):
         self.assertTrue(evidence_worker.work_once(str(job["job_id"])))
         return evidence_api.job_status(self.id, 1, UUID(str(job["job_id"])), self.actor)
 
+    def test_physical_delete_removes_only_the_requested_occurrence(self):
+        job = self.submit(self.request())
+        with patch.object(evidence_worker, "local_ocr", side_effect=ocr_result):
+            self.assertEqual(self.run_job(job)["state"], "succeeded")
+        with database() as db:
+            db.execute(
+                """DELETE FROM data.content_objects
+                   WHERE content_id=%s AND version=1 AND presentation->>'position'='0'
+                   RETURNING id""",
+                (str(self.id),),
+            )
+            self.assertEqual(db.rowcount, 1)
+            removed = db.fetchone()["id"]
+            db.execute("SELECT 1 FROM data.analysis_blocks WHERE object_id=%s", (removed,))
+            self.assertIsNone(db.fetchone())
+            db.execute("SELECT 1 FROM data.analysis_tasks WHERE id=%s", (job["job_id"],))
+            self.assertIsNone(db.fetchone())
+        # The first and last pages share a hash. Both surviving hashes must stay available.
+        current = self.estimate()
+        self.assertEqual(current["ready_files"], 2)
+        self.assertEqual(current["cached_files"], 2)
+        self.assertEqual(self.submit(self.request())["state"], "succeeded")
+
     def test_no_writes_on_estimate_and_concurrent_reuse(self):
         req = self.request()
         self.assertEqual(self.estimate()["ocr_files"], 2)

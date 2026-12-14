@@ -75,7 +75,9 @@ class Jobs(base.FusionFixture):
 
     def test_authenticated_http_preview_and_citation(self):
         app = FastAPI()
-        app.include_router(api.router)
+        from app import enrichment
+
+        app.include_router(enrichment.router)
         sock = socket.socket()
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -103,14 +105,15 @@ class Jobs(base.FusionFixture):
             try:
                 conn.request(
                     "POST" if body else "GET",
-                    prefix + suffix,
+                    suffix if suffix.startswith("/v1/") else prefix + suffix,
                     json.dumps(body) if body else None,
                     headers,
                 )
                 result = conn.getresponse()
                 self.assertEqual(result.status, status)
                 if status < 300:
-                    self.assertIn("no-store", result.getheader("Cache-Control"))
+                    if not suffix.startswith("/v1/"):
+                        self.assertIn("no-store", result.getheader("Cache-Control"))
                 return json.loads(result.read())
             finally:
                 conn.close()
@@ -159,6 +162,37 @@ class Jobs(base.FusionFixture):
         self.assertEqual(
             call("?target=summary")["published"]["revision_id"], revision["revision_id"]
         )
+
+        if os.getenv("DP_MEASURE_026") == "1":
+            # Compare legacy GET with new queue admission on the same local HTTP server.
+            old = enrichment.enqueue(self.cid, 1, self.actor)
+            with patch.object(
+                enrichment, "analyze_deepseek", return_value=base.fixture.report("旧版摘要")
+            ):
+                self.assertTrue(enrichment.process_one(old["id"]))
+            readings, submissions = [], []
+            for _ in range(20):
+                begin = time.perf_counter()
+                self.assertEqual(
+                    call(f"/v1/contents/{self.cid}/versions/1/processing")["summary"], "旧版摘要"
+                )
+                readings.append((time.perf_counter() - begin) * 1000)
+                req = self.request("refresh_summary").model_dump(mode="json")
+                begin = time.perf_counter()
+                fresh = call("/jobs", 202, req)
+                submissions.append((time.perf_counter() - begin) * 1000)
+                self.assertEqual(fresh["state"], "queued")
+                cancelled = call(
+                    "/jobs/" + fresh["job_id"] + "/cancel",
+                    200,
+                    {"operation_id": req["operation_id"]},
+                )
+                self.assertEqual(cancelled["state"], "cancelled")
+            print(
+                "P95_MS n=20",
+                dict(get=round(sorted(readings)[18], 1), post=round(sorted(submissions)[18], 1)),
+                flush=True,
+            )
 
     def test_concurrent_generate_and_refresh_idempotent(self):
         plan = self.estimate()

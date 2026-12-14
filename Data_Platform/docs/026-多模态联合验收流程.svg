@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1080" viewBox="0 0 1280 1080" lang="zh-CN" role="img" aria-labelledby="t d">
+<title id="t">026 · 多模态摘要联合验收流程</title>
+<desc id="d">隔离回归、指定文章只读核查、独立云端合成材料验证分开运行。真实材料只进入本地临时分析，X 用途不足即停止。功能与财经质量分别判定，维持手动模式。</desc>
+<defs>
+<style>text{font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif}.arrow{stroke:#64848c;fill:none;stroke-width:2.5;stroke-linejoin:round;marker-end:url(#tip)}</style>
+<marker id="tip" markerWidth="7" markerHeight="7" viewBox="0 0 10 10" refX="9" refY="5" orient="auto"><path fill="#64848c" d="M0 0 10 5 0 10Z"/></marker>
+</defs>
+<rect x="0" y="0" width="1280" height="1080" fill="#f4f8f8" stroke="none" stroke-width="1.5" rx="0"/>
+<rect x="0" y="0" width="1280" height="132" fill="#10363d" stroke="none" stroke-width="1.5" rx="0"/>
+<text x="45" y="56" fill="white" font-size="36" font-weight="700" text-anchor="start">多模态摘要联合验收</text>
+<text x="46" y="99" fill="#bde5de" font-size="21" font-weight="400" text-anchor="start">A–F 代码回归和真实样本分开核验，财经准确性另行判断。</text>
+<text x="1232" y="54" fill="#a3dcd0" font-size="20" font-weight="700" text-anchor="end">026    /    2026.12.14</text>
+<text x="1232" y="97" fill="white" font-size="18" font-weight="500" text-anchor="end">保持手动    ·    不回填    ·    不新增视频存储</text>
+<rect x="40" y="168" width="388" height="148" fill="#e3f0fa" stroke="none" stroke-width="1.5" rx="16"/>
+<text x="61" y="209" fill="#145985" font-size="22" font-weight="700" text-anchor="start">01   隔离回归</text>
+<text x="61" y="252" fill="#284b55" font-size="19" font-weight="400" text-anchor="start">临时数据库、对象存储与模拟上游</text>
+<text x="61" y="286" fill="#284b55" font-size="19" font-weight="400" text-anchor="start">只挂载代码、本地模型和自制样本</text>
+<path d="M234 317v32" class="arrow"/>
+<rect x="40" y="352" width="388" height="148" fill="white" stroke="#c8dadd" stroke-width="1.5" rx="16"/>
+<text x="61" y="393" fill="#145985" font-size="22" font-weight="700" text-anchor="start">A–D   正文、媒体与综合</text>
+<text x="61" y="436" fill="#284b55" font-size="19" font-weight="400" text-anchor="start">版本与授权 → 图片 OCR → 音画对齐</text>
+<text x="61" y="470" fill="#284b55" font-size="19" font-weight="400" text-anchor="start">校验并发、重试、成本和删除失效</text>
+<path d="M234 501v32" class="arrow"/>
+<rect x="40" y="536" width="388" height="148" fill="white" stroke="#c8dadd" stroke-width="1.5" rx="16"/>
+<text x="61" y="577" fill="#145985" font-size="22" font-weight="700" text-anchor="start">E–F   阅读、朗读与取证</text>
+<text x="61" y="620" fill="#284b55" font-size="19" font-weight="400" text-anchor="start">146 项后端测试  ·  110 项双端测试</text>
+<text x="61" y="654" fill="#284b55" font-size="19" font-weight="400" text-anchor="start">验证引用、撤权及四音色缓存失效</text>
+<rect x="446" y="168" width="388" height="148" fill="#def3ec" stroke="none" stroke-width="1.5" rx="16"/>
+<text x="467" y="209" fill="#087562" font-size="22" font-weight="700" text-anchor="start">02   四平台只读复核</text>
+<text x="467" y="252" fill="#284b55" font-size="19" font-weight="400" text-anchor="start">锁定 8 个原始版本，先核验用途</text>
+<text x="467" y="286" fill="#284b55" font-size="19" font-weight="400" text-anchor="start">公众号 4  ·  小红书 1  ·  X 2  ·  抖音 1</text>
+<path d="M640 317v32" class="arrow"/>
+<rect x="446" y="352" width="388" height="148" fill="white" stroke="#c8dadd" stroke-width="1.5" rx="16"/>
+<text x="467" y="393" fill="#087562" font-size="22" font-weight="700" text-anchor="start">6 个获准版本   /   2 个拒绝</text>
+<text x="467" y="436" fill="#284b55" font-size="19" font-weight="400" text-anchor="start">允许 → 校验 49 张图与 1 个视频</text>
+<text x="467" y="470" fill="#284b55" font-size="19" font-weight="400" text-anchor="start">X → 停止，零媒体读取、零任务</text>
+<path d="M640 501v32" class="arrow"/>
+<rect x="446" y="536" width="388" height="148" fill="white" stroke="#c8dadd" stroke-width="1.5" rx="16"/>
+<text x="467" y="577" fill="#087562" font-size="22" font-weight="700" text-anchor="start">本地模拟预览</text>
+<text x="467" y="620" fill="#284b55" font-size="19" font-weight="400" text-anchor="start">复用抖音 12 段语音，抽验 19 帧</text>
+<text x="467" y="654" fill="#284b55" font-size="19" font-weight="400" text-anchor="start">6 份部分覆盖  ·  1,872 条引用可回查</text>
+<rect x="852" y="168" width="388" height="148" fill="#eee9fa" stroke="none" stroke-width="1.5" rx="16"/>
+<text x="873" y="209" fill="#614a89" font-size="22" font-weight="700" text-anchor="start">03   独立云端抽查</text>
+<text x="873" y="252" fill="#284b55" font-size="19" font-weight="400" text-anchor="start">自制营收数字图和虚构利润、现金流</text>
+<text x="873" y="286" fill="#284b55" font-size="19" font-weight="400" text-anchor="start">没有真实文章进入外部模型</text>
+<path d="M1046 317v32" class="arrow"/>
+<rect x="852" y="352" width="388" height="148" fill="white" stroke="#c8dadd" stroke-width="1.5" rx="16"/>
+<text x="873" y="393" fill="#614a89" font-size="22" font-weight="700" text-anchor="start">手动调用 DeepSeek Flash</text>
+<text x="873" y="436" fill="#284b55" font-size="19" font-weight="400" text-anchor="start">1 次图文请求  ·  300 tokens  ·  1.39 秒</text>
+<text x="873" y="470" fill="#284b55" font-size="19" font-weight="400" text-anchor="start">核对营收、负增长和一项缺值</text>
+<path d="M1046 501v32" class="arrow"/>
+<rect x="852" y="536" width="388" height="148" fill="white" stroke="#c8dadd" stroke-width="1.5" rx="16"/>
+<text x="873" y="577" fill="#614a89" font-size="22" font-weight="700" text-anchor="start">验证范围</text>
+<text x="873" y="620" fill="#284b55" font-size="19" font-weight="400" text-anchor="start">三项均匹配，确认图文通道可用</text>
+<text x="873" y="654" fill="#284b55" font-size="19" font-weight="400" text-anchor="start">真实图表和云端长文综合仍待核验</text>
+<path d="M234 685V716H640V743" class="arrow"/>
+<path d="M640 685V716H1046V685" stroke="#64848c" fill="none" stroke-width="2.5"/>
+<rect x="40" y="746" width="1200" height="166" fill="white" stroke="#b4ced2" stroke-width="1.5" rx="16"/>
+<text x="68" y="785" fill="#10363d" font-size="22" font-weight="700" text-anchor="start">两项判定</text>
+<text x="68" y="831" fill="#087562" font-size="21" font-weight="700" text-anchor="start">功能与权限</text>
+<text x="218" y="831" fill="#284b55" font-size="20" font-weight="400" text-anchor="start">核对请求、证据和撤权。通过指定场景，保留预览的覆盖缺口。</text>
+<text x="68" y="877" fill="#9a5118" font-size="21" font-weight="700" text-anchor="start">财经准确性</text>
+<text x="218" y="877" fill="#284b55" font-size="20" font-weight="400" text-anchor="start">合成数据整行匹配 64/100，低于 95% 目标。真实表格公司名误识，仍需人工复核。</text>
+<path d="M640 913V945" class="arrow"/>
+<rect x="40" y="948" width="1200" height="94" fill="#fff1df" stroke="#eed3ac" stroke-width="1.5" rx="16"/>
+<text x="68" y="987" fill="#823f12" font-size="23" font-weight="700" text-anchor="start">暂缓发布新的财经结论</text>
+<text x="68" y="1019" fill="#784e32" font-size="19" font-weight="400" text-anchor="start">日常服务沿用旧摘要。核对任务数后销毁临时环境，保留脱敏统计与复测命令。</text>
+</svg>

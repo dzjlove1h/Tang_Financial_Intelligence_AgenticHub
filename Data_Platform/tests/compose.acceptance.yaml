@@ -1,0 +1,113 @@
+# Ephemeral acceptance stack. Always use a unique -p dp-accept-026-... project.
+x-env: &env
+  PGHOST: db
+  PGDATABASE: platform
+  PGUSER: dp_app
+  APP_DB_PASSWORD: fixture
+  IDENTITY_DB_PASSWORD: fixture
+  DP_ENV: local
+  DP_FUSION_TEST_ISOLATED: "1"
+  DP_AI_TEST_ISOLATED: "1"
+  SUMMARY_TEST_LIVE: "0"
+  DP_MM_FUSION: simulation
+  DP_TTS_BASE_URL: http://mock:8008
+  OBJECT_ENDPOINT: http://objects:9000
+  OBJECT_ACCESS_KEY: tang-local
+  OBJECT_SECRET_KEY: fixture-only
+  OMP_THREAD_LIMIT: "1"
+  OMP_NUM_THREADS: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
+x-api: &api
+  image: tang-data-platform-api:flash-015-1214
+  environment: *env
+  volumes:
+    - ../app:/srv/app:ro
+    - ../tests:/srv/tests:ro
+    - ../database/migrations:/srv/database/migrations:ro
+    - ../scripts:/srv/scripts:ro
+    - ../ai-providers.env.example:/srv/ai-providers.env.example:ro
+    - ../tools/WeixinMp-Python-Collector-Verify-Windows-x64/WeixinMp-Windows-x64/WeixinMpVerify.py:/srv/tools/WeixinMp-Python-Collector-Verify-Windows-x64/WeixinMp-Windows-x64/WeixinMpVerify.py:ro
+services:
+  db:
+    image: postgres:16.16-bookworm
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_DB: platform
+    tmpfs: ["/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "platform"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
+  objects:
+    image: rustfs/rustfs:1.0.7
+    command: ["/data"]
+    environment:
+      RUSTFS_ACCESS_KEY: tang-local
+      RUSTFS_SECRET_KEY: fixture-only
+      RUSTFS_CONSOLE_ENABLE: "false"
+    tmpfs: ["/data:mode=1777"]
+  migrate:
+    <<: *api
+    command: ["python", "-m", "app.migrate"]
+    environment:
+      <<: *env
+      PGUSER: postgres
+    depends_on:
+      db:
+        condition: service_healthy
+  mock:
+    <<: *api
+    command: ["python", "-m", "tests.acceptance_speech"]
+  api:
+    <<: *api
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      mock:
+        condition: service_started
+      objects:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 3s
+      timeout: 4s
+      retries: 15
+  speech-worker:
+    <<: *api
+    command: ["python", "-m", "app.speech_worker"]
+  media:
+    image: tang-data-platform-media:020c-test
+    environment:
+      <<: *env
+      DP_VIDEO_ASR_MODEL: paraformer
+    volumes:
+      - ../app:/srv/app:ro
+      - ../tests:/srv/tests:ro
+      - ../.local/models/paraformer-zh-onnx:/models/paraformer:ro
+      - ../.local/models/vosk-model-small-cn-0.22:/models/asr:ro
+  # Docker Desktop cannot publish directly from an internal-only network.
+  loopback:
+    image: tang-data-platform-api:flash-015-1214
+    networks: [default, local]
+    ports: ["127.0.0.1::8000"]
+    command:
+      - python
+      - -c
+      - |
+        import select, socket, socketserver
+        class API(socketserver.BaseRequestHandler):
+            def handle(self):
+                with socket.create_connection(("api", 8000), timeout=10) as upstream:
+                    peers = {self.request: upstream, upstream: self.request}
+                    while ready := select.select(list(peers), [], [], 70)[0]:
+                        for stream in ready:
+                            data = stream.recv(65536)
+                            if not data:
+                                return
+                            peers[stream].sendall(data)
+        socketserver.ThreadingTCPServer(("0.0.0.0", 8000), API).serve_forever()
+networks:
+  local: {}
+  default:
+    internal: true

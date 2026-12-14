@@ -40,6 +40,16 @@ class FusionFixture(TestCase):
             self.source = material(db, self.actor, self.cid, 1)
         self.output = fuse(self.source, simulate)
 
+    def _expire_fixture_lease(self, task_id, lease):
+        # A deliberately unfinished accounting case must not take the global worker slot
+        # from the next test. Released, revoked or reassigned tasks stay untouched.
+        with database() as db:
+            db.execute(
+                """UPDATE data.analysis_tasks SET lease_until=now()
+                   WHERE id=%s AND lease_id=%s AND state='running' AND lease_until>now()""",
+                (task_id, lease),
+            )
+
     def running(self):
         with database() as db:
             job = store.new_job(
@@ -51,6 +61,7 @@ class FusionFixture(TestCase):
                        attempts=1,state='running' WHERE id=%s""",
                 (lease, job["id"]),
             )
+            self.addCleanup(self._expire_fixture_lease, job["id"], lease)
             return {**job, "attempts": 1, "lease_id": lease}
 
 

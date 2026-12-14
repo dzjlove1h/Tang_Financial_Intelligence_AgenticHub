@@ -220,6 +220,7 @@ class VideoTest(TestCase):
                     "DELETE FROM data.content_objects WHERE id=%s AND status='reference'",
                     (pending["id"],),
                 )
+                self.assertEqual(cursor.rowcount, 1, "Stale reference blocked the archive")
             object_id = self.video_object(video)
         job = queue(self.source, object_id, self.actor)
         self.assertEqual(result(self.article, 1, self.actor)["stage"], "transcribing")
