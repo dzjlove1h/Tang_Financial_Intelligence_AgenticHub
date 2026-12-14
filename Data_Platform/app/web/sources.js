@@ -27,13 +27,30 @@ function handle(fn) {
   };
 }
 async function refresh() {
-  sources = await api("sources");
+  sources = await api("sources?include_latest=true");
   $("summary").textContent = "共 " + sources.length + " 个来源 · 企业公共 " +
     sources.filter(s=>s.scope==="organization").length + " · 个人 " + sources.filter(s=>s.scope==="personal").length +
     " · 暂停 " + sources.filter(s=>s.business_status==="paused").length +
     " · 受限 " + sources.filter(s=>s.access_status==="restricted").length +
     " · 异常 " + sources.filter(s=>["failed","unavailable"].includes(s.access_status)).length;
   render();
+}
+function latestArticle(latest) {
+  const line = element("p", "最新内容 · ", "meta latest");
+  const title = latest.title?.trim();
+  let url;
+  try { url = new URL(latest.source_url); } catch { url = null; }
+  if (!url || !["https:", "http:"].includes(url.protocol) || url.username || url.password) {
+    line.append(title || "暂无原文链接");
+    return line;
+  }
+  if (url.hostname === "mp.weixin.qq.com" && !url.port) url.protocol = "https:";
+  const link = element("a", (title || "查看原文") + " ↗");
+  link.href = url.href;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  line.append(link);
+  return line;
 }
 function render() {
   const list = $("list");
@@ -50,6 +67,7 @@ function render() {
       row.category,states[row.business_status],states[row.access_status] || row.access_status].join(" · "),"meta"));
     content.append(element("p","创建人 "+row.created_by+" · "+row.provider_id+" · "+(row.enabled?"调度开启":"调度关闭"),"meta"));
     content.append(element("p","内容 "+row.content_count+" 篇 · 最近成功同步 "+(row.last_success_at || "尚无记录")+" · 最近任务 "+(row.last_run_status || "尚无记录"),"meta"));
+    if (row.latest_content) content.append(latestArticle(row.latest_content));
     const action = (title, fn) => {
       const b = element("button",title,"secondary");
       b.onclick = handle(async()=>{await fn(); await refresh();});

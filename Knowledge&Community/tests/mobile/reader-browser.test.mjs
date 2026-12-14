@@ -230,7 +230,7 @@ test("R4 grouped, pure-media, body-text and empty articles each read without gue
     assert.deepEqual(await prose(page).locator("p").evaluateAll((nodes) => nodes.map((node) => node.dataset.pid)), ["p1", "p2"]);
     await page.goto(`${base}/#/a/${uuid(2)}`);
     await prose(page).getByText("暂无可展示的正文").waitFor();
-    assert.equal(await prose(page).getByRole("button", { name: "去公众号阅读原文" }).count(), 1);
+    assert.equal(await prose(page).getByRole("link", { name: "去公众号阅读原文" }).count(), 1);
   });
 });
 
@@ -252,7 +252,7 @@ test("R5 media states: video reference, processing, unavailable and an expired p
   const notes = prose(page).locator(".media-note");
   await notes.filter({ hasText: "图片加载失败" }).waitFor();
   assert.match(await notes.nth(0).innerText(), /视频在公众号原文中/);
-  assert.equal(await notes.nth(0).getByRole("button", { name: "去公众号观看" }).count(), 1);
+  assert.equal(await notes.nth(0).getByRole("link", { name: "去公众号观看" }).count(), 1);
   assert.match(await notes.nth(1).innerText(), /这张图处理中/);
   assert.match(await notes.nth(2).innerText(), /这张图暂不可用/);
   fails = false;
@@ -268,7 +268,8 @@ test("R5 media states: video reference, processing, unavailable and an expired p
     const { page } = await open(t, { v2: () => ({ json: detail({ source_url: "javascript:alert(1)", content_blocks: [para("p1", "开头"), blocks[1]] }) }) });
     await page.goto(`${base}/#/a/${ARTICLE}`);
     await prose(page).locator(".media-note").waitFor();
-    assert.equal(await prose(page).locator(".media-note button").count(), 0);
+    assert.equal(await prose(page).locator(".media-note button, .media-note a").count(), 0);
+    assert.equal(await page.locator("#page-article a[href]").count(), 0);
     assert.match(await prose(page).locator(".media-note").innerText(), /原文链接暂缺/);
   });
 });
@@ -298,11 +299,64 @@ test("R6 permission, missing content and missing versions are explained; only a 
   await t.test("an old deployment without the v2 route reads v1", async (t) => {
     const { page } = await open(t, {
       v2: () => ({ status: 404, json: { code: "not_found", detail: "Not Found" } }),
-      v1: () => ({ json: { id: ARTICLE, version: 1, platform: "wechat", title: "旧接口文章", paragraphs: [{ text: "旧接口正文" }], images: [] } }),
+      v1: () => ({ json: { id: ARTICLE, version: 1, platform: "wechat", title: "旧接口文章", source_url: "https://mp.weixin.qq.com/s/old", paragraphs: [{ text: "旧接口正文" }], images: [] } }),
     });
     await page.goto(`${base}/#/a/${ARTICLE}`);
     await prose(page).getByText("旧接口正文").waitFor();
+    assert.equal(await page.locator(".source-line a").getAttribute("href"), "https://mp.weixin.qq.com/s/old");
   });
+});
+
+test("R8 original links open the exact platform post and clear when another version has no URL", async (t) => {
+  const cases = [
+    ["x", "https://x.com/finance/status/1234567890123456789"],
+    ["wechat", "http://mp.weixin.qq.com/s?__biz=abc%3D&mid=10&idx=1&sn=xyz#rd"],
+    ["douyin", "https://www.douyin.com/video/7654321098765432109"],
+    ["xiaohongshu", "https://www.xiaohongshu.com/explore/0123456789abcdef01234567"],
+  ];
+  for (const [platform, source_url] of cases) {
+    await t.test(platform, async (t) => {
+      const target = source_url.replace(/^http:/, "https:");
+      const item = detail({ platform, source_url, version: 3,
+        content_blocks: platform === "xiaohongshu" ? [image(1, { url: media(1, 3) })] : [para("p1", "阅读正文")] });
+      const { page, requests } = await open(t, {
+        list: () => ({ items: [item], next_cursor: null }),
+        v2: (path) => ({ json: path.endsWith("/versions/2")
+          ? detail({ platform, version: 2, source_url: null, body_text: "旧版没有原文链接" }) : item }),
+      });
+      await page.context().route(/^https:/, (route) => route.fulfill({ contentType: "text/plain", body: "Original" }));
+      await page.goto(base);
+      const feedLink = page.locator("#feed a.source-link");
+      await feedLink.waitFor();
+      assert.equal(await feedLink.getAttribute("href"), target);
+      assert.equal(await page.locator("#feed button a").count(), 0);
+      assert.equal(requests.length, 1, "the list contains the original link without loading any detail");
+      async function checkTarget(link) {
+        const popup = page.waitForEvent("popup");
+        await link.click();
+        const opened = await popup;
+        await opened.waitForLoadState("domcontentloaded");
+        assert.equal(opened.url(), target);
+        assert.equal(await opened.locator("body").innerText(), "Original");
+        assert.equal(await opened.evaluate(() => window.opener), null);
+        await opened.close();
+      }
+      await checkTarget(feedLink);
+      await page.locator("#feed .item").click();
+      const top = page.locator("#page-article .byline a, #page-article .note-meta a");
+      await top.waitFor();
+      for (const link of [top, page.locator(".source-line a"), page.locator(".fab-bar a")]) {
+        assert.equal(await link.getAttribute("href"), target);
+        assert.equal(await link.getAttribute("target"), "_blank");
+        assert.equal(await link.getAttribute("rel"), "noopener noreferrer");
+      }
+      await checkTarget(top);
+      await page.goto(`${base}/#/a/${ARTICLE}/v/2`);
+      await prose(page).getByText("旧版没有原文链接").waitFor();
+      assert.equal(await page.locator("#page-article a[href]").count(), 0, "never reuse the current version's source");
+      assert.equal(await page.locator(".fab-bar [aria-label='暂无原文链接']").isDisabled(), true);
+    });
+  }
 });
 
 test("R7 phone and desktop widths in light and dark themes keep the page inside the viewport", async (t) => {

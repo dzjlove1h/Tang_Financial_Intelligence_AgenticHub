@@ -1,11 +1,11 @@
 // 文章详情：整页长文阅读，严格按 /v2 的 content_blocks 顺序排版段落、图片、视频。
 // layout_source=original 时不重排、不分组、不按 media_id 去重；grouped 时正文在前，配图与视频放在文末。
 // 小红书笔记单独排版：图集贴顶、页内左右翻，标题与描述在图下（见 renderNote）。
-// 顶部只有返回 / 账号 / 字号，原文入口在右下角「原」。
+// 署名区、文末来源和右下角「原」共用当前文章的原文地址。
 import { readArticle } from "./data.mjs";
 import { createGallery, recall, remember } from "./gallery.mjs";
 import { headImage, markSegments, mediaFacts, planBlocks, readable } from "./reader-model.mjs";
-import { button, byline, displayTitle, el, errorText, fullTime, icon, platformBadge, platforms, stateBlock, toast } from "./ui.mjs";
+import { button, byline, displayTitle, el, errorText, fullTime, icon, platformBadge, platforms, sourceLink, stateBlock, toast } from "./ui.mjs";
 
 // 标题在句中被截断时，余下的正文以省略号衔接。
 function continuation(rest) {
@@ -56,16 +56,22 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
   const pop = readingPanel();
   const body = el("div");
   const listen = button("fab", "听", () => current && onListen(current), { "aria-label": "听这篇文章" });
-  const original = button("fab", "原", openOriginal, { "aria-label": "打开原文" });
+  const unavailable = button("fab", "原", null, { "aria-label": "暂无原文链接", disabled: "" });
   const comment = button("fab", "评", () => toast("评论暂未开放"), { "aria-label": "评论（暂未开放）", "aria-disabled": "true" });
-  const fabs = el("div", "fab-bar", listen, original, comment);
+  const fabs = el("div", "fab-bar", listen, unavailable, comment);
   fabs.setAttribute("role", "group");
   fabs.setAttribute("aria-label", "文章操作");
   page.append(top, pop, body, fabs);
 
-  function openOriginal() {
-    if (current?.sourceUrl) window.open(current.sourceUrl, "_blank", "noopener,noreferrer");
-    else toast("这篇内容暂无原文链接");
+  function updateOriginal(item) {
+    const link = sourceLink(item, "fab", "原");
+    link?.setAttribute("aria-label", "打开原文");
+    fabs.replaceChildren(listen, link || unavailable, comment);
+  }
+
+  function addOriginal(parent, item) {
+    const link = sourceLink(item, "source-link", "查看原文", icon("external"));
+    if (link) parent.append(link);
   }
 
   window.addEventListener("scroll", () => {
@@ -88,7 +94,7 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
       el("span", "mn-text", el("b", null, title), text ? el("small", null, text) : null));
     const actions = el("span", "mn-actions");
     if (retry) actions.append(button("btn small ghost", [icon("refresh"), "重试"], retry));
-    if (item.sourceUrl) actions.append(button("btn small ghost", [icon("external"), `去${where(item)}${kind === "video" ? "观看" : "查看"}`], openOriginal));
+    if (item.sourceUrl) actions.append(sourceLink(item, "btn small ghost", icon("external"), `去${where(item)}${kind === "video" ? "观看" : "查看"}`));
     if (actions.childElementCount) card.append(actions);
     return card;
   }
@@ -238,14 +244,18 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
       }
     }
     if (!readable(article.blocks)) {
-      prose.append(stateBlock({ title: "暂无可展示的正文", text: item.sourceUrl ? "中台还没有留存这篇内容的正文或媒体，可以到原文阅读。" : "中台还没有留存这篇内容的正文或媒体。",
-        action: item.sourceUrl ? `去${where(item)}阅读原文` : null, onAction: openOriginal, inline: true }));
+      const empty = stateBlock({ title: "暂无可展示的正文", text: item.sourceUrl ? "中台还没有留存这篇内容的正文或媒体，可以到原文阅读。" : "中台还没有留存这篇内容的正文或媒体。", inline: true });
+      if (item.sourceUrl) empty.append(sourceLink(item, "btn small ghost", `去${where(item)}阅读原文`, icon("external")));
+      prose.append(empty);
     }
     return prose;
   }
 
-  const ending = (item, article) => [el("div", "end", "完"),
-    el("p", "source-line", `来源：${platforms.get(item.platform) || "未知平台"}${item.author ? ` · ${item.author}` : ""}${article.version > 1 ? ` · 第 ${article.version} 版` : ""}`)];
+  function ending(item, article) {
+    const label = `来源：${platforms.get(item.platform) || "未知平台"}${item.author ? ` · ${item.author}` : ""}`;
+    const source = sourceLink(item, "source-link", label, icon("external")) || label;
+    return [el("div", "end", "完"), el("p", "source-line", source, article.version > 1 ? ` · 第 ${article.version} 版` : "")];
+  }
 
   const isNote = (item, article) => item.platform === "xiaohongshu" && article.blocks.some((block) => block.type === "image");
 
@@ -275,7 +285,9 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
     }
     if (hero) box.append(hero);
 
-    box.append(title, byline(item, { time: fullTime(item) }));
+    const meta = byline(item, { time: fullTime(item) });
+    addOriginal(meta, item);
+    box.append(title, meta);
     const facts = mediaFacts(article);
     if (article.contentStatus === "partial") facts.push("部分媒体暂不可读");
     if (facts.length) box.append(el("div", "read-facts", ...facts.map((fact) => el("span", null, fact))));
@@ -326,6 +338,7 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
       meta.append(stamp);
     }
     if (article.contentStatus === "partial") meta.append(el("span", "warn", "部分图片暂不可读"));
+    addOriginal(meta, item);
     if (meta.childElementCount) info.append(meta);
     info.append(summaryEntry(item));
     body.replaceChildren(el("article", "article note-article", gallery.node, info, ...ending(item, article)));
@@ -350,6 +363,7 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
     const { signal } = request;
     lastLoad = { item, version };
     current = { ...item };
+    updateOriginal(null);
     activeGallery?.destroy();
     activeGallery = null;
     page.classList.remove("xhs-note");
@@ -366,8 +380,10 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
       if (signal.aborted) return;
       current = { ...item, ...article, author: article.author || item.author, title: article.title || item.title,
         displayTime: item.displayTime || article.displayTime, dateOnly: item.dateOnly ?? article.dateOnly,
-        precision: item.precision ?? article.precision, sourceUrl: article.sourceUrl || item.sourceUrl || "",
+        precision: item.precision ?? article.precision,
+        sourceUrl: article.sourceUrl || (item.version === article.version ? item.sourceUrl : "") || "",
         preview: item.preview || article.bodyText.slice(0, 120) };
+      updateOriginal(current);
       render(current, article);
       if (scrollTop) window.scrollTo(0, scrollTop);
     } catch (error) {
@@ -383,6 +399,7 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
   function openDemo(story) {
     request?.abort();
     current = null;
+    updateOriginal(null);
     activeGallery?.destroy();
     activeGallery = null;
     page.classList.remove("scrolled", "xhs-note");

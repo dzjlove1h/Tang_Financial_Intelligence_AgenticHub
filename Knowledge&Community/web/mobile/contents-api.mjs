@@ -72,11 +72,14 @@ function metadata(item) {
   return details;
 }
 
-function originalUrl(value) {
-  if (!value) return null;
+// 原文链接只使用中台提供的地址，保留签名参数与锚点。旧公众号文章统一走 HTTPS。
+export function originalUrl(value) {
+  if (typeof value !== "string" || !value.trim()) return null;
   try {
     const url = new URL(value);
-    return ["http:", "https:"].includes(url.protocol) ? url.href : null;
+    if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return null;
+    if (url.hostname === "mp.weixin.qq.com" && !url.port) url.protocol = "https:";
+    return url.href;
   } catch { return null; }
 }
 

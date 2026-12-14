@@ -120,7 +120,13 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .day { position: sticky; top: calc(44px + var(--top)); z-index: 2; display: flex; align-items: baseline; gap: 6px; padding: 10px var(--right) 6px var(--left); background: var(--paper); font-size: 13px; font-weight: 650; color: var(--ink); }
 .day small { font-weight: 400; color: var(--muted); font-size: 12px; }
 .item { position: relative; display: block; width: 100%; text-align: left; padding: 12px var(--right) 14px var(--left); }
-.item + .item::before { content: ""; position: absolute; top: 0; left: var(--left); right: var(--right); border-top: 1px solid var(--line); }
+.source-link { display: inline-flex; align-items: center; gap: 3px; min-height: 32px; color: var(--accent); font-size: 13px; font-weight: 550; }
+.source-link svg { width: 14px; height: 14px; }
+.source-link:hover, .source-link:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
+.feed-row { position: relative; }
+.feed-row.has-source .byline { padding-right: 56px; }
+.feed-row > .source-link { position: absolute; top: 4px; right: var(--right); min-height: 36px; padding-left: 6px; }
+.feed-row + .feed-row::before, .item + .item::before { content: ""; position: absolute; top: 0; left: var(--left); right: var(--right); border-top: 1px solid var(--line); }
 .item:active { background: var(--sunk); }
 .byline { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; color: var(--muted); line-height: 20px; }
 .byline b { font-weight: 550; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -182,7 +188,10 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 [data-theme="dark"] .article h1 { font-weight: 650; }
 .article h1.long { font-size: 19px; line-height: 1.55; }
 .article h1:focus { outline: none; }
-.article .byline { margin-top: 12px; font-size: 14px; }
+.article .byline { margin-top: 12px; font-size: 14px; flex-wrap: wrap; row-gap: 0; }
+.article .byline .source-link, .note-meta .source-link { margin-left: auto; }
+.article .note-meta { align-items: center; }
+.source-line .source-link { overflow-wrap: anywhere; font-size: inherit; }
 .article .byline b { color: var(--accent); font-weight: 600; }
 .article .byline time { margin-left: 0; font-size: 13px; }
 

@@ -1,6 +1,6 @@
 // 信息广场：频道 + 按天分组的信息流，滚动到底自动加载下一页。
 import { listContents } from "./data.mjs";
-import { button, contentItem, dayKey, dayLabel, el, errorText, platforms, skeleton, stateBlock } from "./ui.mjs";
+import { button, contentItem, dayKey, dayLabel, el, errorText, icon, platforms, skeleton, sourceLink, stateBlock } from "./ui.mjs";
 
 export function createFeed({ channels, root, onOpen }) {
   const tabs = [["", "全部"], ...platforms];
@@ -57,7 +57,9 @@ export function createFeed({ channels, root, onOpen }) {
       const row = contentItem(item, onOpen);
       rows.set(item.id, row);
       items.push(item);
-      list.append(row);
+      // 文章卡片仍打开站内阅读器，原文链接是独立的点击目标。
+      const original = sourceLink(item, "source-link", "原文", icon("external"));
+      list.append(el("div", original ? "feed-row has-source" : "feed-row", row, original));
     }
   }
 

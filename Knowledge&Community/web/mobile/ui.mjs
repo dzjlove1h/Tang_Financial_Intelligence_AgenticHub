@@ -11,6 +11,16 @@ export function el(tag, className, ...children) {
   return node;
 }
 
+// sourceUrl 已在数据层校验。原生链接支持长按复制和在新标签页打开。
+export function sourceLink(item, className, ...children) {
+  if (!item?.sourceUrl) return null;
+  const link = el("a", className, ...children);
+  link.href = item.sourceUrl;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  return link;
+}
+
 export function button(className, label, onClick, attrs = {}) {
   const node = el("button", className);
   node.type = "button";
