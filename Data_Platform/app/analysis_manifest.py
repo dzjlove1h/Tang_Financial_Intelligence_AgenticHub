@@ -55,6 +55,15 @@ class Manifest:
         return digest([self.fingerprint, self.policy_revision, recipe, "local_only"])
 
     @property
+    def videos(self) -> dict[str, str]:
+        """Deduplicate only explicitly enabled, locally archived videos."""
+        return {
+            b["media_sha256"]: b["object_id"]
+            for b in self.blocks
+            if b["block_kind"] == "video" and b["availability"] == "ready"
+        }
+
+    @property
     def images(self) -> dict[str, str]:
         """Return one representative object per ready, in-scope file."""
         return {
@@ -135,6 +144,17 @@ def build_manifest(row: dict, objects: list[dict]) -> Manifest:
         state = "missing"
         if role in EXCLUDED:
             state = "excluded"
+        elif kind == "video" and row.get("video_mode"):
+            if not row.get("video_allowed"):
+                state = "blocked"
+            elif role == "player" or (a and a["status"] == "reference"):
+                state = "reference_only"
+            elif a:
+                state = (
+                    "ready"
+                    if a["usable"] and re.fullmatch(r"[0-9a-f]{64}", a.get("sha256") or "")
+                    else "unavailable"
+                )
         elif kind == "video":
             state = (
                 "deferred" if a and a["status"] == "ready" else "reference_only" if a else "missing"
@@ -218,6 +238,8 @@ def build_manifest(row: dict, objects: list[dict]) -> Manifest:
         "pages": page,
         "paragraphs": len(lines),
     }
+    if row.get("video_mode"):
+        meta["video_mode"] = True
     return Manifest(
         str(row["source_id"]),
         str(row["id"]),

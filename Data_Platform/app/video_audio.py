@@ -1,6 +1,7 @@
 """C2: local speech recognition independent of subtitle availability."""
 
 import subprocess
+import sys
 from pathlib import Path
 
 from .video_probe import local_input
@@ -43,13 +44,28 @@ def _decode(path: Path, mime: str, index: int, start: int, end: int) -> bytes:
 
 
 def _recognize(pcm: bytes) -> str:
-    from .media import recognize_paraformer
-
     # Reject incomplete mounts before constructing the model. No hub or online fallback.
     required = ("am.mvn", "model_quant.onnx", "config.yaml", "tokens.json")
     if not all((Path("/models/paraformer") / item).is_file() for item in required):
         raise ValueError("asr_not_installed")
-    return recognize_paraformer(pcm)
+    result = subprocess.run(
+        [sys.executable, "-m", "app.video_audio"],
+        input=pcm,
+        capture_output=True,
+        check=True,
+        timeout=120,
+    )
+    return result.stdout.decode("utf8")
+
+
+if __name__ == "__main__":
+    from contextlib import redirect_stdout
+
+    from .media import recognize_paraformer
+
+    with redirect_stdout(sys.stderr):
+        transcript = recognize_paraformer(sys.stdin.buffer.read())
+    sys.stdout.write(transcript)
 
 
 def speech_window(path: Path, mime: str, info: dict, start: int, end: int) -> dict:

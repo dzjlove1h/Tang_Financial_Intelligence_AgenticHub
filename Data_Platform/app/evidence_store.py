@@ -13,7 +13,7 @@ from .sources import visible_source
 
 
 def load_manifest(
-    db, actor: Actor, content_id: UUID, version: int, *, write: bool = False
+    db, actor: Actor, content_id: UUID, version: int, *, write: bool = False, video: bool = False
 ) -> Manifest:
     """Recheck original source, version, policy and object lifetimes. Raise 404/403 when unavailable."""
     db.execute(
@@ -42,10 +42,10 @@ def load_manifest(
             (CASE WHEN kind='body' THEN %s ELSE %s END)+make_interval(days=>retention_days) AS until_at,
             retention_days IS NULL OR %s+make_interval(days=>retention_days)>now() AS active
         FROM data.retention_policies
-        WHERE source_id=%s AND kind IN ('body','image','summary','transcript')
+        WHERE source_id=%s AND (kind IN ('body','image','summary','transcript') OR (%s AND kind='video'))
         ORDER BY kind"""
         + (" FOR SHARE" if write else ""),
-        (row["imported_at"], row["created_at"], row["created_at"], source),
+        (row["imported_at"], row["created_at"], row["created_at"], source, video),
     )
     policies = db.fetchall()
     allowed = {p["kind"] for p in policies if p["storage_allowed"] and p["active"]}
@@ -56,12 +56,14 @@ def load_manifest(
     ):
         raise HTTPException(403, "retention_not_allowed")
     row["image_allowed"] = {"image", "transcript"} <= allowed
+    row["video_mode"] = video
+    row["video_allowed"] = video and {"video", "transcript"} <= allowed
     row["policy_revision"] = digest(
         [(p["kind"], p["storage_allowed"], p["retention_days"], p["changed_at"]) for p in policies]
     )
     expiries = [p["until_at"] for p in policies if p["kind"] in allowed and p["until_at"]]
     objects = []
-    if row["image_allowed"]:
+    if row["image_allowed"] or row["video_allowed"]:
         db.execute(
             """SELECT o.id,o.kind,o.source_url,o.status,o.sha256,o.presentation->>'ref' AS ref,
               coalesce(o.presentation->>'role',o.kind) AS role,

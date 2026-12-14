@@ -6,12 +6,15 @@ from uuid import UUID, uuid4
 from fastapi import HTTPException
 from psycopg2.extras import Json
 
+from . import video_cache
 from .analysis_config import AnalysisSettings
 from .analysis_manifest import Manifest, coverage
 from .auth import Actor
 from .db import database
 from .evidence_ocr import RECIPE, local_ocr
 from .evidence_store import bind, cached, load_manifest, store_ocr
+from .video_pipeline import process_video
+from .video_probe import archived_video
 
 
 def _claim(job_id: str | None) -> dict | None:
@@ -19,17 +22,20 @@ def _claim(job_id: str | None) -> dict | None:
     scopes = [x.strip() for x in settings.scope.split(",")]
     if settings.mode != "manual_allowlist":
         return None
+    recipes = [RECIPE]
+    if video_cache.enabled():
+        recipes.append(video_cache.video_recipe())
     with database() as db:
         db.execute(
             """SELECT t.*,m.content_id,m.version FROM data.analysis_tasks t
              JOIN data.analysis_manifests m ON t.manifest_id=m.id
-             WHERE t.recipe_sha256=%s AND (%s::uuid IS NULL OR t.id=%s)
+             WHERE t.recipe_sha256=ANY(%s::text[]) AND (%s::uuid IS NULL OR t.id=%s)
              AND concat_ws('/',m.source_id,m.content_id,m.version)=ANY(%s)
              AND (t.state='queued' OR (t.state='running' AND t.lease_until<=now()))
              AND NOT EXISTS (SELECT 1 FROM data.analysis_tasks other WHERE other.source_id=t.source_id
                   AND other.state='running' AND other.lease_until>now())
              ORDER BY t.created_at LIMIT 1 FOR UPDATE OF t SKIP LOCKED""",
-            (RECIPE, job_id, job_id, scopes),
+            (recipes, job_id, job_id, scopes),
         )
         job = db.fetchone()
         if not job:
@@ -71,8 +77,11 @@ def _verify(db, job: dict) -> Manifest:
     if not member:
         raise HTTPException(403, "membership_changed")
     actor = Actor(job["org_id"], job["user_id"], member["role"])
-    manifest = load_manifest(db, actor, UUID(str(job["content_id"])), job["version"], write=True)
-    if manifest.plan(RECIPE) != job["plan_sha256"]:
+    video = job["recipe_sha256"] != RECIPE
+    manifest = load_manifest(
+        db, actor, UUID(str(job["content_id"])), job["version"], write=True, video=video
+    )
+    if manifest.plan(video_cache.video_recipe() if video else RECIPE) != job["plan_sha256"]:
         raise HTTPException(409, "plan_changed")
     db.execute(
         """UPDATE data.analysis_tasks SET lease_until=now()+interval '5 minutes'
@@ -101,6 +110,41 @@ def _finish(
     )
 
 
+def _videos(job: dict) -> None:
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    from .video_pipeline import MEDIA_ERRORS
+
+    errors = {}
+    with database() as db:
+        manifest = _verify(db, job)
+        hits = video_cache.reuse(db, manifest, job["manifest_id"])
+    for sha, oid in manifest.videos.items():
+        if hits.get(sha, {}).get("state") == "succeeded":
+            continue
+        with database() as db:
+            _verify(db, job)
+            db.execute(
+                """SELECT object_key,media_type FROM data.content_objects
+               WHERE id=%s AND sha256=%s AND kind='video' AND status='ready'""",
+                (oid, sha),
+            )
+            obj = db.fetchone()
+        if not obj:
+            raise HTTPException(409, "object_changed")
+        cache = video_cache.Checkpoints(job, manifest, sha, _verify)
+        try:
+            mime = obj["media_type"]
+            with archived_video(obj["object_key"], sha, mime) as path:
+                hits[sha] = process_video(path, mime, cache)
+        except (*MEDIA_ERRORS, BotoCoreError, ClientError, OverflowError) as exc:
+            errors[sha] = "checksum_mismatch" if str(exc) == "Checksum mismatch" else "video_failed"
+    with database() as db:
+        manifest = _verify(db, job)
+        final = video_cache.progress(manifest, hits, errors)
+        _finish(db, job, final["coverage"], "video_failed" if errors else None, final)
+
+
 def work_once(job_id: str | None = None) -> bool:
     """Process a single submitted version. Inference runs outside transactions. DB errors propagate."""
     job = _claim(job_id)
@@ -108,6 +152,9 @@ def work_once(job_id: str | None = None) -> bool:
         return False
     errors = {}
     try:
+        if job["recipe_sha256"] != RECIPE:
+            _videos(job)
+            return True
         with database() as db:
             manifest = _verify(db, job)
         for sha, oid in manifest.images.items():

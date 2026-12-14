@@ -16,7 +16,10 @@ UNIT = re.compile(
 
 def _key(text: str) -> str:
     # Keep decimal separators, minus signs, parentheses, case, and units significant.
-    return re.sub(r"[\s。！？!?、，；;]", "", unicodedata.normalize("NFC", text)).strip()
+    cleaned = unicodedata.normalize("NFC", text).strip()
+    # Two adjacent numeric columns must never become a single figure.
+    cleaned = re.sub(r"(?<=\d)[\s。！？!?、，；;]+(?=\d)", "|", cleaned)
+    return re.sub(r"[\s。！？!?、，；;]", "", cleaned)
 
 
 def _metric(key: str) -> str | None:

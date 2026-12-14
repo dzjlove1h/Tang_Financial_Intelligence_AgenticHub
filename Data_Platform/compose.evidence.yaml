@@ -2,6 +2,8 @@
 x-scope: &scope
   DP_MM_MODE: ${DP_MM_MODE:-off}
   DP_MM_ALLOWLIST: ${DP_MM_ALLOWLIST:-}
+  DP_MM_LOCAL_VIDEO: ${DP_MM_LOCAL_VIDEO:-false}
+  DP_MM_VIDEO_REVISION: ${DP_MM_VIDEO_REVISION:-local-1}
 services:
   api:
     environment:
@@ -16,9 +18,13 @@ services:
     restart: unless-stopped
     cpus: 2
     mem_limit: 2g
+    volumes:
+      - ./.local/models/paraformer-zh-onnx:/models/paraformer:ro
     environment:
       <<: *scope
       OMP_THREAD_LIMIT: 1
+      HF_HUB_OFFLINE: "1"
+      MODELSCOPE_OFFLINE: "1"
       OBJECT_ENDPOINT: http://objects:9000
       OBJECT_ACCESS_KEY: tang-local
       OBJECT_SECRET_KEY: ${OBJECT_SECRET:?run scripts/init-local.ps1}

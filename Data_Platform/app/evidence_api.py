@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from psycopg2.extras import Json
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import video_cache
 from .analysis_manifest import Manifest, coverage, digest
 from .auth import CurrentActor
 from .db import database
@@ -24,11 +25,13 @@ router = APIRouter(
     dependencies=[Depends(_private)],
 )
 Version = Annotated[int, Path(ge=1, le=2147483647)]
+Target = Literal["images", "video"]
 
 
 class EvidenceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     operation_id: UUID
+    target: Target = "images"
     expected_plan_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
     action: Literal["prepare_evidence", "retry_failed"] = "prepare_evidence"
     execution: Literal["local_only"] = "local_only"
@@ -36,6 +39,30 @@ class EvidenceRequest(BaseModel):
 
 
 def _describe(db, manifest: Manifest) -> dict:
+    if manifest.metadata.get("video_mode"):
+        recipe = video_cache.video_recipe()
+        results = video_cache.reuse(db, manifest)
+        return {
+            "plan_hash": manifest.plan(recipe),
+            "version": manifest.version,
+            "stage": "local_video",
+            "ready_files": len(manifest.videos),
+            "cached_files": sum(v["state"] == "succeeded" for v in results.values()),
+            "cost_ceiling_cny": "0.00",
+            "external_calls": 0,
+            "blocks": [
+                {
+                    "ordinal": b["ordinal"],
+                    "kind": "video",
+                    "role": b["role"],
+                    "object_id": b["object_id"],
+                    "availability": b["availability"],
+                }
+                for b in manifest.blocks
+                if b["block_kind"] == "video"
+            ],
+            **video_cache.progress(manifest, results, {}),
+        }
     hits = cached(db, manifest)
     total = len(manifest.images)
     return {
@@ -73,22 +100,26 @@ def _public(row: dict) -> dict:
         "attempts": row["attempts"],
         "checkpoint": row["checkpoint"],
         "error_code": row["error_code"],
-        "stage": "local_evidence",
+        "stage": "local_evidence" if row["recipe_sha256"] == RECIPE else "local_video",
     }
 
 
 @router.get("/estimate")
-def estimate(content_id: UUID, version: Version, actor: CurrentActor) -> dict:
+def estimate(
+    content_id: UUID, version: Version, actor: CurrentActor, target: Target = "images"
+) -> dict:
     """Describe selected local work only. Return 403 outside scope or 404 if invisible."""
     with database() as db:
-        return _describe(db, load_manifest(db, actor, content_id, version))
+        return _describe(db, load_manifest(db, actor, content_id, version, video=target == "video"))
 
 
 @router.get("")
-def status(content_id: UUID, version: Version, actor: CurrentActor) -> dict:
+def status(
+    content_id: UUID, version: Version, actor: CurrentActor, target: Target = "images"
+) -> dict:
     """Return the current evidence plan and job, never imply a new summary was published."""
     with database() as db:
-        manifest = load_manifest(db, actor, content_id, version)
+        manifest = load_manifest(db, actor, content_id, version, video=target == "video")
         result = _describe(db, manifest)
         db.execute(
             "SELECT * FROM data.analysis_tasks WHERE source_id=%s AND plan_sha256=%s",
@@ -108,10 +139,14 @@ def submit(
 ) -> dict:
     """Queue an exact, approved plan. Changed inputs or conflicting operation IDs raise 409."""
     with database() as db:
-        manifest = load_manifest(db, actor, content_id, version, write=True)
-        plan = manifest.plan(RECIPE)
+        video = request.target == "video"
+        recipe = video_cache.video_recipe() if video else RECIPE
+        manifest = load_manifest(db, actor, content_id, version, write=True, video=video)
+        plan = manifest.plan(recipe)
         if plan != request.expected_plan_hash:
             raise HTTPException(409, "plan_changed")
+        if video and not manifest.videos:
+            raise HTTPException(409, "no_authorized_local_video")
         key = (actor.org_id, actor.user_id, str(request.operation_id))
         body_hash = digest([plan, request.action])
         db.execute(
@@ -136,7 +171,7 @@ def submit(
         mid = save_manifest(db, manifest)
         db.execute(
             "SELECT * FROM data.analysis_tasks WHERE manifest_id=%s AND recipe_sha256=%s FOR UPDATE",
-            (mid, RECIPE),
+            (mid, recipe),
         )
         row = db.fetchone()
         if request.action == "retry_failed" and (
@@ -144,11 +179,19 @@ def submit(
         ):
             raise HTTPException(409, "nothing_to_retry")
         if not row or request.action == "retry_failed":
-            hits = cached(db, manifest)
-            for sha, a in hits.items():
-                bind(db, mid, sha, a["id"])
-            checkpoint = coverage(manifest, hits, {})
-            state = "queued" if len(hits) < len(manifest.images) else checkpoint["coverage"]
+            if video:
+                hits = video_cache.reuse(db, manifest, mid)
+                checkpoint = video_cache.progress(manifest, hits, {})
+                pending = any(
+                    hits.get(sha, {}).get("state") != "succeeded" for sha in manifest.videos
+                )
+            else:
+                hits = cached(db, manifest)
+                for sha, a in hits.items():
+                    bind(db, mid, sha, a["id"])
+                checkpoint = coverage(manifest, hits, {})
+                pending = len(hits) < len(manifest.images)
+            state = "queued" if pending else checkpoint["coverage"]
             db.execute(
                 """INSERT INTO data.analysis_tasks
                 (manifest_id,source_id,org_id,user_id,recipe_sha256,plan_sha256,state,checkpoint,finished_at)
@@ -161,7 +204,7 @@ def submit(
                     manifest.source_id,
                     actor.org_id,
                     actor.user_id,
-                    RECIPE,
+                    recipe,
                     plan,
                     state,
                     Json(checkpoint),
@@ -186,10 +229,13 @@ def submit(
 def job_status(content_id: UUID, version: Version, job_id: UUID, actor: CurrentActor) -> dict:
     """Read a matching job. A changed version or withdrawn binding hides the job."""
     with database() as db:
-        manifest = load_manifest(db, actor, content_id, version)
+        db.execute("SELECT recipe_sha256 FROM data.analysis_tasks WHERE id=%s", (str(job_id),))
+        task = db.fetchone()
+        video = bool(task and task["recipe_sha256"] != RECIPE)
+        manifest = load_manifest(db, actor, content_id, version, video=video)
         db.execute(
             "SELECT * FROM data.analysis_tasks WHERE id=%s AND plan_sha256=%s",
-            (str(job_id), manifest.plan(RECIPE)),
+            (str(job_id), manifest.plan(video_cache.video_recipe() if video else RECIPE)),
         )
         row = db.fetchone()
         if not row:
@@ -205,10 +251,13 @@ def evidence(
     actor: CurrentActor,
     after: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    target: Target = "images",
 ) -> dict:
-    """Resolve one paragraph or image occurrence. Return 404 without a current binding."""
+    """Resolve a paragraph, image or video occurrence. Return 404 without a current binding."""
     with database() as db:
-        manifest = load_manifest(db, actor, content_id, version)
+        manifest = load_manifest(db, actor, content_id, version, video=target == "video")
+        if target == "video":
+            return video_cache.timeline(db, manifest, ordinal, after, limit)
         db.execute(
             """SELECT b.id,b.paragraph_id,b.metadata,
                substring(v.snapshot->>'body_text' FROM (b.metadata->>'start')::int+1
