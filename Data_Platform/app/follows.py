@@ -14,7 +14,7 @@ from .auth import Actor, CurrentActor
 from .collector_queue import Platform
 from .collectors import CollectionSchedule, Trigger, enqueue, save_schedule
 from .db import database
-from .follow_adapters import LINK, Unavailable, browser_locator, lookup
+from .follow_adapters import LINK, Unavailable, browser_locator, lookup, matches_identity
 from .follow_storage import ensure_follow_storage
 from .sources import Scope, ensure_source, record, stop_outstanding, visible_source
 
@@ -176,15 +176,7 @@ def _get(db, actor, candidate_id):
         raise HTTPException(404, "candidate_not_found")
     if row["expired"]:
         raise HTTPException(410, "candidate_expired")
-    profile = row["profile"]
-    if (
-        row["platform"] != profile.get("platform")
-        or row["external_account_id"] != profile.get("external_account_id")
-        or (
-            profile.get("evidence_kind") == "wechat_profile_cache"
-            and profile.get("handle") != row["external_account_id"]
-        )
-    ):
+    if not matches_identity(row["platform"], row["external_account_id"], row["profile"]):
         raise HTTPException(409, "identity_conflict")
     return row
 

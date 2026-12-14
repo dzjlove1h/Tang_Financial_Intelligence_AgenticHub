@@ -39,7 +39,7 @@ def profile_pages(page: Page, profile_id: str, max_pages: int):
             page.wait_for_function(
                 r"""([sel, old]) => {
                     const list = document.querySelector(sel);
-                    return list && (/服务异常|暂时没有作品|还没有作品|没有更多/.test(list.innerText)
+                    return list && (/服务异常|暂时没有作品|还没有作品|没有更多|登录后查看|登录后即可查看|请先登录|安全验证|访问受限/.test(list.innerText)
                       || [...list.querySelectorAll('a[href]')].some(a =>
                         /^\/(video|note)\/\d+\/?$/.test(a.pathname) && !old.includes(a.pathname)));
                 }""",
@@ -62,7 +62,13 @@ def profile_pages(page: Page, profile_id: str, max_pages: int):
                 seen.add(path)
                 candidates.append(canonical)
         label = listing.inner_text()
-        if "服务异常" in label:
+        if "安全验证" in label:
+            result = "verification_required"
+        elif "访问受限" in label:
+            result = "access_denied"
+        elif not candidates and re.search("登录后(?:即可)?查看|请先登录", label):
+            result = "login_required"
+        elif "服务异常" in label:
             result = "list_unavailable"
         elif any(word in label for word in ("没有更多", "暂时没有作品", "还没有作品")):
             result = "list_end_reported"

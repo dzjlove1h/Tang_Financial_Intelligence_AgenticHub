@@ -22,7 +22,7 @@
     wechat_refresh_timeout:"24 小时内未完成刷新。请刷新微信主页后点击单次采集。",
     latest_unconfirmed:"原站没有可核实的最新发布时间。",exact_handle_required:"请输入准确的 X 用户名或主页地址。",
     platform_disabled:"平台采集已关闭，可仅保存关注。", login_required:"本地会话需要登录。",
-    no_new_visible_cards:"主页未显示可核对的作品。请粘贴具体作品链接。", profile_redirected:"主页发生跳转，请确认作者。",
+    no_new_visible_cards:"主页作品区未显示可核对的作品，无法判断最新一条。可粘贴公开作品链接手动获取。", profile_redirected:"主页发生跳转，请确认作者。",
     TimeoutError:"原站页面读取超时，请核对链接后再决定是否重新获取。",
     douyin_manual_only:"抖音只支持手动获取。", publication_time_missing:"原站未提供可核对的发布时间。",
     missing_profile_note_link:"小红书主页未提供可读取的笔记链接。",
@@ -95,7 +95,11 @@
       (p==="douyin" ? "抖音仅按次获取，可直接粘贴作品链接。" : "");
     if (p==="x" || p==="douyin") {
       const access = await service("account-capabilities?platform="+p).catch(()=>null);
-      if (selected!==selectedNetwork || !access?.local_session_configured) return;
+      if (selected!==selectedNetwork || !access) return;
+      if (!access.local_session_configured) {
+        if (p==="douyin") $("entry-help").textContent+=" 公开链接可免登录试读，遇到验证即停止。";
+        return;
+      }
       $("entry-help").textContent += p==="x"
         ? " 已配置本机会话，采集时会核对官网登录状态和最新推文。"
         : " 已配置本机会话，手动读取时会核对官网登录状态。";
@@ -295,7 +299,7 @@
         failureStages[s.failure_stage],reason(s.reason_code),
         s.next_run_at?"下次采集 "+stamp(s.next_run_at):""),actions);
     if (["xiaohongshu","x","douyin"].includes(s.platform) && s.job_status==="failed" && s.reason_code==="login_required")
-      panel.append(meta("请在本机专用登录窗口完成官网验证，再手动重试。"));
+      panel.append(meta("请在本机专用窗口完成官网验证，关闭该窗口后再手动重试。无需退出账号。"));
     const refreshStatus = ()=>manage(sid,++revision);
     const mutate = async (request,label)=>{
       await request;
@@ -311,6 +315,8 @@
           actions.append(label);
         }
         if(s.platform==="douyin"){
+          if(s.purpose==="latest_one" && ["list_unavailable","no_new_visible_cards","latest_unconfirmed"].includes(s.reason_code))
+            actions.append(meta("未确认主页最新作品。可粘贴该作者的公开作品链接，只获取指定作品。"));
           const link=element("input");
           link.placeholder="抖音作品或分享链接";
           link.setAttribute("aria-label",link.placeholder);

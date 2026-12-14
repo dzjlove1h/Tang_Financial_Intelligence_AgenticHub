@@ -5,6 +5,8 @@ import hashlib
 import json
 import os
 import re
+import subprocess
+import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -15,6 +17,7 @@ from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import TimeoutError as BrowserTimeout
 from playwright.sync_api import sync_playwright
 
+WINDOWS_CHROME = sys.platform == "win32"
 SITES = {
     "x": ("X", "https://x.com/home", "https://x.com/i/flow/login"),
     "douyin": ("Douyin", "https://www.douyin.com/", "https://www.douyin.com/"),
@@ -48,9 +51,76 @@ def profile_path(platform: str, member: str) -> Path:
     base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local/share")
     if not base.is_absolute():
         raise SessionError("browser_reader_not_configured")
-    return (
-        base / "TangFinancialIntelligence" / folder / hashlib.sha256(identity.encode()).hexdigest()
+    root = base / "TangFinancialIntelligence" / folder
+    if WINDOWS_CHROME:
+        root /= "Chrome"
+    return root / hashlib.sha256(identity.encode()).hexdigest()
+
+
+def _chrome_binary(directory: Path) -> Path:
+    # Use an installed, publisher-signed browser. Never pass account data to the command.
+    chrome = (
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+        / "Google/Chrome/Application/chrome.exe"
     )
+    shell = (
+        Path(os.environ.get("SystemRoot", r"C:\Windows"))
+        / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    )
+    if not chrome.is_absolute() or not chrome.is_file() or not shell.is_file():
+        raise SessionError("browser_unavailable")
+    try:
+        probe = subprocess.run(
+            [
+                str(shell),
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "$ErrorActionPreference='Stop'; "
+                "Import-Module -Name ($PSHOME+'\\Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1'); "
+                "$s=Get-AuthenticodeSignature -LiteralPath $env:DP_SIGNED_BROWSER; "
+                "if($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '(^|, )O=Google LLC(,|$)'){exit 1}; "
+                "$tag=[IO.Path]::GetFileName($env:DP_SESSION_DIRECTORY); "
+                "if($tag -notmatch '^[0-9a-f]{64}$'){exit 1}; "
+                "$filter=\"Name='chrome.exe' AND CommandLine LIKE '%$tag%'\"; "
+                "$busy=Get-CimInstance -ClassName Win32_Process -Filter $filter | "
+                "Where-Object {$_.CommandLine.Contains($env:DP_SESSION_DIRECTORY)}; "
+                "if($busy){exit 2}; exit 0",
+            ],
+            env={
+                **{k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"},
+                "DP_SIGNED_BROWSER": str(chrome),
+                "DP_SESSION_DIRECTORY": str(directory),
+            },
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            timeout=20,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise SessionError("browser_unavailable") from None
+    if probe.returncode == 2:
+        raise SessionError("session_busy")
+    if probe.returncode:
+        raise SessionError("browser_unavailable")
+    return chrome
+
+
+def _open_login(platform, path):
+    # Federated sign-in must take place in the user's regular browser, without automation.
+    chrome = _chrome_binary(path)
+    try:
+        os.startfile(
+            str(chrome),
+            "open",
+            subprocess.list2cmdline(
+                [f"--user-data-dir={path}", "--new-window", SITES[platform][2]]
+            ),
+        )
+    except OSError:
+        raise SessionError("browser_unavailable") from None
 
 
 def _authorized_directory(platform, member):
@@ -120,8 +190,11 @@ def _wait_for_member(platform, page, interactive):
 @contextmanager
 def _session(platform, member, *, interactive=False):
     path = _authorized_directory(platform, member)
+    if WINDOWS_CHROME and interactive:
+        raise SessionError("login_required")
     if not interactive and not (path / "Default").is_dir():
         raise SessionError("login_required")
+    browser = {"executable_path": str(_chrome_binary(path))} if WINDOWS_CHROME else {}
     try:
         with sync_playwright() as pw:
             context = pw.chromium.launch_persistent_context(
@@ -131,6 +204,7 @@ def _session(platform, member, *, interactive=False):
                 timezone_id="Asia/Shanghai",
                 args=["--mute-audio"],
                 timeout=20000,
+                **browser,
             )
             try:
                 page = context.pages[0] if context.pages else context.new_page()
@@ -172,7 +246,7 @@ def main() -> int:
         "--check", action="store_true", help="verify through the official site headlessly"
     )
     mode.add_argument(
-        "--login", action="store_true", help="open the official site for up to five minutes"
+        "--login", action="store_true", help="open the official site for manual login"
     )
     args = parser.parse_args()
     member = os.getenv("DP_BROWSER_LOOKUP_MEMBER", "")
@@ -180,13 +254,18 @@ def main() -> int:
         path = _authorized_directory(args.platform, member)
         if args.status:
             state = "profile_present" if (path / "Default").is_dir() else "profile_missing"
+        elif args.login and WINDOWS_CHROME:
+            _open_login(args.platform, path)
+            state = "login_window_opened"
         else:
             with _session(args.platform, member, interactive=args.login):
                 state = "signed_in"
     except SessionError as exc:
         state = str(exc)
     print(json.dumps({"platform": args.platform, "state": state}))
-    return int(state not in ("signed_in", "profile_present", "profile_missing"))
+    return int(
+        state not in ("signed_in", "profile_present", "profile_missing", "login_window_opened")
+    )
 
 
 if __name__ == "__main__":

@@ -69,6 +69,7 @@ class SessionTests(unittest.TestCase):
             patch.dict(os.environ, LOCALAPPDATA=str(self.root), DP_BROWSER_LOOKUP_MEMBER=MEMBER)
         )
         self.launch = self.enterContext(patch.object(session, "sync_playwright"))
+        self.enterContext(patch.object(session, "WINDOWS_CHROME", False))
         self.persistent = (
             self.launch.return_value.__enter__.return_value.chromium.launch_persistent_context
         )
@@ -119,6 +120,62 @@ class SessionTests(unittest.TestCase):
                 self.assertTrue(self.persistent.call_args.kwargs["headless"])
                 page.goto.assert_called_with(check_url, wait_until="domcontentloaded")
         self.assertEqual(self.persistent.return_value.close.call_count, 4)
+
+    def test_native_login_is_not_controlled_or_counted_as_signed_in(self):
+        with (
+            patch.object(session, "WINDOWS_CHROME", True),
+            patch.object(session, "_chrome_binary", return_value=Path("chrome.exe")),
+            patch.object(os, "startfile", create=True) as launch,
+            patch.object(session, "_signed_in", return_value=True),
+        ):
+            for platform, (_, check_url, login_url) in session.SITES.items():
+                path = session.profile_path(platform, MEMBER)
+                self.assertEqual(path.parent.name, "Chrome")
+                self.assertEqual(self.cli(platform, "--login"), (0, "login_window_opened"))
+                args = launch.call_args.args[2]
+                self.assertIn(str(path), args)
+                self.assertTrue(args.endswith(login_url))
+                self.assertNotIn("debugging", args)
+                self.assertNotIn("automation", args)
+                self.assertNotIn(MEMBER, args)
+                self.launch.assert_not_called()
+                (path / "Default").mkdir(parents=True)
+                page = self.persistent.return_value.pages[0]
+                page.goto.return_value.status = 200
+                page.is_closed.return_value = False
+                self.assertEqual(self.cli(platform, "--check"), (0, "signed_in"))
+                self.assertEqual(self.persistent.call_args.args[0], str(path))
+                self.assertEqual(self.persistent.call_args.kwargs["executable_path"], "chrome.exe")
+                self.assertTrue(self.persistent.call_args.kwargs["headless"])
+                page.goto.assert_called_with(check_url, wait_until="domcontentloaded")
+                self.launch.reset_mock()
+            self.assertEqual(launch.call_count, 2)
+
+    def test_in_use_profile_never_receives_an_automated_second_window(self):
+        with (
+            patch.object(session, "WINDOWS_CHROME", True),
+            patch.object(
+                session, "_chrome_binary", side_effect=session.SessionError("session_busy")
+            ),
+            patch.object(os, "startfile", create=True) as launch,
+        ):
+            (session.profile_path("x", MEMBER) / "Default").mkdir(parents=True)
+            self.assertEqual(self.cli("x", "--check"), (1, "session_busy"))
+            self.assertEqual(self.cli("x", "--login"), (1, "session_busy"))
+            launch.assert_not_called()
+            self.launch.assert_not_called()
+
+    def test_unavailable_chrome_never_falls_back_to_another_login_browser(self):
+        with (
+            patch.object(session, "WINDOWS_CHROME", True),
+            patch.object(
+                session, "_chrome_binary", side_effect=session.SessionError("browser_unavailable")
+            ),
+            patch.object(os, "startfile", create=True) as launch,
+        ):
+            self.assertEqual(self.cli("x", "--login"), (1, "browser_unavailable"))
+            launch.assert_not_called()
+            self.launch.assert_not_called()
 
     def test_verification_foreign_site_and_public_profile_do_not_prove_login(self):
         page = MagicMock()

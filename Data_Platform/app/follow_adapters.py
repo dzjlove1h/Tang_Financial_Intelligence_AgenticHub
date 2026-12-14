@@ -286,6 +286,28 @@ def _douyin(value: str) -> dict:
     )
 
 
+def matches_identity(platform: str, uid: str, profile: dict) -> bool:
+    """Check a stored candidate against its native ID and canonical author page, without I/O."""
+    if not uid or profile.get("platform") != platform or profile.get("external_account_id") != uid:
+        return False
+    if platform == "x":
+        handle = profile.get("handle")
+        return bool(
+            re.fullmatch("[1-9][0-9]{0,19}", uid)
+            and isinstance(handle, str)
+            and x_direct.HANDLE.fullmatch(handle)
+            and profile.get("home_url") == "https://x.com/" + handle
+        )
+    if platform == "douyin":
+        return bool(
+            re.fullmatch(SEC, uid)
+            and profile.get("home_url") == "https://www.douyin.com/user/" + uid
+        )
+    if profile.get("evidence_kind") == "wechat_profile_cache":
+        return profile.get("handle") == uid
+    return True
+
+
 def lookup(platform: str, value: str) -> dict:
     """Return verified platform fields only. Raise Unavailable with a safe public reason."""
     if not LINK.search(value) and platform != "x":

@@ -16,6 +16,28 @@ NOTE = "69f80c0100000000380353f0"
 
 
 class FollowAdapterTests(unittest.TestCase):
+    def test_author_binding_rejects_substituted_handles_and_profiles(self):
+        x = dict(
+            platform="x",
+            handle="Finance",
+            home_url="https://x.com/Finance",
+            external_account_id="123",
+        )
+        dy = dict(
+            platform="douyin",
+            home_url="https://www.douyin.com/user/" + USER,
+            external_account_id=USER,
+        )
+        for item in (x, dy):
+            platform, uid = item["platform"], item["external_account_id"]
+            self.assertTrue(adapter.matches_identity(platform, uid, item))
+            self.assertFalse(adapter.matches_identity(platform, uid + "8", item))
+            self.assertFalse(
+                adapter.matches_identity(platform, uid, dict(item, home_url=item["home_url"] + "8"))
+            )
+            self.assertFalse(adapter.matches_identity(platform, uid, dict(item, platform="wechat")))
+        self.assertFalse(adapter.matches_identity("x", "123", dict(x, handle="Other")))
+
     def test_browser_locators_strip_query_and_reject_mixed_links(self):
         video = f"https://www.douyin.com/video/{WORK}"
         self.assertEqual(adapter.browser_locator("douyin", f"分享 {video}?extra=private"), video)

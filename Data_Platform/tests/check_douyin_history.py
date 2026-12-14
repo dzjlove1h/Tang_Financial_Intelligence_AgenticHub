@@ -83,6 +83,19 @@ class DouyinHistory(unittest.TestCase):
         failed = self.page_with('<div data-e2e="user-post-list">服务异常</div>')
         self.assertEqual(list(profile_pages(failed, PROFILE, 2)), [([], "list_unavailable")])
 
+    def test_work_area_restrictions_never_use_recommended_links(self):
+        for label, code in (
+            ("服务异常，重新刷新拉取数据", "list_unavailable"),
+            ("请先登录", "login_required"),
+            ("登录后即可查看作品", "login_required"),
+            ("安全验证", "verification_required"),
+            ("访问受限", "access_denied"),
+        ):
+            page = self.page_with(
+                f'<a href="{URL}">推荐</a><div data-e2e="user-post-list">{label}</div>'
+            )
+            self.assertEqual(list(profile_pages(page, PROFILE, 1)), [([], code)])
+
     def test_player_response_preserves_cover_and_gallery_order(self):
         cover = {"role": "poster", "urls": ["https://cover.douyinpic.com/a"]}
         work = {"assets": [cover]}
