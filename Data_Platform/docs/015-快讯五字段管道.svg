@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 816" width="1440" height="816" role="img" aria-labelledby="title description">
+  <title id="title">财经快讯数据管道</title>
+  <desc id="description">六平台由 PC 统一管理。财联社和金十数据分别常驻采集，共用 PostgreSQL、事件和同步接口。手机、PC 和未来的 Bot 读取五个业务字段。金十菜单补链仍待实现。</desc>
+  <defs>
+    <style>
+      text { font: 20px "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif; fill: #173b40 }
+      .title { font-size: 40px; font-weight: 700; fill: #fffef9 }
+      .sub { font-size: 21px; fill: #d6ebe6 }
+      .label { font-size: 18px; font-weight: 700; letter-spacing: 1px; fill: #9be1ce }
+      .step { font-size: 25px; font-weight: 700 }
+      .heading { font-size: 22px; font-weight: 700 }
+      .strong { fill: #0b7265; font-weight: 700 }
+      .muted { font-size: 18px; fill: #446462 }
+      .small { font-size: 17px; fill: #506766 }
+      .amber { fill: #9a4a16; font-weight: 700 }
+      .blue { fill: #28558e; font-weight: 700 }
+      .tile { fill: #fffefa; stroke: #d0dcd5; stroke-width: 1.5 }
+      .rule { stroke: #d0dcd5; stroke-width: 1.5 }
+      .flow { fill: none; stroke: #147465; stroke-width: 3; marker-end: url(#arrow) }
+      .planned { stroke: #b55d20; stroke-width: 2.5; fill: none; marker-end: url(#next) }
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path fill="#147465" d="M0 0l10 5-10 5z"/></marker>
+    <marker id="next" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path fill="#b55d20" d="M0 0l10 5-10 5z"/></marker>
+  </defs>
+  <rect width="1440" height="816" fill="#f6f6ef"/>
+  <rect width="1440" height="144" fill="#123e3d"/>
+  <text x="48" y="64" class="title">财经快讯数据管道</text>
+  <text x="50" y="109" class="sub">财联社与金十分别采集，手机、PC 和未来的 Bot 共用一份快讯。</text>
+  <text x="1390" y="59" class="label" text-anchor="end">数据中台　/　015.4</text>
+  <text x="1390" y="106" class="sub" text-anchor="end">2026.12.14</text>
+
+  <rect x="48" y="168" width="1344" height="99" rx="16" fill="#e4efea"/>
+  <text x="74" y="207" class="step">PC 统一管理</text>
+  <text x="74" y="241" class="muted">六个平台</text>
+  <path d="M271 188v59M770 188v59" stroke="#b2cec2" stroke-width="1.5"/>
+  <text x="303" y="207" class="heading">微信、X、小红书、抖音</text>
+  <text x="303" y="241" class="muted">沿用文章调度，快讯无需等待文章任务。</text>
+  <text x="801" y="207" class="heading">财联社、金十数据</text>
+  <text x="801" y="241" class="muted">独立启停与重连，共用组织权限、配置、监控和异常管理。</text>
+
+  <rect x="48" y="297" width="286" height="350" rx="16" class="tile"/>
+  <text x="70" y="343" class="step"><tspan class="strong">01</tspan>　独立采集</text>
+  <rect x="70" y="371" width="242" height="81" rx="10" fill="#edf4ef"/>
+  <text x="88" y="404" class="heading">财联社电报</text>
+  <text x="88" y="433" class="muted">时间 · 正文 · 红色标记</text>
+  <rect x="70" y="469" width="242" height="81" rx="10" fill="#edf4ef"/>
+  <text x="88" y="502" class="heading">金十数据</text>
+  <text x="88" y="531" class="muted">时间 · 正文 · 重点样式</text>
+  <text x="70" y="592" class="strong">每个来源一个常驻进程</text>
+  <text x="70" y="623" class="muted">各自暂存，落盘后确认</text>
+
+  <path d="M341 472h45" class="flow"/>
+  <rect x="394" y="297" width="286" height="350" rx="16" class="tile"/>
+  <text x="416" y="343" class="step"><tspan class="strong">02</tspan>　校验与持久化</text>
+  <text x="416" y="398" class="heading">PostgreSQL</text>
+  <text x="416" y="434" class="muted">按来源去重，按页提交</text>
+  <text x="416" y="468" class="muted">快讯与版本事件一起写入</text>
+  <text x="416" y="502" class="muted">同时保存回执和采集断点</text>
+  <path d="M416 545h242" class="rule"/>
+  <text x="416" y="592" class="strong">业务记录保留 365 天</text>
+  <text x="416" y="623" class="muted">原始可见字段保留 7 天</text>
+
+  <path d="M687 472h45" class="flow"/>
+  <rect x="740" y="297" width="286" height="350" rx="16" class="tile"/>
+  <text x="762" y="343" class="step"><tspan class="strong">03</tspan>　多端同步</text>
+  <text x="762" y="398" class="heading">REST 与 SSE</text>
+  <text x="762" y="434" class="muted">列表读取首屏和历史</text>
+  <text x="762" y="468" class="muted">订阅接收新增与修订</text>
+  <text x="762" y="502" class="muted">断线后从已存游标补发</text>
+  <path d="M762 545h242" class="rule"/>
+  <text x="762" y="592" class="strong">按 ID 和版本合并</text>
+  <text x="762" y="623" class="muted">撤回移除，重复事件跳过</text>
+
+  <path d="M1033 472h45" class="flow"/>
+  <rect x="1086" y="297" width="306" height="350" rx="16" fill="#edf3fa" stroke="#b7cce3" stroke-width="1.5"/>
+  <text x="1108" y="343" class="step"><tspan class="blue">04</tspan>　五字段阅读</text>
+  <g class="heading">
+    <text x="1108" y="401">发布时间</text>
+    <text x="1108" y="439">正文</text>
+    <text x="1108" y="477">原文链接</text>
+    <text x="1108" y="515">重点标签</text>
+    <text x="1108" y="553">来源</text>
+  </g>
+  <g text-anchor="end">
+    <text x="1368" y="401" class="muted">published_at</text>
+    <text x="1368" y="439" class="muted">body</text>
+    <text x="1368" y="477" class="muted">link · 可空</text>
+    <text x="1368" y="515" class="muted">important</text>
+    <text x="1368" y="553" class="muted">platform</text>
+  </g>
+  <path d="M1108 575h260" stroke="#c2d5e8" stroke-width="1.5"/>
+  <text x="1108" y="617" class="blue">模型已验证，终端待接入</text>
+
+  <rect x="48" y="680" width="1344" height="100" rx="16" fill="#fff3e4" stroke="#c47b40" stroke-width="1.5" stroke-dasharray="7 5"/>
+  <text x="74" y="722" class="amber">金十菜单补链</text>
+  <text x="74" y="753" class="small">待实现</text>
+  <path d="M255 700v60" stroke="#dfbc96" stroke-width="1.5"/>
+  <text x="297" y="738">先发布正文</text>
+  <path d="M440 730h60" class="planned"/>
+  <text x="541" y="738">核实卡片与详情链接</text>
+  <path d="M765 730h60" class="planned"/>
+  <text x="866" y="738">为原 ID 追加版本</text>
+  <path d="M1057 730h60" class="planned"/>
+  <text x="1151" y="738">更新原条，不重复提醒</text>
+</svg>

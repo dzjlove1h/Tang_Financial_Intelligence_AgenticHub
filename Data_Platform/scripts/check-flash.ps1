@@ -79,7 +79,7 @@ print(json.dumps(dict(FLASH_TEST_TOKEN=provision(name,"Admin","admin"),
     if ($LASTEXITCODE) { throw 'Fixture API failed' }
     $headers=@{Authorization="Bearer $env:FLASH_TEST_TOKEN"}
     $null = Wait-FlashList
-    & $Python -B -m unittest -v tests.check_flash
+    & $Python -B -m unittest -v tests.check_flash_reading tests.check_flash
     if ($LASTEXITCODE) { throw 'Worker or API failure' }
     $list = Wait-FlashList
     docker compose restart api

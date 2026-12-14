@@ -24,6 +24,7 @@ from psycopg2.extras import RealDictCursor
 
 from app.flash.adapters import Reader, SourceError
 from app.flash.models import SHANGHAI, Entry, Options, normalize, utc
+from app.flash.reading import FlashReading
 from app.flash.storage import expire, persist
 from app.flash.worker import Worker
 
@@ -327,7 +328,11 @@ class FlashTests(unittest.TestCase):
                     break
                 page = self.api(ROOT + filters + "&cursor=" + page["next_cursor"])
             self.assertEqual(len(found), 3)
-            self.assertEqual(len(self.api(ROOT + filters + "&important_only=true")["items"]), 1)
+            selected = self.api(ROOT + filters + "&important_only=true")["items"]
+            self.assertEqual(len(selected), 1)
+            streamed = FlashReading.from_news(events[0]["item"])
+            self.assertEqual(FlashReading.from_news(selected[0]), streamed)
+            self.assertIs(streamed.important, True)
             save(batch(row(1, "revision")))
             demoted = self.listen(start, last=cursor, query="&important_only=true")[0]
             self.assertEqual(demoted["type"], "removed")
@@ -340,6 +345,11 @@ class FlashTests(unittest.TestCase):
             self.assertEqual(self.api(ROOT + "/" + key)["status"], "withdrawn")
             revs = self.api(ROOT + "/" + key + "/versions")
             self.assertEqual([v["snapshot"]["version"] for v in revs["items"]], [3, 2, 1])
+            history = [FlashReading.from_news(v["snapshot"]) for v in revs["items"]]
+            self.assertEqual(
+                history, [None, FlashReading.from_news(replay["items"][0]["item"]), streamed]
+            )
+            self.assertIs(history[1].important, False)
             self.assertIsNone(revs["items"][0]["source_ms"])
             self.assertIsNotNone(revs["items"][0]["write_ms"])
             self.assertFalse(self.api("/v1/contents?platform=cls")["items"])
@@ -348,10 +358,12 @@ class FlashTests(unittest.TestCase):
                 row(1, "first", True), link=f"https://flash.jin10.com/detail/{prefix}1.html"
             )
             persist(conn, self.org, "jin10", other, batch(item), Options())
-            self.assertEqual(len(self.api(ROOT + "?keyword=first" + prefix)["items"]), 1)
-            self.assertEqual(
-                len(self.api(ROOT + f"/changes?after={cursor}&platform=jin10")["items"]), 1
-            )
+            latest = self.api(ROOT + "?keyword=first" + prefix)["items"]
+            changes = self.api(ROOT + f"/changes?after={cursor}&platform=jin10")["items"]
+            self.assertEqual((len(latest), len(changes)), (1, 1))
+            reading = FlashReading.from_news(latest[0])
+            self.assertEqual(reading, FlashReading.from_news(changes[0]["item"]))
+            self.assertEqual((reading.platform, reading.link), ("jin10", item["link"]))
             stats = self.api(ROOT + "/stats?platform=cls")["platforms"][0]
             self.assertGreaterEqual(stats["added"], 3)
             self.assertGreaterEqual(stats["duplicates"], 2)
