@@ -90,7 +90,7 @@ test("02 sends authenticated speech and summary requests to the main API while k
   assert.equal((await fetch(base + processing)).status, 200);
   assert.equal((await fetch(`${base}${processing}?refresh=true`, {
     method: "POST", body: generation, headers: { "Content-Type": "application/json" },
-  })).status, 202);
+  })).status, 405);
   const media = await fetch(`${base}${path}/${id}`);
   assert.equal(media.headers.get("content-type"), "audio/flac");
   assert.equal(await media.text(), "fLaC");
@@ -103,7 +103,6 @@ test("02 sends authenticated speech and summary requests to the main API while k
     ["GET", "/v1/contents?listen=true", "Bearer member", ""],
     ["POST", path, "Bearer member", data],
     ["GET", processing, "Bearer member", ""],
-    ["POST", `${processing}?refresh=true`, "Bearer member", generation],
     ["GET", `${path}/${id}`, "Bearer member", ""],
   ]);
 });
@@ -137,7 +136,6 @@ test("03 serves all mobile content and listening routes through a local tunnel w
     ["listen", "GET", "/v1/contents?listen=true"],
     ["listen", "GET", "/v1/speech/models/qwen3-tts"],
     ["listen", "GET", `${version}/processing`],
-    ["listen", "POST", `${version}/processing?refresh=true`],
     ["listen", "POST", `${version}/listen/prepare`],
     ["listen", "POST", `${version}/speech`],
     ["listen", "GET", `${version}/speech/${id}`],

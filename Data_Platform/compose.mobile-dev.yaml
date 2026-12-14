@@ -1,6 +1,6 @@
 services:
   mobile-feed:
-    image: tang-data-platform-api:dev
+    image: ${DP_API_IMAGE:-tang-data-platform-api:dev}
     command: ["python", "-m", "uvicorn", "app.mobile_feed:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       <<: &mobile-preview
@@ -11,23 +11,16 @@ services:
         PGDATABASE: platform
         PGUSER: dp_app
         PGPASSWORD: ${APP_DB_PASSWORD:?run scripts/init-local.ps1}
+        DP_ENV: local
         DP_MOBILE_FEED_KEY: ${DP_MOBILE_FEED_KEY:?set a local mobile development key}
       PGOPTIONS: "-c default_transaction_read_only=on"
     ports:
       - "127.0.0.1:18762:8000"
-    volumes:
-      - ./app/mobile_feed.py:/srv/app/mobile_feed.py:ro
   mobile-listen:
-    image: ${DP_MOBILE_PREVIEW_IMAGE:-tang-data-platform-api:dev}
+    image: ${DP_API_IMAGE:-tang-data-platform-api:dev}
     command: ["python", "-m", "uvicorn", "app.mobile_listen:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       <<: *mobile-preview
       DP_TTS_BASE_URL: ${DP_TTS_BASE_URL:-http://host.docker.internal:8008}
     ports:
       - "127.0.0.1:18763:8000"
-    volumes:
-      - ./app/mobile_listen.py:/srv/app/mobile_listen.py:ro
-      - ./app/mobile_feed.py:/srv/app/mobile_feed.py:ro
-      - ./app/speech.py:/srv/app/speech.py:ro
-      - ./app/speech_stream.py:/srv/app/speech_stream.py:ro
-      - ./app/qwen_tts.py:/srv/app/qwen_tts.py:ro

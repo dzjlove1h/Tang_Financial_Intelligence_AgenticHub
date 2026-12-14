@@ -27,10 +27,11 @@ export function createListenApi(client) {
         method: "POST", body: {}, signal, endpoint: "listen-prepare",
       });
     },
-    submit(item, { source, format, voice, interruptJobId }, signal) {
+    submit(item, { source, format, voice, interruptJobId, summaryHash }, signal) {
       return client.request(`${versionPath(item)}/speech`, {
         method: "POST", signal, endpoint: "speech-submit",
         body: { text_source: source, format, voice, language: "zh-CN",
+          ...(summaryHash && { expected_summary_sha256: summaryHash }),
           ...(interruptJobId && { interrupt_job_id: interruptJobId }) },
       });
     },

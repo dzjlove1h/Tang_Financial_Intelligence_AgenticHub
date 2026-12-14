@@ -78,7 +78,7 @@ class SummaryTest(TestCase):
         item = search(self.actor, limit=5)["items"][0]
         self.content = UUID(item["id"])
         self.version = item["version"]
-        self.assertEqual(item["summary_status"], "queued")
+        self.assertEqual(item["summary_status"], "unprocessed")
 
     def read(self):
         return result(self.content, self.version, self.actor)
@@ -95,7 +95,7 @@ class SummaryTest(TestCase):
         self.assertLessEqual(len(summary), 300)
         self.assertEqual(summary, sentence * (300 // len(sentence)))
 
-    def test_text_auto_enqueue_and_publish(self):
+    def test_text_manual_enqueue_and_publish(self):
         operation = enqueue(self.content, self.version, self.actor)
         self.assertEqual(operation, enqueue(self.content, self.version, self.actor))
         if os.getenv("SUMMARY_TEST_LIVE") == "1":

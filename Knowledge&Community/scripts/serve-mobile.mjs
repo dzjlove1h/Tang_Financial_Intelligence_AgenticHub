@@ -106,7 +106,7 @@ const audioPromptPath = /^\/v1\/speech\/prompts\/media-summary\/(?:Vivian|Serena
 
 export function createMobileServer({ upstream = "http://127.0.0.1:18761", previewToken,
   localFeedUrl, localListenUrl, localFeedKey, watchFrontend = false,
-  deepseekUrl, ttsUrl = "http://127.0.0.1:8008", summaryTyping } = {}) {
+  ttsUrl = "http://127.0.0.1:8008" } = {}) {
   const upstreamOrigin = new URL(upstream).origin;
   const localFeed = localFeedUrl ? new URL(localFeedUrl) : null;
   const localListen = localListenUrl ? new URL(localListenUrl) : null;
@@ -114,16 +114,16 @@ export function createMobileServer({ upstream = "http://127.0.0.1:18761", previe
     throw new Error("本机信息广场联调需要本机上游地址和开发密钥。");
   }
   const reload = watchFrontend ? watchMobileSources(appRoot, previewRoot) : null;
-  // 现场摘要读取文章时沿用信息广场的上游和鉴权；模型调用走中台 DeepSeek 接口。
   const bridges = createBridges({
-    readContent: (path, signal) => fetch(new URL(path, localFeed?.origin ?? upstreamOrigin), {
-      signal, redirect: "error", headers: { Accept: "application/json",
-        ...((localFeed ? localFeedKey : previewToken) && { Authorization: `Bearer ${localFeed ? localFeedKey : previewToken}` }) },
-    }),
-    deepseekOrigin: new URL(deepseekUrl || upstream).origin,
-    deepseekAuthorization: previewToken && `Bearer ${previewToken}`,
+    readProcessing: (path, signal, request) => {
+      const key = localListen ? localFeedKey : loopbackHost.test(request.headers.host ?? "") && previewToken;
+      const authorization = key ? `Bearer ${key}` : request.headers.authorization;
+      return fetch(new URL(path, localListen?.origin ?? upstreamOrigin), {
+        signal, redirect: "error", cache: "no-store", headers: { Accept: "application/json",
+          ...(authorization && { Authorization: authorization }) },
+      });
+    },
     ttsOrigin: new URL(ttsUrl).origin,
-    typing: summaryTyping,
   });
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://mobile.local");
@@ -143,7 +143,7 @@ export function createMobileServer({ upstream = "http://127.0.0.1:18761", previe
     const listening = listeningPath.test(path) || audioPromptPath.test(path) || path === "/v1/speech/models/qwen3-tts";
     if (contentRead || listening) {
       const prepares = path.endsWith("/listen/prepare");
-      const canPost = listening && (path.endsWith("/speech") || path.endsWith("/processing") || prepares && localListen);
+      const canPost = listening && (path.endsWith("/speech") || prepares && localListen);
       const canGet = !(listening && path.endsWith("/speech") || prepares);
       if (!((request.method === "GET" && canGet) || (request.method === "POST" && canPost))) {
         return answer(response, 405, "method_not_allowed");
@@ -197,8 +197,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   const watchFrontend = ["127.0.0.1", "::1", "localhost"].includes(host) && process.env.MOBILE_LIVE_RELOAD !== "0";
   createMobileServer({ upstream: process.env.DATA_PLATFORM_URL, previewToken, localFeedUrl, localListenUrl,
     localFeedKey: process.env.DP_MOBILE_FEED_KEY?.trim(), watchFrontend,
-    deepseekUrl: process.env.MOBILE_DEEPSEEK_URL, ttsUrl: process.env.MOBILE_TTS_URL }).listen(port, host, () => {
-    const deepseek = new URL(process.env.MOBILE_DEEPSEEK_URL || process.env.DATA_PLATFORM_URL || "http://127.0.0.1:18761").origin;
-    console.log(`信息广场 http://${host}:${port}${watchFrontend ? " · 热更新已启用" : ""} · AI 摘要走 ${deepseek}`);
+    ttsUrl: process.env.MOBILE_TTS_URL }).listen(port, host, () => {
+    console.log(`信息广场 http://${host}:${port}${watchFrontend ? " · 热更新已启用" : ""} · AI 摘要只读指定版本`);
   });
 }

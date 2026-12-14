@@ -55,7 +55,7 @@ export function renderSections(textIn, streaming) {
 }
 
 const stageText = {
-  reading: ["正在读取全文", "正文、图片和视频材料"],
+  reading: ["正在读取已发布摘要", "核对文章版本和访问权限"],
   transcribing: ["正在把视频转成文字", "视频内容会稍久一些"],
   waiting_media: ["正在等待视频素材", "视频归档后自动继续"],
   writing: ["正在提炼要点", ""],
@@ -67,9 +67,9 @@ export function waitingView(stage) {
 }
 
 export function failedView(message, onRetry) {
-  const box = el("div", "gen", el("div", "fail-icon", icon("alert")), el("strong", null, "摘要没有生成成功"), el("p", null, message));
+  const box = el("div", "gen", el("div", "fail-icon", icon("alert")), el("strong", null, "暂无可读摘要"), el("p", null, message));
   if (onRetry) {
-    const retry = el("button", "btn primary small", icon("refresh"), "重新生成");
+    const retry = el("button", "btn primary small", icon("refresh"), "重新读取");
     retry.type = "button";
     retry.addEventListener("click", onRetry);
     box.append(retry);
@@ -80,6 +80,11 @@ export function failedView(message, onRetry) {
 // 材料覆盖提示：让用户知道这次摘要基于哪些内容。
 export function materialLine(material) {
   if (!material) return null;
+  if (material.legacy) {
+    const state = { complete: "旧版标记完整", partial: "部分覆盖", body_only: "仅正文" }[material.coverage] || "覆盖范围未知";
+    const hint = material.generation_status === "failed" ? " · 更新失败，保留上次结果" : "";
+    return el("p", "sum-material", `版本 ${material.version} · ${state} · 暂无逐条出处，图片和画面覆盖未经复核${hint}`);
+  }
   const parts = [];
   if (material.paragraphs) parts.push("正文");
   if (material.images) parts.push(`${material.images} 张图片`);
