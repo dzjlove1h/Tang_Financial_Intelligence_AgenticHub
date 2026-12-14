@@ -1,5 +1,5 @@
 #requires -Version 7.4
-param([switch]$Check)
+param([switch]$Check, [switch]$Knowledge)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $target = Join-Path $root 'database/表字段索引.md'
@@ -23,6 +23,10 @@ SELECT json_agg(t ORDER BY schema_name,table_name) FROM (
     WHERE c.relkind='r' AND n.nspname IN ('data','dp_meta','identity','audit')
 ) t;
 '@
+if ($Knowledge) {
+    $target = Join-Path $root 'database/knowledge/表字段索引.md'
+    $query = $query.Replace("('data','dp_meta','identity','audit')", "('knowledge')")
+}
 Push-Location $root
 try {
     $raw = $query | docker compose exec -T db psql -XAtq -v ON_ERROR_STOP=1 -U postgres -d platform

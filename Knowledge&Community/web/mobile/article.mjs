@@ -17,6 +17,12 @@ function continuation(rest) {
 // 用文本节点拼出加粗、斜体、高亮和链接，不注入原站 HTML。
 function rich(node, block, override) {
   const value = override ?? block.text;
+  if (override != null && globalThis.privateReader) {
+    const trimmed = block.text.trimEnd();
+    const generated = !trimmed.endsWith(value) && value.startsWith("…") ? 1 : 0;
+    node.dataset.synthetic = String(generated);
+    node.dataset.origin = String(Array.from(trimmed).length - Array.from(value).length + generated);
+  }
   const marks = override == null ? block.marks : [];
   for (const segment of markSegments(value, marks)) {
     let child = document.createTextNode(segment.text);
@@ -62,6 +68,7 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
   fabs.setAttribute("role", "group");
   fabs.setAttribute("aria-label", "文章操作");
   page.append(top, pop, body, fabs);
+  globalThis.privateReader?.toolbar(top, aa);
 
   function updateOriginal(item) {
     const link = sourceLink(item, "fab", "原");
@@ -238,7 +245,14 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
         const raw = entry.block.text.trim();
         const repeated = article.layout !== "original" && !sawText && heading.length >= 12 && raw.startsWith(heading.trim());
         const value = repeated ? continuation(raw.slice(heading.trim().length)) : null;
-        if (repeated && !value) continue;
+        if (repeated && !value) {
+          if (globalThis.privateReader) {
+            const full = rich(el("p"),entry.block);
+            full.hidden = true;
+            prose.append(full);
+          }
+          continue;
+        }
         prose.append(rich(el("p"), entry.block, value));
         sawText = true;
       }
@@ -384,7 +398,9 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
         sourceUrl: article.sourceUrl || (item.version === article.version ? item.sourceUrl : "") || "",
         preview: item.preview || article.bodyText.slice(0, 120) };
       updateOriginal(current);
+      const privateState = globalThis.privateReader?.prepare(current);
       render(current, article);
+      globalThis.privateReader?.open(body, current, signal, privateState);
       if (scrollTop) window.scrollTo(0, scrollTop);
     } catch (error) {
       if (signal.aborted) return;

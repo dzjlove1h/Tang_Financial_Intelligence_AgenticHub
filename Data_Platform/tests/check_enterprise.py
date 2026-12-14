@@ -7,16 +7,15 @@ import json
 from http.client import HTTPConnection
 from pathlib import Path
 
-ORIGIN = "http://localhost:4180"
-
 
 class Device:
-    def __init__(self):
-        self.headers = {"Origin": ORIGIN, "Content-Type": "application/json"}
+    def __init__(self, port: int = 4180):
+        self.port = port
+        self.headers = {"Origin": f"http://localhost:{port}", "Content-Type": "application/json"}
 
     def request(self, path: str, payload=None, expected=200, method=None, headers=None):
         """Exercise one same-origin call. Never include response bodies in errors."""
-        connection = HTTPConnection("localhost", 4180, timeout=120)
+        connection = HTTPConnection("localhost", self.port, timeout=120)
         body = json.dumps(payload).encode() if payload is not None else None
         connection.request(
             method or ("POST" if body else "GET"), path, body, {**self.headers, **(headers or {})}
@@ -35,7 +34,7 @@ class Device:
         media = reply.getheader("Content-Type", "")
         if "ndjson" in media:
             return [json.loads(line) for line in data.splitlines() if line.strip()]
-        if "application/json" in media:
+        if data and "application/json" in media:
             return json.loads(data)
         return data
 

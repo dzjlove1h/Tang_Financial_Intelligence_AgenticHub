@@ -76,7 +76,7 @@ function fromV2(raw) {
 
 // 旧部署没有 /v2 时，把 v1 详情转成同一结构：配图位置未知，按 grouped 放在文末。
 function fromV1(article) {
-  const blocks = article.paragraphs.map((paragraph, index) => ({ type: "paragraph", id: `p${index + 1}`, style: "body", text: paragraph, marks: [] }));
+  const blocks = article.paragraphs.map((paragraph, index) => ({ type: "paragraph", id: article.paragraphIds?.[index] || (globalThis.privateReader ? "" : `p${index + 1}`), style: "body", text: paragraph, marks: [] }));
   for (const url of article.images) blocks.push({ type: "image", availability: "ready", url, mediaId: "", role: "image" });
   if (article.hasUnavailableImages) blocks.push({ type: "image", availability: "pending", url: null, mediaId: "", role: "image" });
   if (/douyin\.com\/video\//.test(article.sourceUrl || "")) blocks.unshift({ type: "video", availability: "reference_only", url: null, mediaId: "", role: "player" });

@@ -33,5 +33,12 @@ try {
         $name = $migrations[$i].Name
         if (!$name.StartsWith(('{0:D3}_' -f ($i+1))) -or !$dictionary.Contains($name)) {throw "Missing or unindexed migration: $name"}
     }
-    Write-Output "PASS $done/26 ($percent%), $($migrations.Count) indexed migrations, $(@($PythonFile | Where-Object { $_ }).Count) Python files checked"
+    $knowledge = @(Get-ChildItem 'database/knowledge/migrations/*.sql' | Sort-Object Name)
+    $catalog = Get-Content -Encoding utf8 -Raw 'database/knowledge/README.md'
+    if (!$knowledge.Count) { throw 'Missing knowledge migrations' }
+    for ($i=0; $i -lt $knowledge.Count; $i++) {
+        $name = $knowledge[$i].Name
+        if (!$name.StartsWith(('{0:D3}_' -f ($i+1))) -or !$catalog.Contains($name)) { throw "Missing or unindexed knowledge migration: $name" }
+    }
+    Write-Output "PASS $done/26 ($percent%), $($migrations.Count) platform and $($knowledge.Count) knowledge migrations, $(@($PythonFile | Where-Object { $_ }).Count) Python files checked"
 } finally { Pop-Location }

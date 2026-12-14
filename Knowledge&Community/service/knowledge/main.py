@@ -1,0 +1,31 @@
+"""Dedicated member-only application. No local or bearer identity overrides."""
+
+from fastapi import FastAPI
+
+from app.http_errors import install_error_contract
+from app.knowledge_access import router as anchor_router
+from app.session_store import install_session_controls
+
+from .reads import router as read_router
+from .store import transaction
+from .writes import router as write_router
+
+app = FastAPI(title="Lingkuan · Private reading", version="1")
+install_session_controls(app)
+install_error_contract(app)
+app.include_router(anchor_router)
+app.include_router(read_router)
+app.include_router(write_router)
+
+
+@app.get("/health")
+def health() -> dict:
+    """Check the restricted role and schema without returning any data."""
+    with transaction(
+        {
+            "org_id": "00000000-0000-0000-0000-000000000000",
+            "user_id": "00000000-0000-0000-0000-000000000000",
+        }
+    ) as db:
+        db.execute("SELECT 1 FROM knowledge.highlights LIMIT 0")
+    return {"status": "ready"}

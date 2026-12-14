@@ -136,14 +136,17 @@ def resolve_session(request: Request) -> dict:
     return dict(row)
 
 
-def require_current(db, member: dict, *, admin=False, recent=False) -> None:
+def require_current(db, member: dict, *, admin=False, recent=False, shared=False) -> None:
     """Lock and re-check the actor before a sensitive change, or raise 401/403."""
+    # A separate writer referencing memberships needs KEY SHARE for its foreign key.
+    # SHARE still serializes disabling a member or revoking the selected session.
+    mode = "SHARE" if shared else "UPDATE"
     db.execute(
-        """SELECT m.role,s.reauthenticated_at>now()-interval '10 minutes' recent
+        f"""SELECT m.role,s.reauthenticated_at>now()-interval '10 minutes' recent
                FROM identity.memberships m JOIN identity.login_sessions s USING(org_id,user_id)
                WHERE m.org_id=%s AND m.user_id=%s AND s.id=%s AND m.status='active'
                AND s.revoked_at IS NULL AND m.auth_epoch=s.auth_epoch
-               AND least(s.idle_until,s.expires_at)>now() FOR UPDATE OF m,s""",
+           AND least(s.idle_until,s.expires_at)>now() FOR {mode} OF m,s""",
         (member["org_id"], member["user_id"], member["session_id"]),
     )
     row = db.fetchone()

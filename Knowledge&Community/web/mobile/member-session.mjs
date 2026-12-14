@@ -41,6 +41,17 @@ async function start() {
     if (reply.status === 401) stop();
     return reply;
   };
+  try {
+    const { createKnowledge } = await import("./knowledge.mjs");
+    const style = document.createElement("link");
+    style.rel = "stylesheet";
+    style.href = "/mobile/knowledge.css";
+    document.head.append(style);
+    globalThis.privateReader = createKnowledge();
+  } catch {
+    // 知识服务故障时仍允许阅读、查看摘要与朗读。
+    console.warn("个人知识模块暂时无法加载");
+  }
   await import("./app.mjs");
 }
 

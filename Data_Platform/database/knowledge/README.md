@@ -1,0 +1,101 @@
+# 021 私人知识库数据字典
+
+[使用与部署](../../docs/021-私人知识实施手册.md) · [运行架构](../../docs/021-私人知识架构.svg) · [迁移 001](migrations/001_private_reading.sql) · [七表字段索引](表字段索引.md) · [后续社区设计](../021-身份与知识社区数据设计.md)
+
+沿用 PostgreSQL 16。身份键 M 表示 `(org_id,user_id)`，C 表示中台的 `content_id`。实线对应数据库外键，虚线由中台按会话校验，不在知识表保存文章正文。为便于阅读，图中省略部分时间、成员以及修订字段。
+
+```mermaid
+erDiagram
+    memberships ||--o{ folders : owns
+    memberships ||--o{ bookmarks : saves
+    memberships ||--o{ highlights : marks
+    memberships ||--o{ notes : writes
+    memberships ||--o{ operations : retries
+    folders o|--o{ bookmarks : contains
+    contents ||..o{ bookmarks : readable
+    contents ||..o{ highlights : original
+    content_versions ||..o{ anchors : validates
+    highlights ||--|{ anchors : revisions
+    highlights o|--o{ notes : attached
+    content_versions ||..o{ notes : created_at_version
+    memberships {
+        uuid org_id PK
+        uuid user_id PK
+    }
+    contents {
+        uuid id PK
+        int version
+    }
+    content_versions {
+        uuid content_id PK
+        int version PK
+        jsonb snapshot
+    }
+    folders {
+        uuid id PK
+        text name
+        int sort_order
+        bigint revision
+    }
+    bookmarks {
+        uuid org_id PK
+        uuid user_id PK
+        uuid content_id PK
+        uuid folder_id FK
+        bigint revision
+    }
+    highlights {
+        uuid id PK
+        uuid content_id
+        int original_version
+        text color
+        int anchor_no FK
+        bigint revision
+    }
+    anchors {
+        uuid org_id PK
+        uuid user_id PK
+        uuid content_id PK
+        uuid highlight_id PK
+        int anchor_no PK
+        int version
+        text reason
+        jsonb segments
+    }
+    notes {
+        uuid id PK
+        uuid content_id
+        int content_version
+        uuid highlight_id FK
+        text body
+        bigint revision
+    }
+    operations {
+        uuid org_id PK
+        uuid user_id PK
+        uuid operation_id PK
+        bytea request_hash
+        uuid resource_id
+    }
+```
+
+独立文章笔记允许 `highlight_id` 为空。每个划线可有多条笔记。另有 `knowledge.migrations`，仅记迁移文件、归一化 LF 后的 SHA-256 和执行时刻，无成员数据。
+
+## 数据不变量
+
+| 业务关系 | 数据库与服务的共同约束 |
+| --- | --- |
+| 本人可见 | 六张业务表强制 RLS，读写策略都要求 M 与事务内 `knowledge.org`、`knowledge.member` 匹配。作用域在每次事务开始由已验证会话设置。组织管理员没有旁路 |
+| 个人收藏夹 | 名称按 M、去两端空格、转小写唯一。排序值越小越靠前。组合外键限制只能移到本人的夹，同文章、同成员只保存一次。删除夹时先将文章移至未分类 |
+| 划线修订 | 不对段落或位置设唯一约束。划线上的 `anchor_no` 用延迟外键指向同 M、C、划线 ID 下的唯一修订。新增修订后修改当前指针。删除划线级联清理专属锚点，没有通向公开内容的外键 |
+| 片段数组 | 每个修订有 1–100 个段内区间。数组存 `paragraph_id, start, end`。后端从获准的不可变版本复建选文和上下文，私有库不会在原文不可读时留下另一份可搜索的摘录。颜色和自写笔记单独保存 |
+| 笔记 | M、C、划线 ID 组成复合外键。失去文章可见性时列表和搜索不返回对应记录。用户自写文字在解除关联后仍属于本人 |
+| 操作与冲突 | 写入按成员取得事务级咨询锁，复核有效会话并对成员和会话加共享锁。创建操作只存操作号、请求摘要和资源 ID，重放不重复写。修订号对应 If-Match，收藏使用独立序列防止取消后重建误覆盖 |
+| 查询路径 | 划线按 M、C 和 ID 唯一索引查询，笔记按 M、C 和划线 ID 查询。个人列表按 M、更新时间及 ID 倒序，按夹过滤有独立索引。深页使用最后一行的资源 ID 作游标 |
+
+## 发布与回退
+
+- [迁移程序](../../../Knowledge%26Community/service/knowledge/migrate.py) 独立加锁并逐个验证编号、摘要。迁移、授权与登记在一个事务内。建索引只针对新建空表。主库现有 `dp_meta.migrations` 不重排。
+- 迁移角色为 `kn_owner`，没有登录权。运行角色 `kn_app` 不能直接读取中台正文和身份凭据，只有业务表的必要权限。中台的 `dp_app` 没有读私人笔记的权限。当前知识服务同时承载中台只读适配器和身份校验模块，依赖这两个模块各自的连接权限，进程和秘密配置应放在中台可信边界内。
+- 升级前使用 [019 备份恢复流程](../../docs/019-备份恢复演练.md)。停止知识写入流量后按需执行 [暂停写入](pause.sql)，回退应用，保留所有新旧修订和操作号。恢复兼容镜像、核对数据后执行 [恢复写入](resume.sql)。脚本不删除表，不修改中台权限，不重新分配私人数据。
+- 在 Data_Platform 目录使用 PowerShell 7.4 和 Docker Compose 运行 `./scripts/export-schema.ps1 -Knowledge`，再加 `-Check` 与安装结果比较。主库其他表仍用原导出命令。

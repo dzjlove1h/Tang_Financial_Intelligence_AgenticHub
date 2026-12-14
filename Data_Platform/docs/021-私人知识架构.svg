@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1480" height="1080" viewBox="0 0 1480 1080" role="img" aria-labelledby="title desc">
+<title id="title">私人划线、笔记与收藏的跨端恢复架构</title>
+<desc id="desc">手机与桌面使用同一个成员入口。文章由中台提供，知识服务校验真实会话与版本许可，只存私有坐标和用户笔记。唯一命中自动恢复，重复或缺失由用户重新关联。</desc>
+<defs>
+  <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8" fill="#24675d"/></marker>
+  <style>
+    text{font-family:"Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#193831;font-size:19px}
+    .heading{font-size:39px;font-weight:700;fill:white}.sub{font-size:19px;fill:#d1eae4}
+    .label{font-size:16px;letter-spacing:1.3px;font-weight:700;fill:#31665d}
+    .t{font-size:23px;font-weight:700}.small{font-size:17px;fill:#41605c}
+    .paper{fill:#fff;stroke:#cddbd4;stroke-width:1.5}.lane{fill:#e6eeea}
+    .path{fill:none;stroke:#24675d;stroke-width:2.5;marker-end:url(#arrow)}
+    .amber{fill:#924b25}.mono{font-family:Consolas,monospace;font-size:18px;fill:#35665d}
+  </style>
+</defs>
+<rect width="1480" height="1080" fill="#f7f7f1"/>
+<rect width="1480" height="139" fill="#173c39"/>
+<text x="50" y="58" class="heading">从选中文字到跨端恢复</text>
+<text x="51" y="103" class="sub">同一成员，两台设备。原文只有一个版本来源，每个人有独立的划线、笔记和收藏。</text>
+<text x="1425" y="55" text-anchor="end" style="fill:#ffe5bc;font-size:23px;font-weight:bold">领宽财经情报平台　/　021</text>
+<text x="1425" y="101" class="sub" text-anchor="end">第二阶段　·　个人知识库</text>
+<rect x="44" y="165" width="326" height="519" rx="17" class="lane"/>
+<rect x="398" y="165" width="564" height="519" rx="17" class="lane"/>
+<rect x="990" y="165" width="446" height="519" rx="17" class="lane"/>
+<text x="67" y="202" class="label">01　阅读终端</text>
+<text x="422" y="202" class="label">02　同源成员入口与知识社区</text>
+<text x="1014" y="202" class="label">03　数据中台与 PostgreSQL 16</text>
+<rect x="64" y="223" width="286" height="164" rx="12" class="paper"/>
+<text x="84" y="262" class="t">手机阅读</text>
+<text x="84" y="297">长按选文、拖动手柄</text>
+<text x="84" y="328">选色、写笔记、收藏</text>
+<text x="84" y="361" class="small">会话 A　·　底部操作层</text>
+<rect x="64" y="462" width="286" height="197" rx="12" class="paper"/>
+<text x="84" y="501" class="t">PC 阅读</text>
+<text x="84" y="536">按段落与码点恢复划线</text>
+<text x="84" y="568">查看重叠项目、定位原文</text>
+<text x="84" y="600">改色或修订，另一端重读</text>
+<text x="84" y="632" class="small">会话 B　·　右侧详情栏</text>
+<rect x="419" y="223" width="522" height="164" rx="12" class="paper"/>
+<text x="441" y="262" class="t">成员网关　localhost:4180</text>
+<text x="441" y="297">校验来源与白名单，只转交会话和必要请求头</text>
+<text x="441" y="328">正文、媒体、摘要与语音走中台原有接口</text>
+<text x="441" y="361" class="small">4173 本机免登录预览没有私人知识路由</text>
+<rect x="419" y="462" width="522" height="197" rx="12" class="paper"/>
+<text x="441" y="501" class="t">知识服务　FastAPI · 18765</text>
+<text x="441" y="536">复用中台会话校验、文章可见性与版本读取</text>
+<text x="441" y="568">复用 anchors/resolve，按整组选文校验和恢复</text>
+<text x="441" y="600">同一事务保存划线、坐标修订与可选笔记</text>
+<text x="441" y="632" class="small">操作号防重放　·　If-Match 防止旧版本覆盖</text>
+<rect x="1011" y="223" width="404" height="164" rx="12" class="paper"/>
+<text x="1032" y="262" class="t">identity　/　data　/　audit</text>
+<text x="1032" y="297">会话、成员状态、组织与来源权限</text>
+<text x="1032" y="328">不可变文章版本、正文留存许可</text>
+<text x="1032" y="361" class="small">敏感操作复核　·　审计不写选文</text>
+<rect x="1011" y="462" width="404" height="197" rx="12" class="paper"/>
+<text x="1032" y="501" class="t">knowledge　/　私人空间</text>
+<text x="1032" y="536">组织和用户组合外键、强制行级隔离</text>
+<text x="1032" y="568">收藏夹、收藏、划线、锚点、笔记</text>
+<text x="1032" y="600">保存坐标，按权限从原版还原选文</text>
+<text x="1032" y="632" class="small">kn_app 不能直接读正文或成员凭据</text>
+<path class="path" d="M350 268H417"/>
+<path class="path" d="M350 507H384V345H417"/>
+<path class="path" d="M941 272H1009"/>
+<path class="path" d="M678 387V460"/>
+<text x="697" y="431" class="mono">/v1/knowledge</text>
+<path class="path" d="M941 505H976V343H1009"/>
+<path class="path" d="M941 606H1009"/>
+<text x="47" y="741" class="t">一次划线的四种恢复结果</text>
+<text x="1428" y="741" text-anchor="end" class="small">按 Unicode 码点计数　·　左闭右开　·　不使用屏幕坐标</text>
+<rect x="44" y="770" width="328" height="181" rx="12" class="paper"/>
+<text x="66" y="809" class="t">同版重开</text>
+<text x="66" y="845">校验原段并重绘全部范围</text>
+<text x="66" y="877">字号与主题变化无需重算</text>
+<text x="66" y="923" class="label">恢复原坐标</text>
+<rect x="393" y="770" width="328" height="181" rx="12" class="paper"/>
+<text x="415" y="809" class="t">换版唯一命中</text>
+<text x="415" y="845">复核原版选文及前后文</text>
+<text x="415" y="877">整组连续时映射到新段落</text>
+<text x="415" y="923" class="label">自动显示，保留原修订</text>
+<rect x="742" y="770" width="344" height="181" rx="12" fill="#fbebda"/>
+<text x="764" y="809" class="t amber">重复或原文已变化</text>
+<text x="764" y="845">整组暂停显示，列入待关联</text>
+<text x="764" y="877">对照原文、重新选取并确认</text>
+<text x="764" y="923" class="label amber">新增修订，笔记继续关联</text>
+<rect x="1107" y="770" width="329" height="181" rx="12" class="paper"/>
+<text x="1129" y="809" class="t">失去访问权限</text>
+<text x="1129" y="845">正文受限时隐藏摘录</text>
+<text x="1129" y="877">文章不可见时过滤整条记录</text>
+<text x="1129" y="923" class="label">不降级到共享身份</text>
+<rect x="44" y="981" width="1392" height="68" rx="12" fill="#173c39"/>
+<text x="68" y="1024" style="fill:white;font-size:20px">私人内容仅本人可见。删除划线默认保留笔记，删除收藏夹将文章移到未分类。以上操作均不触发公开发布。</text>
+</svg>

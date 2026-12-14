@@ -1,4 +1,4 @@
-// 登录站点仅接入中台主 API。预览令牌、全库代理和调试热重载不进入此进程。
+// 中台与私人知识各有独立回环入口。预览令牌、全库代理和调试热重载不进入此进程。
 import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -10,6 +10,11 @@ const port = Number(process.env.MEMBER_PORT || 4180);
 const local = process.env.MEMBER_LOCAL === "1";
 const origin = local ? "http://localhost:" + port : process.env.DP_PUBLIC_ORIGIN;
 const upstream = new URL(process.env.MEMBER_UPSTREAM || "http://127.0.0.1:18761");
+const knowledge = new URL(process.env.KNOWLEDGE_UPSTREAM || "http://127.0.0.1:18765");
+if (knowledge.hostname !== "127.0.0.1" || knowledge.protocol !== "http:" ||
+    !knowledge.port || ["18762","18763"].includes(knowledge.port) || knowledge.origin === upstream.origin) {
+  throw new Error("请检查独立的本机知识服务地址。");
+}
 if (!origin || (!local && !/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(origin)) ||
     upstream.hostname !== "127.0.0.1" || ["18762","18763"].includes(upstream.port) ||
     ["MOBILE_PREVIEW_TOKEN","MOBILE_LOCAL_FEED_URL","MOBILE_LOCAL_LISTEN_URL","DP_MOBILE_FEED_KEY","DP_LOCAL_DEV_MEMBER"]
@@ -17,6 +22,7 @@ if (!origin || (!local && !/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(origin)) ||
 
 const root = new URL("../web/mobile/", import.meta.url);
 const routes = [
+  ["POST", /^\/v1\/contents\/[a-f\d-]{36}\/anchors\/resolve$/],
   ["GET", /^\/ui\/(?:index\.html|account\.(?:css|html|js)|sources\.js|styles\.css)?$/],
   ["GET", /^\/v1\/(?:auth\/sessions?|me|members\/[a-f\d-]{36}\/(?:profile|avatar)|admin\/(?:members|audit-events)|monitoring|sources(?:\/[a-f\d-]{36}\/runs(?:\/[a-f\d-]{36})?)?)$/],
   ["POST", /^\/v1\/(?:auth\/(?:login|activate|password\/(?:change|reset)|logout(?:-all)?|reauthenticate)|admin\/members(?:\/[a-f\d-]{36}\/tickets)?|source-imports\/(?:preview|confirm)|source-categories\/batch|sources(?:\/[a-f\d-]{36}\/(?:actions\/(?:subscribe|unsubscribe|pause|resume|archive|request-delete)|promotions|sync))?)$/],
@@ -27,6 +33,15 @@ const routes = [
   ["GET", /^\/v1\/contents(?:\/[a-f\d-]{36}(?:\/versions\/[1-9]\d*(?:\/processing|\/speech\/(?:[a-f\d-]{36}|jobs\/[a-f\d-]{36}(?:\/stream)?))?)?)?$/],
   ["GET", /^\/v1\/speech\/(?:models\/qwen3-tts|prompts\/media-summary\/(?:Vivian|Serena|Uncle_Fu|Dylan))$/],
   ["POST", /^\/v1\/contents\/[a-f\d-]{36}\/versions\/[1-9]\d*\/speech$/],
+];
+
+const privateRoutes = [
+  ["GET", /^\/v1\/knowledge\/(?:articles\/[a-f\d-]{36}\/state|folders|bookmarks|notes(?:\/[a-f\d-]{36})?|highlights(?:\/[a-f\d-]{36}(?:\/anchors)?)?)$/],
+  ["POST", /^\/v1\/knowledge\/(?:articles\/[a-f\d-]{36}\/highlights|highlights\/[a-f\d-]{36}\/anchors|folders|notes)$/],
+  ["POST", /^\/v2\/contents\/[a-f\d-]{36}\/anchors\/resolve-batch$/],
+  ["PATCH", /^\/v1\/knowledge\/(?:highlights|notes|folders)\/[a-f\d-]{36}$/],
+  ["DELETE", /^\/v1\/knowledge\/(?:highlights|notes|folders|bookmarks)\/[a-f\d-]{36}$/],
+  ["PUT", /^\/v1\/knowledge\/bookmarks\/[a-f\d-]{36}$/],
 ];
 
 function reject(res, status, code) {
@@ -78,7 +93,7 @@ async function bridge(req, res, path, headers) {
   handle(req,res,path,true);
 }
 
-async function proxy(req,res,url,headers) {
+async function proxy(req,res,url,headers,destination=upstream) {
   const controller = new AbortController();
   res.once("close",() => controller.abort());
   for (const key of ["content-type","if-match","range","accept"]) {
@@ -86,8 +101,8 @@ async function proxy(req,res,url,headers) {
   }
   let body;
   if (req.method !== "GET") {
-    headers.Origin = local ? upstream.origin : origin;
-    const limit = url.pathname === "/v1/me/avatar" ? 2097152 : url.pathname.startsWith("/v1/source-imports/") ? 3100000 : 65536;
+    headers.Origin = local ? destination.origin : origin;
+    const limit = destination === knowledge ? 524288 : url.pathname === "/v1/me/avatar" ? 2097152 : url.pathname.startsWith("/v1/source-imports/") ? 3100000 : 65536;
     const chunks = [];
     let total = 0;
     for await (const chunk of req) {
@@ -97,7 +112,7 @@ async function proxy(req,res,url,headers) {
     }
     body = Buffer.concat(chunks);
   }
-  const reply = await fetch(upstream.origin+url.pathname+url.search, {
+  const reply = await fetch(destination.origin+url.pathname+url.search, {
     method:req.method, headers, body, redirect:"error", cache:"no-store",
     signal:AbortSignal.any([controller.signal, AbortSignal.timeout(300000)])
   });
@@ -124,6 +139,7 @@ async function handle(req,res) {
   const path = url.pathname;
   if (url.origin !== origin) return reject(res,403,"origin_denied");
   const headers = credentials(req);
+  if (privateRoutes.some(([verb,pattern]) => verb === req.method && pattern.test(path))) return proxy(req,res,url,headers,knowledge);
   if (routes.some(([verb,pattern]) => verb === req.method && pattern.test(path))) return proxy(req,res,url,headers);
   if (["/bridge/summary/stream","/bridge/tts/stream"].includes(path)) return bridge(req,res,path,headers);
   if (req.method !== "GET") return reject(res,405,"method_not_allowed");

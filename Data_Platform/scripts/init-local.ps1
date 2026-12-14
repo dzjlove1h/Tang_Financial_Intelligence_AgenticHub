@@ -11,7 +11,7 @@ try {
     $existing = [byte[]]::new($stream.Length)
     $null = $stream.Read($existing,0,$existing.Length)
     $settings = [Text.Encoding]::UTF8.GetString($existing)
-    $additions = foreach ($name in 'DB_ADMIN_PASSWORD','APP_DB_PASSWORD','IDENTITY_DB_PASSWORD','OBJECT_SECRET') {
+    $additions = foreach ($name in 'DB_ADMIN_PASSWORD','APP_DB_PASSWORD','IDENTITY_DB_PASSWORD','OBJECT_SECRET','KNOWLEDGE_DB_PASSWORD') {
         if ($settings -notmatch "(?m)^$name=") { "$name=$(New-LocalSecret)" }
     }
     if ($additions) {
