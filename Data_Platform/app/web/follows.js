@@ -15,7 +15,9 @@
     wechat_reader_not_configured:"本机微信索引未授权，可粘贴官方文章链接。",
     wechat_lookup_pending:"等待本机微信只读索引，请稍候。",wechat_not_found:"本机索引中没有完全同名的公众号。",
     wechat_ambiguous:"存在多个同名公众号，请粘贴具体文章链接。",wechat_cache_unavailable:"本机微信索引暂不可读。",
-    wechat_cache_stale:"微信资料已过期，只能保存身份，无法确认最新文章。",
+    wechat_cache_stale:"微信资料已过期。可先关注，再打开该公众号主页刷新文章列表。",
+    waiting_for_refresh:"请在微信打开该公众号主页并刷新。检测到新资料后会自动获取一篇。",
+    wechat_refresh_timeout:"24 小时内未完成刷新。请刷新微信主页后点击单次采集。",
     latest_unconfirmed:"原站没有可核实的最新发布时间。",exact_handle_required:"请输入准确的 X 用户名或主页地址。",
     platform_disabled:"平台采集已关闭，可仅保存关注。", login_required:"本地会话需要登录。",
     background_only:"微信只允许后台采集，请先配置后台采集器。", manual_only:"仅在你点击时获取一次。",
@@ -178,8 +180,9 @@
     panel.hidden = false;
     panel.replaceChildren(element("h3","关注 "+p.display_name),meta("个人关注",p.external_account_id));
     const controls = element("div",undefined,"follow-actions");
-    if (p.can_request) {
+    if (p.can_request || p.can_wait_for_refresh) {
       const once = p.platform==="douyin";
+      if (p.can_wait_for_refresh) panel.append(meta("等待 24 小时。请在确认后手动刷新微信主页，过期的资料不会入库。"));
       panel.append(meta("只取最新一条。缺少留存规则时，按以下天数保存正文和媒体"+
         (p.platform!=="x"?"及原始数据":"")+"。保留已有规则。"));
       const label = element("label","留存天数"), days = element("input"), freq = frequency();
@@ -187,9 +190,9 @@
       label.append(days);
       controls.append(label);
       if (!once) controls.append(freq);
-      controls.append(button(once?"关注并获取一次":"关注并获取最新",async()=>{
+      controls.append(button(p.can_wait_for_refresh?"关注，等微信刷新":once?"关注并获取一次":"关注并获取最新",async()=>{
         if (!days.reportValidity()) return;
-        await submit({initial_fetch:"latest_one",storage_days:days.valueAsNumber,interval_seconds:Number(freq.value)||null});
+        await submit({initial_fetch:p.can_wait_for_refresh?"when_fresh":"latest_one",storage_days:days.valueAsNumber,interval_seconds:Number(freq.value)||null});
       },true));
     } else panel.append(meta(reason(p.reason_code)));
     controls.append(button("仅保存关注",()=>submit({initial_fetch:"none"})));
@@ -227,7 +230,7 @@
     const active = ["queued","running","retrying"].includes(s.job_status);
     const personal = s.scope==="personal";
     const paused = s.business_status==="paused";
-    const status = s.result==="stored"?"已入库":s.result==="unchanged"?"没有更新":jobs[s.job_status];
+    const status = s.refresh_deadline?"等待刷新至 "+stamp(s.refresh_deadline):s.result==="stored"?"已入库":s.result==="unchanged"?"没有更新":jobs[s.job_status];
     const actions = element("div",undefined,"follow-actions");
     panel.hidden = false;
     panel.replaceChildren(element("h3",s.display_name+" · "+(s.subscribed?"已关注":"未关注")),

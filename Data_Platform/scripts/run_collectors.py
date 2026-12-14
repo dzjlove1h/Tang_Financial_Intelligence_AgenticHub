@@ -110,6 +110,22 @@ def command_for(job: dict, output: Path, container_name: str) -> list[str]:
     source = job["source_id"]
     platform = job["platform"]
     if platform == "wechat":
+        if job.get("follow_flow"):
+            return [
+                sys.executable,
+                "-m",
+                "scripts.collect_weixinmp",
+                "--source-id",
+                source,
+                "--profile-only",
+                "--collector-type",
+                job.get("collector_type") or "weixinmp_v1",
+                *(
+                    ["--refresh-after-ms", str(job["refresh_after_ms"])]
+                    if job.get("refresh_after_ms")
+                    else []
+                ),
+            ]
         return [
             sys.executable,
             "-m",

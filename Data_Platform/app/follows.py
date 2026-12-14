@@ -62,7 +62,7 @@ class Subscribe(Operation):
 class Confirm(Subscribe):
     candidate_id: UUID
     scope: Scope = "personal"
-    initial_fetch: Literal["latest_one", "none"] = "latest_one"
+    initial_fetch: Literal["latest_one", "none", "when_fresh"] = "latest_one"
     interval_seconds: int | None = Field(default=None, ge=60, le=604800)
 
 
@@ -127,6 +127,8 @@ def _decorate(db, actor, row):
         "identity_status": "verified",
         "reason_code": reason,
         "can_request": can_request,
+        "can_wait_for_refresh": reason == "wechat_cache_stale"
+        and p["evidence_kind"] == "wechat_profile_cache",
         "collectability": "ready"
         if not reason
         else "check_on_request"
@@ -279,6 +281,12 @@ def _apply(db, actor, item, action, source_id):
             raise HTTPException(403, "administrator_required")
         p = _get(db, actor, item.candidate_id)["profile"]
         platform = p["platform"]
+        if item.initial_fetch == "when_fresh" and (
+            platform != "wechat"
+            or p["evidence_kind"] != "wechat_profile_cache"
+            or item.scope != "personal"
+        ):
+            raise HTTPException(422, "wechat_profile_required")
         if item.interval_seconds and (platform == "douyin" or item.initial_fetch == "none"):
             raise HTTPException(422, "schedule_not_allowed")
         account = _account(db, actor, p)
@@ -344,7 +352,12 @@ def _apply(db, actor, item, action, source_id):
         raise HTTPException(403, "administrator_required")
     if not state["external_account_id"]:
         raise HTTPException(409, "author_identity_unverified")
-    if create and p.get("reason_code") not in (None, "background_check_required", "manual_only"):
+    wait = item.initial_fetch == "when_fresh"
+    if (
+        create
+        and not wait
+        and p.get("reason_code") not in (None, "background_check_required", "manual_only")
+    ):
         raise HTTPException(409, p["reason_code"])
     if source["business_status"] != "active" or source["access_status"] in (
         "restricted",
@@ -366,6 +379,12 @@ def _apply(db, actor, item, action, source_id):
         collector_type="weixinmp_v2" if platform == "wechat" else None,
     )
     job = enqueue(db, source_id, trigger)
+    if wait:
+        db.execute(
+            "UPDATE data.collector_jobs SET ready_at=created_at+interval '24 hours' WHERE id=%s",
+            (job["id"],),
+        )
+        reply["result"] = "waiting_for_refresh"
     return 202, {**reply, "initial_job_id": job["id"], "job_status": job["status"]}
 
 
@@ -435,7 +454,12 @@ def _list(db, actor, *, platform=None, following=None, sid=None, after=None, lim
         CASE WHEN q.enabled AND v.subscribed AND v.business_status='active' AND p.enabled
              AND v.platform<>'douyin' THEN q.next_run_at END AS next_run_at,
         j.id AS job_id,j.status AS job_status,j.trigger,j.attempts,j.finished_at,
-        CASE WHEN j.stop_requested THEN 'cancelled' ELSE t.errors->0->>'reason' END AS reason_code,
+        CASE WHEN j.stop_requested THEN 'cancelled'
+          WHEN j.status='queued' AND w.id IS NOT NULL AND j.ready_at>now() THEN 'waiting_for_refresh'
+          WHEN j.status='failed' AND w.id IS NOT NULL AND j.attempts=0 THEN 'wechat_refresh_timeout'
+          ELSE t.errors->0->>'reason' END AS reason_code,
+        CASE WHEN j.status='queued' AND w.id IS NOT NULL AND j.ready_at>now()
+             THEN j.ready_at END AS refresh_deadline,
         j.result_content_id AS content_id,j.result_version AS version,j.result_state AS result,
         (SELECT max(done.finished_at) FROM data.collector_jobs done WHERE done.source_id=v.source_id
             AND done.status='succeeded') AS last_success_at,
@@ -446,6 +470,9 @@ def _list(db, actor, *, platform=None, following=None, sid=None, after=None, lim
         LEFT JOIN LATERAL (SELECT * FROM data.collector_jobs WHERE source_id=v.source_id
              ORDER BY created_at DESC,id DESC LIMIT 1) j ON true
         LEFT JOIN data.collector_attempts t ON t.job_id=j.id AND t.attempt=j.attempts
+        LEFT JOIN LATERAL (SELECT f.operation_id AS id FROM data.follow_operations f
+            WHERE f.source_id=v.source_id AND f.response->>'initial_job_id'=j.id::text
+            AND f.response->>'result'='waiting_for_refresh' LIMIT 1) w ON true
         WHERE (%s::boolean IS NULL OR v.subscribed=%s) AND (%s::boolean IS DISTINCT FROM false OR EXISTS (SELECT 1 FROM data.source_subscriptions h WHERE h.source_id=v.source_id AND h.user_id=%s))
         ORDER BY v.source_id LIMIT %s""",
         (

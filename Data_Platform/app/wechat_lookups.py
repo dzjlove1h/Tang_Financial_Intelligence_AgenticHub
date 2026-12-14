@@ -62,6 +62,51 @@ def _claim(db, scope):
     return db.fetchone()
 
 
+def _waiting(db, scope):
+    db.execute(
+        """SELECT j.id,a.display_name AS account_name,a.external_account_id,
+           floor(extract(epoch from j.created_at)*1000)::bigint AS after_ms
+           FROM data.collector_jobs j JOIN data.sources s ON s.id=j.source_id
+           JOIN data.source_accounts a ON a.id=s.account_id
+           JOIN data.collector_platform_settings p ON p.org_id=s.org_id AND p.platform=a.platform
+           JOIN data.follow_operations f ON f.source_id=s.id AND f.response->>'initial_job_id'=j.id::text
+           JOIN data.source_subscriptions sub ON sub.source_id=s.id AND sub.user_id=f.user_id
+           WHERE j.status='queued' AND j.ready_at>clock_timestamp() AND NOT j.stop_requested
+           AND a.platform='wechat' AND p.enabled AND p.collector_type='weixinmp_v2'
+           AND j.collector_type=p.collector_type AND s.business_status='active'
+           AND f.response->>'result'='waiting_for_refresh' AND s.scope='personal'
+           AND s.org_id=f.org_id AND s.owner_id=f.user_id AND sub.is_following
+           AND f.org_id=%s AND f.user_id=%s ORDER BY j.created_at""",
+        scope,
+    )
+    return db.fetchall()
+
+
+def _wake(db, scope, payload):
+    pending = {j["id"]: j for j in _waiting(db, scope)}
+    for item in payload:
+        job = pending.get(item["id"])
+        if not job or item["uid"] != job["external_account_id"]:
+            continue
+        observed = int(item["observed"])
+        if (
+            observed * 1000 <= job["after_ms"]
+            or not 0 <= (datetime.now(UTC).timestamp() - observed) <= 21600
+        ):
+            continue
+        db.execute(
+            """UPDATE data.collector_jobs SET ready_at=now() WHERE id=%s
+             AND status='queued' AND NOT stop_requested AND ready_at>clock_timestamp()""",
+            (job["id"],),
+        )
+        if db.rowcount:
+            db.execute(
+                """DELETE FROM data.wechat_profile_requests
+                       WHERE org_id=%s AND user_id=%s AND account_name=%s AND state='ok'""",
+                (*scope, job["account_name"]),
+            )
+
+
 def _finish(db, scope, reply):
     key = str(UUID(reply["id"]))
     db.execute(
@@ -124,13 +169,19 @@ def _finish(db, scope, reply):
 def main() -> None:
     """Private Compose command for the Windows reader. Invalid scopes or replies raise ValueError."""
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["claim", "finish"])
+    parser.add_argument("action", choices=["claim", "finish", "watch", "wake"])
     args = parser.parse_args()
     org, member = os.environ["DP_WECHAT_LOOKUP_MEMBER"].split("/")
     scope = (str(UUID(org)), str(UUID(member)))
-    payload = json.loads(sys.stdin.buffer.read(16384)) if args.action == "finish" else None
+    payload = (
+        json.loads(sys.stdin.buffer.read(65536)) if args.action in ("finish", "wake") else None
+    )
     with database() as db:
-        if args.action == "claim":
+        if args.action == "watch":
+            print(json.dumps({"query": _claim(db, scope), "pending": _waiting(db, scope)}))
+        elif args.action == "wake":
+            _wake(db, scope, payload)
+        elif args.action == "claim":
             print(json.dumps(_claim(db, scope)))
         else:
             _finish(db, scope, payload)

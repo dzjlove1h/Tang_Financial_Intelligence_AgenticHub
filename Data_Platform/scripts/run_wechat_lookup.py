@@ -25,7 +25,31 @@ def _command(action, payload=None):
     )
     if response.returncode:
         raise RuntimeError("check_compose_and_member_scope")
-    return json.loads(response.stdout) if action == "claim" else None
+    return json.loads(response.stdout) if action in ("claim", "watch") else None
+
+
+def refreshed(pending: list[dict], reader) -> list[dict]:
+    """Return only IDs with newer local and server clocks and a valid lead. Never drive the UI."""
+    if not pending:
+        return []
+    try:
+        profiles = reader.read_profiles({job["account_name"] for job in pending})
+    except (reader.ProfileError, OSError):
+        return []
+    ready = []
+    for job in pending:
+        name = job["account_name"]
+        try:
+            head = reader.article_head(profiles.get(name))
+        except (reader.ProfileError, ValueError, TypeError, KeyError):
+            continue
+        if (
+            head.account == name
+            and head.identifier == job["external_account_id"]
+            and head.observed * 1000 > job["after_ms"]
+        ):
+            ready.append(dict(id=job["id"], uid=head.identifier, observed=head.observed))
+    return ready
 
 
 def _read(name, reader):
@@ -58,9 +82,18 @@ def main() -> None:
     sys.path.insert(0, str(PACKAGE))
     import WeixinMpProfile as reader
 
+    next_scan = 0
     while True:
         try:
-            job = _command("claim")
+            if time.monotonic() >= next_scan:
+                batch = _command("watch")
+                job = batch["query"]
+                ready = refreshed(batch["pending"], reader)
+                for i in range(0, len(ready), 100):
+                    _command("wake", ready[i : i + 100])
+                next_scan = time.monotonic() + 15
+            else:
+                job = _command("claim")
             if job:
                 result = _read(job["account_name"], reader)
                 _command("finish", {"id": job["id"], **result})

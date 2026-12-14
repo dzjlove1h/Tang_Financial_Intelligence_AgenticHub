@@ -212,6 +212,28 @@ def _latest(
     return proc.stdout
 
 
+def _profile_latest(source: dict) -> bytes:
+    if not source["external_account_id"]:
+        raise RuntimeError("weixinmp_article_identity_mismatch")
+    proc = subprocess.run(
+        ["uv", "run", "--offline", "scripts/read_wechat_latest.py"],
+        cwd=ROOT,
+        input=json.dumps(source).encode(),
+        capture_output=True,
+        timeout=100,
+        check=False,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    if len(proc.stdout) > MAX_BYTES:
+        raise RuntimeError("collector_output_too_large")
+    if proc.returncode:
+        reason = json.loads(proc.stdout or b"{}").get("error")
+        raise RuntimeError(
+            reason if reason in BACKGROUND_FAILURES else "weixinmp_background_unavailable"
+        )
+    return proc.stdout
+
+
 def main() -> int:
     """Run one batch serially. An explicitly supplied export skips desktop collection."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -221,6 +243,12 @@ def main() -> int:
         "--run-weixinmp", action="store_true", help="Use the logged-in Windows desktop"
     )
     mode.add_argument("--json-file", type=Path, help="Reuse an existing UTF-8 latest export")
+    mode.add_argument(
+        "--profile-only",
+        action="store_true",
+        help="Verify the cached head without desktop automation",
+    )
+    parser.add_argument("--refresh-after-ms", type=int, default=0)
     parser.add_argument("--subject", default="", help="Certification subject for one account")
     parser.add_argument("--account-id", help="Expected WeChat account ID for one account")
     parser.add_argument(
@@ -233,11 +261,15 @@ def main() -> int:
         "--no-mouse", action="store_true", help="Do not use global mouse or keyboard input"
     )
     args = parser.parse_args()
+    if args.profile_only and (
+        args.collector_type != "weixinmp_v2" or args.subject or args.account_id
+    ):
+        parser.error("Profile-only reads require v2 and a stored account ID")
     if args.reading_repair and not args.json_file:
         parser.error("Reading repair requires --json-file")
     if len(args.source_id) > 1 and (args.json_file or args.subject or args.account_id):
         parser.error("JSON replay, subject and account ID each require exactly one source")
-    if args.run_weixinmp and sys.platform != "win32":
+    if (args.run_weixinmp or args.profile_only) and sys.platform != "win32":
         parser.error("The bundled collector requires an interactive Windows session")
     failed = False
     for source_id in dict.fromkeys(args.source_id):
@@ -248,6 +280,10 @@ def main() -> int:
                     data = export.read(MAX_BYTES + 1)
                 if len(data) > MAX_BYTES:
                     raise RuntimeError("collector_output_too_large")
+            elif args.profile_only:
+                data = _profile_latest(
+                    {**_pipeline("describe", source_id, None), "after_ms": args.refresh_after_ms}
+                )
             else:
                 source = _pipeline("describe", source_id, args.account_id)
                 if (
@@ -264,7 +300,11 @@ def main() -> int:
                     desktop=desktop,
                 )
             result = _pipeline(
-                "ingest", source_id, args.account_id, data, reading_repair=args.reading_repair
+                "ingest",
+                source_id,
+                args.account_id,
+                data,
+                reading_repair=args.reading_repair or args.profile_only,
             )
             if result.get("failures"):
                 failed = True
@@ -275,7 +315,7 @@ def main() -> int:
                 "source_id": str(source_id),
                 "error": str(error) if isinstance(error, RuntimeError) else type(error).__name__,
             }
-        if args.run_weixinmp:
+        if args.run_weixinmp or args.profile_only:
             result["collector_type"] = args.collector_type
         if desktop:
             result["desktop"] = desktop
