@@ -27,8 +27,8 @@ export function createMe(root) {
           el("div", null, el("b", null, tangMember.nickname), el("small", null, tangMember.role === "admin" ? "企业管理员" : "普通成员")),
           button(null, "成员中心", () => location.assign("/ui/account.html")))
         : el("div", "me-card", el("span", "avatar", "访"), el("div", null, el("b", null, "访客"), el("small", null, "本机开发预览 · 未使用个人账号"))),
-      globalThis.privateReader?.libraryEntry(),
       globalThis.community?.myEntry(),
+      globalThis.privateReader?.libraryEntry(),
       el("section", "me-group", el("h3", null, "阅读偏好"),
         row("主题", seg([["light", "浅色"], ["dark", "暗灰"]], theme, (value) => document.dispatchEvent(new CustomEvent("theme-change", { detail: value })))),
         row("正文字号", seg([["0", "小"], ["1", "标准"], ["2", "大"]], size, (value) => {

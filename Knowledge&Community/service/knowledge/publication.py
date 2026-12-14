@@ -17,6 +17,7 @@ from app.auth import Actor
 from app.knowledge_access import MAX_INT, Part, article, canonical, documents, match
 from app.references import QuoteRequest, authorized_snapshot, issue_reference, revoke_reference
 
+from .activity import published
 from .discussion import comment, event, first, post, root, sources, view
 from .store import one, owner
 
@@ -309,6 +310,7 @@ def publish(
         (*key, fingerprint, uid),
     )
     event(db, member, target, uid, "published")
+    published(db, member, target, uid, parent, pid, ref)
     return view(db, member, target, uid)
 
 

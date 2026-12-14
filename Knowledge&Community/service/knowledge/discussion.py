@@ -9,6 +9,7 @@ from app.db import database
 from app.knowledge_access import article
 from app.references import AVAILABLE_SQL
 
+from .activity import feedback, flags
 from .store import owner, transaction
 
 
@@ -22,6 +23,10 @@ def scope(member: dict, *, write: bool = False):
             db.execute(
                 "SELECT set_config('community.org',%s,true),set_config('community.member',%s,true)",
                 owner(member),
+            )
+            db.execute(
+                "SELECT set_config('community.admin',%s,true)",
+                ("yes" if member["role"] == "admin" else "no",),
             )
             yield db, private
 
@@ -163,6 +168,7 @@ def cards(db, member, rows: list, kind: str) -> dict:
 def render(db, member, rows: list, kind: str) -> list:
     """Translate records to the authorized, non-private wire representation."""
     refs = cards(db, member, rows, kind)
+    reactions = feedback(db, member, kind, [r["id"] for r in rows if r["status"] == "published"])
     result = []
     for row in rows:
         live = row["status"] == "published"
@@ -174,6 +180,9 @@ def render(db, member, rows: list, kind: str) -> list:
             created_at=row["created_at"],
         )
         if live:
+            item.update(flags(reactions, row["id"]))
+            if "score" in row:
+                item["score"] = row["score"]
             item.update(
                 kind=row["kind"],
                 body=row["body"],

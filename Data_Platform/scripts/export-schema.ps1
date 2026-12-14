@@ -8,7 +8,8 @@ SELECT json_agg(t ORDER BY schema_name,table_name) FROM (
     SELECT n.nspname AS schema_name, c.relname AS table_name,
            (SELECT json_agg(json_build_object(
                'name', a.attname, 'type', format_type(a.atttypid,a.atttypmod),
-               'required', a.attnotnull, 'default_value', pg_get_expr(d.adbin,d.adrelid)
+               'required', a.attnotnull, 'default_value', pg_get_expr(d.adbin,d.adrelid),
+               'stored', a.attgenerated = 's'
            ) ORDER BY a.attnum)
               FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
              WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped) AS columns,
@@ -49,7 +50,11 @@ try {
         $lines.Add('| --- | --- | --- | --- |')
         foreach ($col in $t.columns) {
             $required = if ($col.required) {'是'} else {'否'}
-            $default = if ($null -eq $col.default_value) {'—'} else {$col.default_value.Replace('|','\|')}
+            $default = if ($null -eq $col.default_value) {'—'} else {
+                # pg_get_expr formats CASE across lines. Keep each Markdown row intact.
+                $expr = $col.default_value.Trim().Replace('|','\|') -replace '\r?\n[ \t]*',' '
+                if ($col.stored) { "GENERATED ALWAYS AS ($expr) STORED" } else { $expr }
+            }
             $lines.Add("| $($col.name) | $($col.type) | $required | $default |")
         }
         foreach ($entry in @($t.constraints) + @($t.indexes)) {

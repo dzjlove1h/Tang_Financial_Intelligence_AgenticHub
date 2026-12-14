@@ -1,9 +1,10 @@
 // 成员广场只使用同源企业会话。所有外部文本都按文本节点渲染。
 import { button, el, icon, toast } from "./ui.mjs";
+import {createActivity} from "./activity.mjs";
 
 const BASE = "/v1/community/";
 const messages = {401:"请重新登录",403:"当前没有操作权限，或来源许可已变更",404:"内容已撤回或当前不可见",
-  409:"内容或许可已变化，请刷新后重新预览",412:"私人划线已修改，请重新打开",413:"图片或文字过长",
+  409:"内容或许可已变化，请刷新后再试",412:"另一端已修改记录，请重新打开",413:"图片或文字过长",
   422:"请核对文章版本、选区和文字长度",428:"请先确认将公开的内容"};
 const kinds = {original:"原创观点",quote_article:"转发文章",quote_highlight:"分享划线",quote_post:"引用观点",selection_comment:"选句见解",selection:"选句见解"};
 const row = (...items) => el("div","c-actions",...items);
@@ -12,12 +13,12 @@ const text = value => el("p","c-text",value);
 const date = value => new Date(value).toLocaleString("zh-CN",{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false});
 const key = () => crypto.randomUUID();
 
-async function api(path, body, method) {
+async function api(path, body, method, headers={},keepalive=false) {
   const response = await fetch(path.startsWith("/") ? path : BASE+path,{
     method:method || (body ? "POST":"GET"),
-    headers:body ? {"Content-Type":"application/json"} : {}, body:body ? JSON.stringify(body) : undefined,
+    headers:body ? {"Content-Type":"application/json",...headers} : headers, body:body ? JSON.stringify(body) : undefined,keepalive,
   });
-  if (!response.ok) throw new Error(messages[response.status] || "暂时无法读取讨论，请稍后重试");
+  if (!response.ok) throw Object.assign(new Error(messages[response.status] || "暂时无法读取，请稍后重试"),{status:response.status});
   return response.status===204 ? null : response.json();
 }
 
@@ -149,7 +150,12 @@ export function createCommunity(member) {
   function itemCard(item,inside=false) {
     const id=item.id;
     const back=()=>detail(id);
-    const node=el("article","c-post",byline(item,kinds[item.kind]),text(item.body));
+    const body=text(item.body);
+    if(!inside && ["posts","hot"].includes(tab)) {
+      const parts=item.body.split(/(#[\p{L}\p{N}_]{1,40})/gu);
+      if(parts.length>1) body.replaceChildren(...parts.map((part,i)=>i%2 ? button("a-topic",part,()=>search(part)) : part));
+    }
+    const node=el("article","c-post",byline(item,kinds[item.kind]),body);
     node.dataset.post=id;
     if(item.has_image) {
       const img=el("img","c-image");
@@ -160,7 +166,8 @@ export function createCommunity(member) {
     }
     const card=citation(item.citation);
     if(card) node.append(card);
-    node.append(row(!inside && act("讨论 "+item.comment_count,back),act("引用观点",()=>compose({kind:"quote_post",quoted_post_id:id},back,item)),
+    if(tab==="hot" && !inside && item.score>0) node.querySelector(".c-by").append(el("em","a-heat","热度 "+item.score));
+    node.append(activity.feedback(item,"posts",back),row(!inside && act("讨论 "+item.comment_count,back),act("引用观点",()=>compose({kind:"quote_post",quoted_post_id:id},back,item)),
         actions(item,"posts",back)));
     return node;
   }
@@ -178,7 +185,7 @@ export function createCommunity(member) {
         entry.append(text(item.body));
         const card=citation(item.citation);
         if(card) entry.append(card);
-        entry.append(row(own ? act(item.post_id ? "查看原帖":"查看文章",()=>item.post_id ? detail(item.post_id) : openArticle(item.content_id,item.content_version))
+        entry.append(activity.feedback(item,"comments",back),row(own ? act(item.post_id ? "查看原帖":"查看文章",()=>item.post_id ? detail(item.post_id) : openArticle(item.content_id,item.content_version))
           : act("回复",()=>commentEditor("comments/"+item.id+"/replies",back,item)),
           actions(item,"comments",back)));
       }
@@ -239,9 +246,10 @@ export function createCommunity(member) {
   function article(doc,pages=1,refresh=false) {
     const back=()=>article(doc,pages);
     const path="articles/"+doc.id;
-    return load("文章评论",()=>Promise.all([api(path+"/permissions"),list(path+"/comments",pages)]),([access,data])=>{
+    return load("文章评论",()=>Promise.all([api(path+"/permissions"),list(path+"/comments",pages),api(path+"/reactions")]),([access,data,flags])=>{
       const enabled=access.items.some(s=>s.allow_article);
       const section=el("div","c-options",hint("第 "+doc.version+" 版 · 评论对可阅读本文的同事公开"),
+        activity.feedback({id:doc.id,...flags},"articles",back),
         row(act("写评论",()=>commentEditor(path+"/comments",back,null,doc),"primary"),
           act("转发到广场",()=>compose({kind:"quote_article",content_id:doc.id,version:doc.version},back,doc),"outline"),
           act("相关观点",()=>related(doc,1))));
@@ -310,7 +318,7 @@ export function createCommunity(member) {
         if(page!==view) return;
         if(isSelection) await back();
         else {
-          if(active()) {tab="posts";depth=1;void refreshFeed();}
+          if(active()) {query="";inputSearch.value="";tab="posts";depth=1;void refreshFeed();}
           await detail(result.id);
         }
       },"primary");
@@ -338,8 +346,31 @@ export function createCommunity(member) {
       highlight_id:highlight.id,highlight_revision:highlight.revision},()=>article(doc),doc);
   }
 
-  const tabs=[["posts","最新"],["mine","我的发布"],["comments","我的评论"]];
+  const activity=createActivity({member,api,act,load,show,close,detail,threadRows,article,openArticle,refreshFeed,showTab,dialog});
+  const tabs=[["posts","最新"],["hot","热门"],["mine","我的发布"],["comments","我的评论"]];
+  let query="";
+  const inputSearch=el("input");
+  inputSearch.type="search";inputSearch.placeholder="搜索观点、作者或 #话题";inputSearch.maxLength=120;
+  inputSearch.setAttribute("aria-label","搜索广场");
+  const form=el("form","a-search",inputSearch,button(null,"搜索",()=>search(inputSearch.value)));
+  form.onsubmit=event=>{event.preventDefault();search(inputSearch.value);};
+  inputSearch.addEventListener("search",()=>{if(!inputSearch.value && query) search("");});
+  function search(value) {
+    query=value.trim();inputSearch.value=query;inputSearch.blur();depth=1;
+    window.scrollTo(0,0);void refreshFeed();
+  }
+  async function discover(){
+    const items=[];
+    let cursor,remaining=depth;
+    do {
+      const data=await api("search",{query,order:tab==="hot"?"hot":"recent",cursor});
+      items.push(...data.items);
+      cursor=data.next_cursor;
+    } while(cursor && --remaining>0);
+    return {items,more:!!cursor};
+  }
   function showTab(name) {
+    if(!["posts","hot"].includes(name)){query="";inputSearch.value="";}
     tab=name;depth=1;
     if(active()) {window.scrollTo(0,0);return refreshFeed();}
     location.hash="#/plaza";
@@ -350,10 +381,14 @@ export function createCommunity(member) {
     for(const node of feedTabs.querySelectorAll("[data-scope]")) node.setAttribute("aria-pressed",String(node.dataset.scope===tab));
     const path=tab==="mine"?"posts?mine=true":tab;
     try {
-      const data=await list(path,depth);
+      form.hidden=!["posts","hot"].includes(tab);
+      const data=await (tab==="hot" || (tab==="posts" && query)?discover():list(path,depth));
       if(seq!==feedEpoch || !active())return;
       const section=el("section","c-timeline");
-      if(tab==="comments") section.append(threadRows(data,refreshFeed,true));
+      if(!form.hidden && query) section.append(row(hint("搜索结果 · "+query),act("清除",()=>search(""))));
+      if(tab==="hot")section.append(hint("近 7 天 · 每位同事在同一帖只计最高一次互动"));
+      if(!form.hidden && query && !data.items.length) section.append(el("p","a-missing","没有匹配的观点，换个关键词试试。"));
+      else if(tab==="comments") section.append(threadRows(data,refreshFeed,true));
       else if(!data.items.length) section.append(el("div","c-empty",
         el("div","c-symbol","“"),el("h2",null,tab==="mine"?"还没有发布观点":"写下第一条观点"),
         hint("可以从阅读页分享获准的摘录，也可以直接发表自己的看法。"),
@@ -366,22 +401,19 @@ export function createCommunity(member) {
     }
   }
   function plaza(nav,root) {
-    feedRoot=root;feedTabs=nav;
+    feedRoot=el("div");root.replaceChildren(form,feedRoot);feedTabs=nav;
     nav.replaceChildren(...tabs.map(([name,label])=>button("channel",label,()=>showTab(name),{"data-scope":name})),
       act("＋ 发布",()=>compose({kind:"original"},close),"primary c-compose"));
     return {start:refreshFeed};
   }
-  function myEntry() {
-    const link=(name,label)=>button("me-row",[el("span",null,label),icon("chevronRight")],()=>showTab(name));
-    return el("section","me-group k-library",el("h3",null,"企业内公开"),link("mine","我的发布"),link("comments","我的评论"));
-  }
   function sync(){
     if(document.hidden) return;
+    activity.sync();
     if(active() && !dialog.open) void refreshFeed();
     if(refreshPage && !dialog.querySelector("details[open]")) void refreshPage();
   }
   window.addEventListener("focus",sync);
   document.addEventListener("visibilitychange",sync);
   window.setInterval(sync,30000);
-  return {plaza,article,selection,share,myEntry};
+  return {plaza,article,selection,share,myEntry:activity.myEntry,libraryEntry:activity.libraryEntry,track:activity.track};
 }

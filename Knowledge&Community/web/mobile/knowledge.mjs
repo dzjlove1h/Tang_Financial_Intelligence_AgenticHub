@@ -415,7 +415,8 @@ export function createKnowledge() {
   }
   function libraryEntry(){
     return el("section","me-group k-library",el("h3",null,"个人知识库"),
-      ...Object.keys(kinds).map(key=>button("me-row",[el("span",null,kinds[key]),icon("chevronRight")],()=>library(key))));
+      ...Object.keys(kinds).map(key=>button("me-row",[el("span",null,kinds[key]),icon("chevronRight")],()=>library(key))),
+      ...(globalThis.community?.libraryEntry?.() || []));
   }
   async function library(kind,folder="") {
     const body=el("div","k-results");

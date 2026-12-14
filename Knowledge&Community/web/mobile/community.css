@@ -64,3 +64,56 @@
   .c-btn.outline,.c-btn.primary { padding-inline:10px; }
 }
 @media (hover:hover) { .c-btn:not(.primary):hover { text-decoration:underline; text-underline-offset:4px; } }
+
+/* 互动控件沿用正文纸色和短分隔线。 */
+.a-search { margin:14px var(--right) 8px var(--left);display:flex;align-items:center;gap:12px;background:var(--sunk);border:1px solid transparent;border-radius:12px;padding:0 14px; }
+.a-search[hidden],.a-badge[hidden] { display:none; }
+.a-search:focus-within { border-color:var(--accent); }
+.a-search input { color:var(--ink);font:400 16px/1.3 var(--sans);padding:11px 0;background:none;border:0;outline:none;min-width:0;flex:1; }
+.a-search button { font-size:14px;font-weight:650;color:var(--accent);padding:4px 0 4px 12px;border-left:1px solid var(--line-strong); }
+.a-missing { text-align:center;color:var(--muted);padding:36px 12px; }
+.a-topic { color:var(--accent);font-weight:600;overflow-wrap:anywhere;max-width:100%;text-align:left; }
+.a-feedback { display:flex;align-items:center;gap:8px;flex-wrap:wrap; }
+.a-feedback .a-switch { color:var(--muted);padding:6px 12px;min-height:34px;font-size:13px;font-weight:550;border-radius:9px;background:var(--sunk);font-variant-numeric:tabular-nums; }
+.a-feedback .a-switch[aria-pressed=true],.a-heat { color:var(--accent);background:var(--accent-soft); }
+.a-flag.c-btn { color:var(--muted);font-size:13px;margin-left:auto;font-weight:400; }
+.a-heat { font-size:11px;flex:none;font-style:normal;border-radius:6px;padding:2px 6px; }
+.a-line { display:flex;align-items:center;justify-content:space-between;gap:8px 14px;flex-wrap:wrap; }
+.a-line .c-hint { flex:1; }
+.a-records { display:grid;min-width:0; }
+.a-entry,.a-review,.a-records>.a-record { border-bottom:1px solid var(--line);padding:13px 0; }
+.a-record { text-align:left;display:grid;gap:6px;position:relative;width:100%;overflow-wrap:anywhere;font-size:15px;line-height:1.58; }
+.a-record strong { font:650 16px/1.55 var(--title-face); }
+.a-record small,.a-resume-link,.a-count.has-new { color:var(--accent);font-size:13px;font-weight:550; }
+.a-record time { color:var(--muted);font-size:12px; }
+.a-excerpt { display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-wrap; }
+.a-unread { padding-left:16px!important; }
+.a-unread:before { content:"";width:7px;height:7px;position:absolute;top:20px;left:0;background:var(--accent);border-radius:50%; }
+.a-unread .a-excerpt { font-weight:650; }
+.a-meter { width:100%;height:5px;border:0;accent-color:var(--accent);border-radius:6px;overflow:hidden; }
+.a-meter::-webkit-progress-bar { background:var(--sunk); }
+.a-meter::-webkit-progress-value { background:var(--accent); }
+.a-review { display:grid;gap:9px; }
+.a-review .a-record { padding:14px;background:var(--sunk);border-radius:10px; }
+.a-seg { display:flex;background:var(--sunk);padding:3px;border-radius:10px; }
+.a-seg button { padding:7px 14px;color:var(--muted);font-size:14px; }
+.a-seg [aria-pressed=true] { color:var(--accent);font-weight:650;background:var(--raised);box-shadow:0 1px 3px #17151417;border-radius:8px; }
+.a-scopes { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 10px; }
+.a-scopes label { font-size:14px;min-height:36px; }
+.dock [data-go=me] { position:relative; }
+.a-badge { position:absolute;top:4px;left:calc(50% + 7px);font:650 11px/16px var(--sans);min-width:16px;text-align:center;border-radius:12px;padding-inline:4px;background:var(--mark);color:white; }
+.r-resume { position:fixed;display:flex;align-items:center;gap:12px;bottom:calc(76px + var(--mini) + env(safe-area-inset-bottom));z-index:6;
+  left:50%;transform:translateX(-50%);width:max-content;max-width:94vw;padding:6px 14px;border-radius:14px;background:var(--player);box-shadow:var(--shadow);color:var(--player-ink);font-size:14px; }
+.r-resume button { min-height:34px;color:inherit; }
+.r-resume small { color:var(--player-muted);font-size:12px; }
+.r-resume [aria-label] { font-size:20px;min-width:28px; }
+#plaza-tabs { align-items:center; }
+#plaza-tabs .c-btn.c-compose { white-space:nowrap; }
+.c-timeline>.c-hint { padding:9px 0 5px; }
+.c-timeline .c-actions .c-hint { flex:1;min-width:0; }
+@media (max-width:380px) {
+  #plaza-tabs .channel { font-size:13px;padding-inline:5px; }
+  #plaza-tabs .channel[aria-pressed=true] { font-size:14px; }
+  #plaza-tabs .c-btn.c-compose { padding-inline:8px;font-size:13px; }
+  .a-seg button { padding:7px 10px; }
+}

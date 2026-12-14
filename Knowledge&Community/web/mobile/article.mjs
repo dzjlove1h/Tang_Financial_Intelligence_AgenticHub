@@ -404,6 +404,7 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
       render(current, article);
       globalThis.privateReader?.open(body, current, signal, privateState);
       if (scrollTop) window.scrollTo(0, scrollTop);
+      globalThis.community?.track?.(body,current,signal);
     } catch (error) {
       if (signal.aborted) return;
       const problem = articleError(error, version);

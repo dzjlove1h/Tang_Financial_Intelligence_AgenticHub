@@ -40,6 +40,14 @@ const routes = [
 ];
 
 const privateRoutes = [
+  ["GET", /^\/v1\/knowledge\/(?:history|articles\/[a-f\d-]{36}\/progress|bot\/permissions)$/],
+  ["PUT", /^\/v1\/knowledge\/(?:articles\/[a-f\d-]{36}\/progress|bot\/permissions)$/],
+  ["POST", /^\/v1\/knowledge\/(?:articles\/[a-f\d-]{36}\/opens|history\/clear|bot\/search)$/],
+  ["DELETE", /^\/v1\/knowledge\/(?:history\/[a-f\d-]{36}|articles\/[a-f\d-]{36}\/progress)$/],
+  ["GET", /^\/v1\/community\/(?:articles\/[a-f\d-]{36}\/reactions|me\/(?:likes|saves)|notifications(?:\/unread-count)?|reports)$/],
+  ["POST", /^\/v1\/community\/(?:reports(?:\/[a-f\d-]{36}\/resolve)?|notifications\/read-through|search)$/],
+  ["PUT", /^\/v1\/community\/notifications\/[1-9]\d{0,18}\/read$/],
+  ...["PUT","DELETE"].map(method=>[method,/^\/v1\/community\/(?:(?:posts|comments)\/[a-f\d-]{36}\/(?:like|save)|articles\/[a-f\d-]{36}\/like)$/]),
   ["GET", /^\/v1\/community\/(?:articles\/[a-f\d-]{36}\/(?:permissions|comments|related-posts)|posts(?:\/[a-f\d-]{36}(?:\/(?:comments|image))?)?|comments(?:\/[a-f\d-]{36}(?:\/replies)?)?)$/],
   ["POST", /^\/v1\/community\/(?:publication-previews|posts|(?:articles|posts)\/[a-f\d-]{36}\/comments|comments\/[a-f\d-]{36}\/replies|(?:posts|comments)\/[a-f\d-]{36}\/(?:withdraw|hide))$/],
   ["DELETE", /^\/v1\/community\/(?:posts|comments)\/[a-f\d-]{36}(?:\/citation)?$/],
