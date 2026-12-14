@@ -1,9 +1,10 @@
 """Authorized Data Platform tools. Each call uses the requesting member's identity."""
 
 from contextlib import contextmanager
+from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from .auth import Actor, CurrentActor
@@ -59,8 +60,17 @@ def search_contents(request: SearchRequest, actor: CurrentActor) -> dict:
         return search(actor, request.query, request.platform, request.cursor, request.limit)
 
 
+def _evidence_member(actor: CurrentActor, request: Request) -> Actor:
+    if getattr(request.state, "actor_kind", None) == "local":
+        raise HTTPException(403, "member_login_required")
+    return actor
+
+
+EvidenceMember = Annotated[Actor, Depends(_evidence_member)]
+
+
 @router.post("/search_evidence")
-def search_evidence(request: EvidenceSearch, actor: CurrentActor, response: Response) -> dict:
+def search_evidence(request: EvidenceSearch, actor: EvidenceMember, response: Response) -> dict:
     """Return short authorized excerpts. Disabled scopes raise 403. No jobs are submitted."""
     response.headers["Cache-Control"] = "private, no-store"
     with audited(actor, "search_evidence", request.content_id):
@@ -68,7 +78,7 @@ def search_evidence(request: EvidenceSearch, actor: CurrentActor, response: Resp
 
 
 @router.post("/search_bot_evidence")
-def search_bot_evidence(request: EvidenceSearch, actor: CurrentActor, response: Response) -> dict:
+def search_bot_evidence(request: EvidenceSearch, actor: EvidenceMember, response: Response) -> dict:
     """Find only Bot-authorized evidence. Disabled scopes raise 403."""
     response.headers["Cache-Control"] = "private, no-store"
     with audited(actor, "search_bot_evidence", request.content_id):
@@ -76,7 +86,7 @@ def search_bot_evidence(request: EvidenceSearch, actor: CurrentActor, response: 
 
 
 @router.post("/get_evidence")
-def get_evidence(request: EvidenceReference, actor: CurrentActor, response: Response) -> dict:
+def get_evidence(request: EvidenceReference, actor: EvidenceMember, response: Response) -> dict:
     """Resolve a Bot citation under current authority, or return 404 if unavailable."""
     response.headers["Cache-Control"] = "private, no-store"
     with audited(actor, "get_evidence", request.content_id):

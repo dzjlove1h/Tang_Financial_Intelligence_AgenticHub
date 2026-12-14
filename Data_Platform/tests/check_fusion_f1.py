@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 from unittest.mock import patch
 
+from app import video_pipeline
 from tests import check_video_c6 as videos
 from tests.video_samples import render
 
@@ -53,6 +54,22 @@ class Timing(videos.VideoJobs):
         super().setUp()
 
     def measure(self, windows):
+        seconds = {}
+
+        def instrument(name):
+            original = getattr(video_pipeline, name)
+
+            def measured(*args, **kwargs):
+                tick = perf_counter()
+                try:
+                    return original(*args, **kwargs)
+                finally:
+                    seconds[name] = seconds.get(name, 0) + (perf_counter() - tick)
+
+            self.enterContext(patch.object(video_pipeline, name, measured))
+
+        for name in ("speech_window", "scan_window", "frame_png", "inspect_png"):
+            instrument(name)
         start = perf_counter()
         status = self.run_job(self.submit())
         done = perf_counter()
@@ -72,6 +89,12 @@ class Timing(videos.VideoJobs):
                 {
                     "seconds": self.seconds,
                     "first_s": round(done - start, 3),
+                    "audio_s": round(seconds["speech_window"], 3),
+                    "audio_rtf": round(seconds["speech_window"] / self.seconds, 4),
+                    "frame_s_per_min": round(
+                        (seconds["scan_window"] + seconds["frame_png"]) * 60 / self.seconds, 3
+                    ),
+                    "ocr_s": round(seconds["inspect_png"], 3),
                     "rebind_s": round(rebound - before, 3),
                     "read_s": round(end - rebound, 3),
                     "frames": coverage["frames"]["ocr_frames"],
