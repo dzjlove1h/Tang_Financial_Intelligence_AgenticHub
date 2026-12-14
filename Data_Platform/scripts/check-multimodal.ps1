@@ -42,6 +42,13 @@ function Invoke-ReaderSuite {
 }
 
 function Invoke-BackendSuite {
+    # G1–G8 use a codec-enabled API image. Supply only the prior redacted comparison counters.
+    $manualCases = 1..8 | ForEach-Object { "tests.check_g$_" }
+    $metrics = (Resolve-Path -LiteralPath 'docs/026-多模态模型对照计量.json').Path
+    docker compose run --rm --pull never -T --no-deps `
+        -v "${metrics}:/srv/docs/026-多模态模型对照计量.json:ro" manual `
+        python -m unittest -v @manualCases tests.check_model_comparison
+    if ($LASTEXITCODE) {throw 'Manual analysis regression failed'}
     $apiCases=@(
         'check_ai_gateway','check_deepseek','check_deepseek_summary','check_summary_access','check_reading',
         'check_speech_interrupt','check_speech_stream','check_qwen_tts_retry',
