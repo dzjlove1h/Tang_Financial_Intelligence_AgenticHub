@@ -11,9 +11,16 @@ from xml.sax.saxutils import escape
 from scripts.wechat_articles import article_id
 from scripts.wechat_layout import ReadingParser, asset_reference
 from scripts.wechat_media import ArticleMedia, public_url, video_metadata
-from scripts.wechat_picture_layout import complete_pictures
+from scripts.wechat_picture_layout import FooterMatch, complete_pictures
+from scripts.wechat_picture_list import PhotoMessage, complete_image_list, photo_message
 from scripts.wechat_preview import align_preview
-from scripts.wechat_response import pack_response, public_link, validate_page
+from scripts.wechat_response import (
+    album_candidate,
+    pack_response,
+    public_link,
+    title_key,
+    validate_page,
+)
 from scripts.x_public_io import PublicIndex
 
 ORIGIN = "https://mp.weixin.qq.com"
@@ -34,9 +41,31 @@ class PublicArticle(HTMLParser):
         self.cover = ""
         self.inline_script = False
         self.picture_scripts = []
+        self.in_head = False
+        self.descriptions = []
+        self.album_parts = []
+        self.album_titles = []
 
     def handle_starttag(self, tag, attrs):
         props = dict(attrs)
+        if tag == "div" and props.get("id") in {
+            "js_article",
+            "js_share_content_page_hd",
+            "img_swiper",
+            "img_list",
+            "js_base_container",
+        }:
+            self.album_parts.append(props["id"])
+        if tag == "head" and not self.depth and not self.complete:
+            self.in_head = True
+        elif tag == "body":
+            self.in_head = False
+        elif tag == "meta" and self.in_head and not self.depth:
+            key = props.get("property") or props.get("name")
+            if key in {"description", "og:description"}:
+                self.descriptions.append((key, (props.get("content") or "").strip()))
+            if key == "og:title":
+                self.album_titles.append((props.get("content") or "").strip())
         if (
             not self.depth
             and not self.complete
@@ -67,6 +96,8 @@ class PublicArticle(HTMLParser):
                 self.publisher = props.get("content") or ""
 
     def handle_endtag(self, tag):
+        if tag == "head":
+            self.in_head = False
         if tag == "script":
             self.inline_script = False
         if self.depth:
@@ -89,6 +120,46 @@ class PublicArticle(HTMLParser):
             self.publisher += data
 
 
+def _album(page: PublicArticle) -> PhotoMessage:
+    if (
+        page.complete
+        or len(page.album_titles) != 1
+        or page.album_parts
+        != ["js_article", "js_share_content_page_hd", "img_swiper", "img_list", "js_base_container"]
+    ):
+        raise ValueError("article_body_missing")
+    return photo_message(page.picture_scripts, page.album_titles[0])
+
+
+def _album_page(html: str) -> PhotoMessage | None:
+    if not album_candidate(html):
+        return None
+    page = PublicArticle()
+    page.feed(html)
+    page.close()
+    return _album(page)
+
+
+def _album_layout(album: PhotoMessage) -> tuple[ReadingParser, str, dict]:
+    # The image carousel precedes the text container. Preserve its order and
+    # duplicates, and treat the caption as data even if it looks like markup.
+    parser = ReadingParser()
+    for picture, qr in album.photos:
+        attributes = [
+            ("src", picture.url),
+            ("data-w", str(picture.width)),
+            ("data-ratio", str(picture.height / picture.width)),
+        ]
+        if qr:
+            attributes.append(("class", "qr-code"))
+        parser.handle_starttag("img", attributes)
+    parser.handle_data(album.text.replace("\r\n", "\n").replace("\r", "\n"))
+    text, layout = parser.result()
+    layout["rules"] += ".album.1"
+    layout["counts"].update(img_tags=0, dom_image_slots=0, album_slots=len(album.photos))
+    return parser, text, layout
+
+
 def parse_article(html: str, account: str) -> tuple[str, list[dict]]:
     """Extract text and media only from the verified article body."""
     text, assets, _ = _parts(html, account)
@@ -96,25 +167,59 @@ def parse_article(html: str, account: str) -> tuple[str, list[dict]]:
 
 
 def _parts(
-    html: str, account: str, *, require_publisher: bool = False, picture_scripts: list | None = None
+    html: str,
+    account: str,
+    *,
+    require_publisher: bool = False,
+    picture_scripts: list | None = None,
+    metadata: dict | None = None,
+    previous: str = "",
 ) -> tuple[str, list[dict], dict]:
     page = PublicArticle()
     page.feed(html)
     page.close()
-    if not page.complete:
+    album = _album(page) if not page.complete and album_candidate(html) else None
+    if not page.complete and not album:
         raise ValueError("article_body_missing")
-    if (require_publisher or page.publisher) and " ".join(page.publisher.split()) != " ".join(
+    publisher = album.account if album else page.publisher
+    if (require_publisher or publisher) and " ".join(publisher.split()) != " ".join(
         account.split()
     ):
         raise ValueError("article_publisher_mismatch")
-    parser = ReadingParser(video_metadata(html))
-    parser.feed("".join(page.body))
-    parser.close()
-    text, layout = parser.result()
+    if metadata is not None and len(page.descriptions) == 2:
+        descriptions = dict(page.descriptions)
+        description = descriptions.get("description")
+        if (
+            description
+            and len(description) <= 512
+            and description == descriptions.get("og:description")
+        ):
+            metadata["page_description"] = description
+    if album:
+        parser, text, layout = _album_layout(album)
+    else:
+        parser = ReadingParser(video_metadata(html))
+        parser.feed("".join(page.body))
+        parser.close()
+        text, layout = parser.result(previous if not page.preview else "")
+        counts = layout["counts"]
+        if (
+            require_publisher
+            and not page.preview
+            and parser.empty_image_tags
+            and parser.empty_image_tags == counts["missing_source"]
+        ):
+            # A class-only spacer is not evidence of a lost picture when a
+            # second, independent list confirms every occurrence in order.
+            images = {k: a["url"] for k, a in parser.assets.items() if a["role"] == "image"}
+            ordered = [images[b["ref"]] for b in layout["blocks"] if b.get("ref") in images]
+            if complete_image_list(page.picture_scripts, page_title(html), ordered):
+                counts.update(empty_image_tags=parser.empty_image_tags, missing_source=0)
+                layout["rules"] += ".spacers.1"
     # The scoped body is authoritative. A signed preview can also supply
     # a separate picture list for reconciliation after the text is aligned.
     covers = ArticleMedia()
-    original = public_url(_variable(html, "msg_cdn_url"))
+    original = public_url(album.cover if album else _variable(html, "msg_cdn_url"))
     share = public_url(page.cover)
     if original:
         covers.add("cover", original, cover_source="original")
@@ -162,6 +267,8 @@ def _matches(page: str, url: str, canonical: str) -> bool:
 
 def page_title(page: str) -> str:
     """Return the heading as text, or an empty string for an unidentified page."""
+    if album := _album_page(page):
+        return album.title
     match = re.search(
         r'<h[1-6]\b[^>]*\bid=["\']activity-name["\'][^>]*>(.*?)</h[1-6]>', page, re.S | re.I
     )
@@ -171,23 +278,26 @@ def page_title(page: str) -> str:
 def identify_page(article: dict, page: str) -> dict:
     """Verify the signed article identity before archiving. Raise ValueError on disagreement."""
     validate_page(page, complete=False)
-    title = page_title(page)
-    if not title or "".join(title.split()) != "".join(article["title"].split()):
+    album = _album_page(page)
+    title = album.title if album else page_title(page)
+    if not title_key(title) or title_key(title) != title_key(article["title"]):
         raise ValueError("article_title_mismatch")
     validate_page(page)
     url = public_link(article["article_url"])
     try:
-        canonical = public_link(_variable(page, "msg_link"))
+        canonical = public_link(album.link if album else _variable(page, "msg_link"))
     except ValueError as exc:
         raise ValueError("article_identity_mismatch") from exc
     if not _matches(page, url, canonical) or article_id(url) != article["article_id"]:
         raise ValueError("article_identity_mismatch")
-    account_id = _variable(page, "user_name")
+    account_id = album.account_id if album else _variable(page, "user_name")
     if not account_id or (
         article.get("collector_account_id") and account_id != article["collector_account_id"]
     ):
         raise ValueError("article_publisher_mismatch")
-    stamp = _variable(page, "ct")
+    if album and " ".join(album.account.split()) != " ".join(article["account"].split()):
+        raise ValueError("article_publisher_mismatch")
+    stamp = album.timestamp if album else _variable(page, "ct")
     if not stamp.isdigit() or len(stamp) > 10:
         raise ValueError("article_publication_missing")
     published = datetime.fromtimestamp(int(stamp), UTC)
@@ -212,11 +322,19 @@ def identify_page(article: dict, page: str) -> dict:
     }
 
 
-def structure_page(article: dict, page: str, response: dict) -> dict:
+def structure_page(
+    article: dict, page: str, response: dict, *, footer_match: FooterMatch | None = None
+) -> dict:
     """Parse an identified first-party document. Invalid or unresolved bodies raise ValueError."""
     scripts = []
+    metadata = {}
     text, assets, layout = _parts(
-        page, article["account"], require_publisher=True, picture_scripts=scripts
+        page,
+        article["account"],
+        require_publisher=True,
+        picture_scripts=scripts,
+        metadata=metadata,
+        previous=article.get("public_text") or "",
     )
     if layout["counts"]["missing_source"] and not layout["counts"]["image_slots"]:
         raise ValueError("article_media_unresolved")
@@ -226,13 +344,14 @@ def structure_page(article: dict, page: str, response: dict) -> dict:
     if preview:
         text, layout = align_preview(text, layout, article.get("public_text") or "")
         if scripts:
-            complete_pictures(scripts, article, text, assets, layout)
+            complete_pictures(scripts, article, text, assets, layout, footer_match=footer_match)
     # Display size hints belong to the media object. They must not change the
     # edition identity or detach existing inline references during media repair.
     sizes = {asset_reference(a): a.pop("css_size") for a in assets if "css_size" in a}
     hints = {asset_reference(a): a.pop("display_hint") for a in assets if "display_hint" in a}
     return {
         **article,
+        **metadata,
         "public_text": text,
         "assets": assets,
         "reading_layout": layout,

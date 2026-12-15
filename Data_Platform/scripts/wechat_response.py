@@ -18,6 +18,11 @@ RULE_VERSION = "wechat-2026-12-15.1"
 PUBLIC_FIELDS = ("__biz", "mid", "idx", "sn")
 
 
+def title_key(title: str) -> str:
+    """Compare visible title text without modifying either stored title or its punctuation."""
+    return "".join(title.replace("\u200b", "").replace("\ufeff", "").split())
+
+
 def public_link(url: str) -> str:
     """Return a public HTTPS article URL without session fields, or raise ValueError."""
     if not isinstance(url, str) or len(url) > 2083 or re.search(r"[\s\\\x00-\x1f]", url):
@@ -47,6 +52,16 @@ def public_link(url: str) -> str:
     return clean
 
 
+def album_candidate(page: str) -> bool:
+    """Recognise the photo-message shell. The adapter still has to verify its static data."""
+    return (
+        "picture_page_info_list" in page
+        and "js_share_content_page_hd" in page
+        and "img_swiper" in page
+        and not re.search(r"""\bid\s*=\s*["']js_content["']""", page)
+    )
+
+
 def validate_page(page: str, *, complete: bool = True) -> None:
     """Reject challenge/error documents, damaged encoding and partial HTML with stable codes."""
     if not isinstance(page, str) or not page:
@@ -58,7 +73,7 @@ def validate_page(page: str, *, complete: bool = True) -> None:
     if not re.search(r"""\bid\s*=\s*["']js_content["']""", page):
         if re.search(r"wappoc_appmsgcaptcha|环境异常|完成验证|验证后|captcha\.qq\.com", page, re.I):
             raise ValueError("verification_required")
-        if complete:
+        if complete and not album_candidate(page):
             raise ValueError("article_body_missing")
     if complete and re.search(r"<html\b", page, re.I) and not re.search(r"</html\s*>", page, re.I):
         raise ValueError("article_page_truncated")

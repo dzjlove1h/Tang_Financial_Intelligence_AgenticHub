@@ -168,6 +168,16 @@ test("marks split on Unicode code points, merge overlaps and only keep http(s) l
   assert.equal(markSegments("短", [{ start: 0, end: 9, bold: true, italic: false, highlight: false, href: null }])[0].text, "短", "marks past the end are clamped");
 });
 
+test("table cells keep their original paragraphs, identifiers and local formatting", () => {
+  const cell = { style: "table_cell", table: 1, row: 1, column: 2, header: true };
+  const blocks = [p("p1", "题目", cell), p("p2", "说明", cell), p("p3", "单位", cell)].map(Object.freeze);
+  const [table] = planBlocks(blocks, "original");
+  assert.equal(table.head[0][0], null);
+  assert.deepEqual(table.head[0][1].paragraphs, blocks);
+  assert.deepEqual(table.cells, blocks);
+  assert.equal(blocks[0].paragraphs, undefined);
+});
+
 test("original layout keeps every block in order, including the same image twice, and groups only adjacent tables, lists and quotes", () => {
   const blocks = [
     p("p1", "开头"), img(mediaA), p("p2", "中间"), img(mediaA), img(mediaB),

@@ -236,7 +236,9 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
       for (const cell of cells) {
         const node = el(cell?.header || head ? "th" : "td");
         if (head) node.scope = "col";
-        if (cell) rich(node, cell);
+        if (cell?.paragraphs) {
+          for (const block of cell.paragraphs) node.append(rich(el("div"), block));
+        } else if (cell) rich(node, cell);
         tr.append(node);
       }
       return tr;

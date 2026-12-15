@@ -6,6 +6,7 @@ from typing import NamedTuple
 from urllib.parse import parse_qsl, urlsplit
 
 from scripts.wechat_media import downloadable, public_url
+from scripts.wechat_response import title_key
 
 _START = re.compile(
     r"\s*(?:\(function\s*\(\s*\)\s*\{\s*(?:try\s*\{\s*)?)?window\.cgiDataNew\s*=\s*(?=\{)"
@@ -21,6 +22,17 @@ class Picture(NamedTuple):
     url: str
     width: int
     height: int
+
+
+class PhotoMessage(NamedTuple):
+    title: str
+    text: str
+    account: str
+    account_id: str
+    link: str
+    timestamp: str
+    cover: str
+    photos: list[tuple[Picture, bool]]
 
 
 class _Literal:
@@ -121,27 +133,117 @@ def _picture(item):
     return Picture(url, *map(int, dimensions))
 
 
+def _static(script: str) -> dict:
+    if len(re.findall(r"window\.cgiDataNew\s*=(?!=)", script)) != 1:
+        raise ValueError
+    parser = _Literal(script)
+    data = parser.value()
+    if parser.token != ";" or not isinstance(data, dict):
+        raise ValueError
+    return data
+
+
+def _free_document(scripts: list[str]) -> dict:
+    # The app bundle also assigns this name inside functions. Only accept a
+    # standalone, literal initialiser at the start of a page script.
+    initialisers = [s for s in scripts if _START.match(s)]
+    if len(initialisers) != 1:
+        raise ValueError
+    data = _static(initialisers[0])
+    info = data.get("user_info")
+    base = data.get("base_resp")
+    items = data.get("picture_page_info_list")
+    if (
+        not isinstance(base, dict)
+        or base.get("ret") != "0"
+        or not isinstance(info, dict)
+        or info.get("is_paid") != "0"
+        or info.get("partial_show_mode") not in (None, "0")
+        or data.get("type") != "9"
+        or not isinstance(items, list)
+        or not 1 <= len(items) <= 256
+    ):
+        raise ValueError
+    return data
+
+
+def complete_image_list(scripts: list[str], title: str, observed: list[str]) -> bool:
+    """Confirm a full article's ordered raster list, failing closed on any disagreement."""
+    try:
+        data = _free_document(scripts)
+        origin = data.get("title")
+        if (
+            not observed
+            or data.get("item_show_type") != "0"
+            or not isinstance(origin, str)
+            or not title_key(title)
+            or title_key(unescape(unescape(origin))) != title_key(title)
+        ):
+            return False
+        pictures = [_picture(item) for item in data["picture_page_info_list"]]
+        return all(p.width for p in pictures) and observed == [p.url for p in pictures]
+    except (ValueError, TypeError):
+        return False
+
+
+def photo_message(scripts: list[str], title: str) -> PhotoMessage:
+    """Accept a free, original photo post. Reject ambiguous or executable data as ValueError."""
+    try:
+        data = _free_document(scripts)
+        if (data.get("page_type"), data.get("item_show_type")) != ("2", "8"):
+            raise ValueError
+
+        def field(name: str, limit: int) -> str:
+            raw = data.get(name)
+            if not isinstance(raw, str) or len(raw) > limit:
+                raise ValueError
+            raw = unescape(unescape(raw)).strip()
+            if not raw or any(ord(c) < 32 and c not in "\n\r\t" for c in raw):
+                raise ValueError
+            return raw
+
+        headline = field("title", 4096)
+        # Multi-line messages use a literal backslash-n in og:title but a
+        # decoded line break in the signed page data. Do not weaken DB matching.
+        if "\n" in headline:
+            title = title.replace(r"\n", "\n")
+        if not title_key(title) or title_key(headline) != title_key(title):
+            raise ValueError
+        pictures = []
+        for item in data["picture_page_info_list"]:
+            pic = _picture(item)
+            if not pic.width or not pic.height or item.get("is_qr_code") not in ("0", "1"):
+                raise ValueError
+            pictures.append((pic, item["is_qr_code"] == "1"))
+        return PhotoMessage(
+            headline,
+            field("content_noencode", 200000),
+            field("nick_name", 256),
+            field("user_name", 256),
+            field("link", 2083),
+            field("ori_create_time", 10),
+            field("cdn_url", 8192),
+            pictures,
+        )
+    except (ValueError, TypeError) as exc:
+        raise ValueError("article_picture_list_invalid") from exc
+
+
 def picture_list(scripts: list[str], title: str) -> list[Picture]:
     """Return ordered image occurrences for this free preview, or raise ValueError on ambiguity."""
     try:
         # Page code also reads the variable after initialisation. Only the
         # initial assignment can contain an authoritative static object.
         assignments = [s for s in scripts if re.search(r"window\.cgiDataNew\s*=(?!=)", s)]
-        if (
-            len(assignments) != 1
-            or len(re.findall(r"window\.cgiDataNew\s*=(?!=)", assignments[0])) != 1
-        ):
+        if len(assignments) != 1:
             raise ValueError
-        parser = _Literal(assignments[0])
-        data = parser.value()
-        if parser.token != ";" or not isinstance(data, dict):
-            raise ValueError
+        data = _static(assignments[0])
         origin = data.get("title")
         info = data.get("user_info")
         if (
             not isinstance(origin, str)
-            or not title
-            or "".join(unescape(unescape(origin)).split()) != "".join(title.split())
+            or not title_key(title)
+            or title_key(unescape(unescape(origin))) != title_key(title)
             or not isinstance(info, dict)
             or info.get("is_paid") != "0"
             or info.get("partial_show_mode") != "1"

@@ -132,7 +132,15 @@ function tableOf(cells) {
   const rows = Math.max(...cells.map((cell) => cell.row));
   const columns = Math.max(...cells.map((cell) => cell.column));
   const grid = Array.from({ length: rows }, () => Array(columns).fill(null));
-  for (const cell of cells) grid[cell.row - 1][cell.column - 1] ??= cell;
+  // 同一格可包含多个段落，各自保留划线定位 ID 和段内样式偏移。
+  for (const cell of cells) {
+    const row = grid[cell.row - 1];
+    const index = cell.column - 1;
+    const first = row[index];
+    if (!first) row[index] = cell;
+    else if (first.paragraphs) first.paragraphs.push(cell);
+    else row[index] = { ...first, paragraphs: [first, cell] };
+  }
   const headRows = [];
   for (const row of grid) {
     if (row.every((cell) => !cell || cell.header) && row.some(Boolean)) headRows.push(row); else break;

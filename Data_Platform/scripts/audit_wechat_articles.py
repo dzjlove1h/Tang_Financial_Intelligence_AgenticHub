@@ -157,12 +157,21 @@ def scan(*, inspect_raw: bool, verify_files: bool, workers: int) -> list[dict]:
         replay, legacy, state = (
             raw_data[i] if inspect_raw else (bool(hint.get("has_html")), "", "catalog")
         )
-        issue = (hint.get("processing") or {}).get("error") or hint.get("detail_error") or legacy
+        processing = hint.get("processing") or {}
+        issue = (
+            processing.get("error")
+            or processing.get("refresh_error")
+            or hint.get("detail_error")
+            or legacy
+        )
         pending_verification = issue == "verification_required" or bool(
             issue and (hint.get("processing") or {}).get("phase") == "verification"
         )
         if issue and not re.fullmatch("[a-zA-Z0-9_]{1,80}", str(issue)):
             issue = "detail_error"
+        notice = processing.get("notice")
+        if notice not in {"account_moved", "publisher_deleted", "publisher_restricted"}:
+            notice = "-"
         results.append(
             dict(
                 id=str(row["id"]),
@@ -184,6 +193,8 @@ def scan(*, inspect_raw: bool, verify_files: bool, workers: int) -> list[dict]:
                     counts.get("picture_list_invalid") or counts.get("picture_prefix_mismatch")
                 ),
                 verification_pending=pending_verification,
+                refresh_failed=bool(processing.get("refresh_error")),
+                notice=notice,
                 cover=cover.source if cover else "-",
                 images=api["image_count"],
                 videos=api["video_count"],
@@ -241,6 +252,10 @@ def metrics(rows: list[dict]) -> dict:
         "无就绪正文图": lambda r: not r["body_ready"],
         "有HTML": lambda r: r["html"],
         "原文仅预览": lambda r: r["preview"],
+        "回源失败保留原版": lambda r: r.get("refresh_failed", False),
+        "账号迁移提示": lambda r: r.get("notice") == "account_moved",
+        "已删除提示": lambda r: r.get("notice") == "publisher_deleted",
+        "内容受限提示": lambda r: r.get("notice") == "publisher_restricted",
         "有归档模板装饰": lambda r: r["decorations"] > 0,
         "可重解析": lambda r: r["html"] and r["visible"] and r["active"],
         "需再取网页": lambda r: not r["html"] and r["fetchable"] and r["visible"] and r["active"],

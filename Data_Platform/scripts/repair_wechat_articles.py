@@ -8,7 +8,7 @@ import time
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from uuid import UUID
 
@@ -189,9 +189,25 @@ def _prepare(row: dict, args: argparse.Namespace, report: dict) -> dict:
         # long/short alias. Verify the page against that request, but keep the
         # immutable content key and URL of the existing edition.
         identity = dict(article_url=article["article_url"], article_id=article["article_id"])
-        verified = identify_page(
-            dict(article, article_url=request, article_id=article_id(request)), page
-        )
+        observation = dict(article, article_url=request, article_id=article_id(request))
+        try:
+            verified = identify_page(observation, page)
+        except ValueError as error:
+            if (
+                str(error) != "article_publication_mismatch"
+                or observation.get("published_precision") != "minute"
+                or not store.index_timestamp(row)
+            ):
+                raise
+            # An index clock was inferred to be minute-precise from a nonzero
+            # time of day. Recheck the signed page against its Shanghai day.
+            verified = identify_page({**observation, "published_precision": "day"}, page)
+            report["publication_basis"] = "verified_page_same_index_day"
+            report["index_delta_seconds"] = int(
+                (
+                    datetime.fromisoformat(verified["published_at"]) - row["published_at"]
+                ).total_seconds()
+            )
         article = {**verified, **identity}
     with _phase(report, "capture"):
         response = saved or pack_response(page, request, source=report["source"])
@@ -199,18 +215,23 @@ def _prepare(row: dict, args: argparse.Namespace, report: dict) -> dict:
     try:
         with _phase(report, "parse"):
             structured = structure_page(
-                {**article, "public_text": row.get("body_text") or ""}, page, response
+                {**article, "public_text": row.get("body_text") or ""},
+                page,
+                response,
+                footer_match=lambda url, lines: store.matches_footer(row, url, lines),
             )
             if structured.get("detail_error") == "article_preview_only":
                 report["coverage"] = "preview"
                 report["warning"] = "article_preview_only"
-                report["rules"] = structured["reading_layout"]["rules"]
+            report["rules"] = structured["reading_layout"]["rules"]
             report["counts"] = structured["reading_layout"]["counts"]
             if structured.get("css_sizes"):
                 report["decoration_candidates"] = len(structured["css_sizes"])
             _manifest_counts(structured["assets"], report)
         with _phase(report, "validate"):
-            store.guard_edition(row, structured)
+            basis = store.guard_edition(row, structured)
+            if basis:
+                report["text_basis"] = basis
         return structured
     except ValueError as error:
         # A publisher or document mismatch must never be made a replay source.

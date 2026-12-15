@@ -1,5 +1,6 @@
 """Read attachments from the article's public HTML and feed metadata."""
 
+import math
 import re
 from html import unescape
 from html.parser import HTMLParser
@@ -25,6 +26,38 @@ def downloadable(url: str, kind: str) -> bool:
         and not parts.fragment
         and not parts.path.lower().endswith((".m3u8", ".mpd"))
     )
+
+
+def _inline_candidate(asset: dict) -> bool:
+    """Recognise a small inline WeChat vector, excluding promotion, posters and QR codes."""
+    return (
+        asset.get("role") == "image"
+        and asset.get("kind") == "image"
+        and asset.get("purpose") in {None, "decoration"}
+        and downloadable(asset["url"], "image")
+        and urlsplit(asset["url"]).path.startswith("/mmbiz_svg/")
+    )
+
+
+def is_inline_icon(asset: dict, width: int | None) -> bool:
+    """An inline vector qualifies only with an explicitly recorded small width."""
+    return type(width) is int and 1 <= width <= 24 and _inline_candidate(asset)
+
+
+def tiny_inline_width(asset: dict, style: str) -> int | None:
+    """Require an unambiguous icon-sized inline width. Never infer one from file size."""
+    if not _inline_candidate(asset):
+        return None
+    sizes = re.findall(r"(?:^|;)\s*((?:min-|max-)?(?:width|height))\s*:\s*([^;]+)", style, re.I)
+    widths = [v for k, v in sizes if k.lower() == "width"]
+    if len(widths) != 1 or any(
+        k.lower() in {"min-width", "min-height", "height"} for k, _ in sizes
+    ):
+        return None
+    pixels = re.fullmatch(r"([1-9]\d?(?:\.\d{1,6})?)px\s*(?:!important)?\s*", widths[0], re.I)
+    if not pixels or float(pixels[1]) > 24:
+        return None
+    return math.ceil(float(pixels[1]))
 
 
 def public_url(value: str) -> str:
@@ -250,13 +283,16 @@ class ArticleMedia(HTMLParser):
                     or tag
                 )
                 info = self.videos.get(marker, {})
+                # Some iframe tags percent-encode the entire data-cover. An
+                # unusable attribute must not mask the same player's verified
+                # public poster. Never decode or fetch the player URL itself.
                 poster = public_url(
                     a.get("data-cover")
                     or a.get("data-coverurl")
                     or a.get("data-poster")
                     or a.get("poster")
-                    or info.get("poster", "")
-                )
+                    or ""
+                ) or info.get("poster", "")
                 direct = info.get("video") or public_url(src)
                 role = "video" if direct and downloadable(direct, "video") else "player"
                 self.add(

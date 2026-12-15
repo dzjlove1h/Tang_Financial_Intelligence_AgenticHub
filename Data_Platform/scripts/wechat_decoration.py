@@ -13,7 +13,7 @@ from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
 
 from app.media_archive import CDNRedirect, object_hash
-from scripts.wechat_media import downloadable
+from scripts.wechat_media import downloadable, is_inline_icon
 
 MAX_BYTES = 65536
 MIME = "application/octet-stream"
@@ -35,7 +35,7 @@ def is_tiny_background(asset: dict, size: list[int] | None) -> bool:
     )
 
 
-def _validate_vector(data: bytes) -> None:
+def _validate_vector(data: bytes, *, inline: bool = False) -> None:
     # Only flat filled paths are known template ornaments. No CSS, composed
     # resources, scripts, references, processing instructions or active content.
     if not 0 < len(data) <= MAX_BYTES or b"<!" in data or b"<?" in data or b"\x00" in data:
@@ -45,10 +45,23 @@ def _validate_vector(data: bytes) -> None:
         box = [float(n) for n in svg.get("viewBox", "").split()]
     except (DefusedXmlException, ParseError, ValueError) as exc:
         raise ValueError("invalid_wechat_decoration") from exc
+    attrs = dict(svg.attrib)
+    if inline:
+        # Only the fixed, passive size wrapper observed on inline arrows.
+        if (
+            attrs.pop("x", "0px") != "0px"
+            or attrs.pop("y", "0px") != "0px"
+            or attrs.pop("width", "100%") != "100%"
+            or "".join(attrs.pop("style", "").split())
+            not in {"", "vertical-align:middle;max-width:100%;width:100%;"}
+            or len(box) != 4
+            or not (0 < box[3] <= 2 * box[2] <= 4 * box[3])
+        ):
+            raise ValueError("invalid_wechat_decoration")
     if (
         svg.tag != SVG + "svg"
         or len(svg) != 1
-        or set(svg.attrib) - {"viewBox", "preserveAspectRatio"}
+        or set(attrs) - {"viewBox", "preserveAspectRatio"}
         or (svg.text or "").strip()
         or len(box) != 4
         or not all(math.isfinite(v) for v in box)
@@ -56,13 +69,16 @@ def _validate_vector(data: bytes) -> None:
     ):
         raise ValueError("invalid_wechat_decoration")
     path = svg[0]
+    fill = path.get("fill", "")
+    rgb = re.fullmatch(r"rgb\(([0-9]{1,3}),([0-9]{1,3}),([0-9]{1,3})\)", fill)
+    valid_rgb = inline and rgb and all(int(channel) < 256 for channel in rgb.groups())
     if (
         path.tag != SVG + "path"
         or len(path)
         or (path.text or "").strip()
         or (path.tail or "").strip()
         or set(path.attrib) - {"d", "fill", "fill-rule"}
-        or not re.fullmatch(r"#[\da-fA-F]{6}", path.get("fill", ""), re.ASCII)
+        or not (valid_rgb or re.fullmatch(r"#[\da-fA-F]{6}", fill, re.ASCII))
         or path.get("fill-rule", "nonzero") not in {"nonzero", "evenodd"}
         or not re.fullmatch(r"[Mm][MmZzLlHhVvCcSsQqTtAaEe0-9,.\s+-]+", path.get("d", ""), re.ASCII)
     ):
@@ -70,10 +86,18 @@ def _validate_vector(data: bytes) -> None:
 
 
 def archive_decoration(
-    store, bucket: str, key: str, asset: dict, size: list[int], expected: str | None
+    store,
+    bucket: str,
+    key: str,
+    asset: dict,
+    size: list[int] | None,
+    expected: str | None,
+    *,
+    icon_width: int | None = None,
 ) -> str:
     """Store the original with a non-renderable MIME. Reject a bad signature or changed hash."""
-    if not is_tiny_background(asset, size):
+    inline = is_inline_icon(asset, icon_width)
+    if not inline and not is_tiny_background(asset, size):
         raise ValueError("invalid_wechat_decoration")
     try:
         saved = store.get_object(Bucket=bucket, Key=key)
@@ -102,7 +126,7 @@ def archive_decoration(
             data = response.read(MAX_BYTES + 1)
             if (length := response.headers.get("Content-Length")) and length != str(len(data)):
                 raise ValueError("incomplete_decoration")
-    _validate_vector(data)
+    _validate_vector(data, inline=inline)
     digest = hashlib.sha256(data).hexdigest()
     if expected and digest != expected:
         raise ValueError("archived_media_digest_changed")

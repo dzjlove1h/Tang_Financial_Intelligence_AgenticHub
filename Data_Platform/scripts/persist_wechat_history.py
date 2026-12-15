@@ -30,8 +30,8 @@ from scripts.wechat_cover import mark_repeated_cover
 from scripts.wechat_decoration import MIME as DECORATION_MIME
 from scripts.wechat_decoration import archive_decoration, is_tiny_background
 from scripts.wechat_identity import resolve
-from scripts.wechat_layout import asset_reference
-from scripts.wechat_media import downloadable
+from scripts.wechat_layout import asset_reference, matches_rendered_list
+from scripts.wechat_media import downloadable, is_inline_icon
 from scripts.wechat_response import RULE_VERSION
 
 BASIS = "Operator-requested local storage of followed WeChat public articles"
@@ -161,6 +161,10 @@ def _stage_article(cur, source, key, observations):
         same_text = "".join((previous.get("body_text") or "").split()) == "".join(
             payload["body_text"].split()
         )
+        if expected and incoming and not same_text and not prior.get("reading_layout"):
+            same_text = matches_rendered_list(
+                previous.get("body_text") or "", payload["body_text"], incoming
+            )
         if len(previous.get("body_text") or "") >= len(payload["body_text"]) and not (
             incoming and same_text
         ):
@@ -369,6 +373,8 @@ def _image_hints(asset: dict, hints: dict) -> dict:
     width = hints.get("display_width")
     if type(width) is int and 32 <= width <= 2048:
         result["display_width"] = width
+    if is_inline_icon(asset, hints.get("icon_width")):
+        result["icon_width"] = hints["icon_width"]
     if hints.get("purpose") == "qr" and not asset.get("purpose"):
         result["purpose"] = "qr"
     spans = hints.get("tile_chars")
@@ -465,7 +471,8 @@ def _transfer(job, folder, reuse_previous=False):
     with database() as cur:
         cur.execute("SELECT pg_advisory_xact_lock_shared(731019)")
         cur.execute(
-            """SELECT o.status,o.sha256,c.source_id,p.basis,o.presentation->'css_size' AS css_size FROM data.content_objects o
+            """SELECT o.status,o.sha256,c.source_id,p.basis,o.presentation->'css_size' AS css_size,
+                      o.presentation->'icon_width' AS icon_width FROM data.content_objects o
                        JOIN data.contents c ON c.id=o.content_id JOIN data.content_versions v ON v.content_id=c.id AND v.version=o.version
                        JOIN data.retention_policies p ON p.source_id=c.source_id AND p.kind=o.kind
                        WHERE o.id=%s AND o.object_key=%s AND c.status='active' AND p.storage_allowed AND o.status IN ('reference','pending','ready')
@@ -511,15 +518,18 @@ def _transfer(job, folder, reuse_previous=False):
                 )
             if object_hash(store, key, object_store.BUCKET) != digest:
                 raise ValueError("snapshot_checksum_mismatch")
-        elif is_tiny_background(asset, size):
-            digest = archive_decoration(store, object_store.BUCKET, key, asset, size, row["sha256"])
+        elif is_tiny_background(asset, size) or is_inline_icon(asset, row.get("icon_width")):
+            icon = row.get("icon_width")
+            digest = archive_decoration(
+                store, object_store.BUCKET, key, asset, size, row["sha256"], icon_width=icon
+            )
             mime = DECORATION_MIME
             geometry = {
                 "role": "decoration",
                 "purpose": "decoration",
-                "css_size": size,
+                **({"icon_width": icon} if icon else {"css_size": size}),
                 "source_mime": "image/svg+xml",
-                "classification": "wechat-css-vector.1",
+                "classification": "wechat-inline-vector.1" if icon else "wechat-css-vector.1",
             }
         else:
             if reuse_previous and asset["kind"] == "image" and row["status"] != "ready":

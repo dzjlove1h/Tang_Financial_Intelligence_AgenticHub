@@ -6,7 +6,7 @@ import re
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
-from scripts.wechat_media import ArticleMedia
+from scripts.wechat_media import ArticleMedia, tiny_inline_width
 from scripts.wechat_response import RULE_VERSION
 
 BLOCKS = {
@@ -53,6 +53,46 @@ def asset_reference(asset: dict) -> str:
     """Return a stable key for an attachment. A repeated image may occupy many slots."""
     raw = json.dumps([asset["role"], asset["url"], asset["marker"]], ensure_ascii=False)
     return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def matches_rendered_list(previous: str, body: str, layout: dict) -> bool:
+    """Check old line-leading bullets against actual li blocks and their ordinal positions."""
+    if not layout or layout.get("coverage") == "preview":
+        return False
+    # A desktop export can include the marker that the reader's ul/ol
+    # renders itself. Never remove punctuation from ordinary paragraphs.
+    markers = {}
+    offset = 0
+    for text in previous.split("\n"):
+        match = re.fullmatch(r"([•◦]|[1-9][0-9]{0,3}\.)[ \t\u00a0]+(.+)", text.strip())
+        if match:
+            markers[offset] = (match[1], "".join(match[2].split()))
+        offset += len("".join(text.split()))
+    if not markers:
+        return False
+    old = "".join(previous.split())
+    lines = body.split("\n")
+    number = index = pos = matched = 0
+    for block in layout.get("blocks", []):
+        item = block.get("style") == "list_item"
+        ordered = item and block.get("ordered") is True
+        number = number + 1 if ordered else 0
+        if "line" not in block:
+            continue
+        if block["line"] != index + 1 or index >= len(lines):
+            return False
+        value = "".join(lines[index].split())
+        index += 1
+        if item and pos in markers:
+            prefix, rest = markers[pos]
+            valid = prefix == f"{number}." if ordered else prefix in {"•", "◦"}
+            if valid and value and rest == value:
+                pos += len(prefix)
+                matched += 1
+        if not old.startswith(value, pos):
+            return False
+        pos += len(value)
+    return matched > 0 and pos == len(old) and index == len(lines)
 
 
 def _marks(tag: str, attributes: dict) -> dict:
@@ -111,6 +151,9 @@ class ReadingParser(HTMLParser):
         self.chars = 0
         self.textures = []
         self.last_picture_line = 0
+        self.live_intro = ""
+        self.notice_count = 0
+        self.empty_image_tags = 0
 
     def _emit(self, block):
         if len(self.blocks) >= MAX_BLOCKS:
@@ -126,6 +169,8 @@ class ReadingParser(HTMLParser):
             )
             if len(widths) == 1 and 32 <= int(widths[0]) <= 2048:
                 hints["display_width"] = int(widths[0])
+            if pixels := tiny_inline_width(asset, style):
+                hints["icon_width"] = pixels
             # A square alone is insufficient. Require a nearby explicit scan
             # instruction and no intervening illustration.
             start = max(self.last_picture_line, len(self.lines) - 3)
@@ -256,11 +301,23 @@ class ReadingParser(HTMLParser):
         elif re.fullmatch("h[1-6]", tag):
             style = {"style": "heading", "level": int(tag[1])}
         self.media.handle_starttag(tag, attrs)
+        if any(asset["role"] == "live_notice" for asset in self.media.assets.values()):
+            self.notice_count += 1
+            # A rendered index may include the label of a leading reservation card.
+            # Do not invent a media slot, booking action or new copy for other pages.
+            if tag == "mp-common-videosnap" and not self.blocks and not self.chars:
+                fields = [
+                    a.get(k, "").strip() for k in ("data-nickname", "data-desc", "data-intro")
+                ]
+                if all(x and len(x) <= 256 and x.isprintable() for x in fields):
+                    self.live_intro = f"{fields[0]}，{fields[1]} 预约 {fields[2]}"
         if tag == "img" and not any(
             asset["role"] == "image" and asset.get("purpose") != "background"
             for asset in self.media.assets.values()
         ):
             self.counts["missing_source"] += 1
+            if len(attrs) == 1 and a.get("class", "").split() == ["rich_pages", "wxw-img"]:
+                self.empty_image_tags += 1
         self._attachments(a.get("alt", "").strip() if tag == "img" else "", tag, a.get("style", ""))
         if tag not in VOID:
             self.stack.append((tag, style, {**fmt, **_marks(tag, a)}, False))
@@ -281,12 +338,29 @@ class ReadingParser(HTMLParser):
                 del self.stack[index:]
                 return
 
-    def result(self) -> tuple[str, dict]:
+    def result(self, previous: str = "") -> tuple[str, dict]:
         """Return the canonical text and layout. Text is referenced by one-based line number."""
         self._flush()
+        rules = RULE_VERSION
+        if (
+            previous
+            and self.notice_count == 1
+            and self.live_intro
+            and self.lines
+            and "".join(previous.split())
+            == "".join((self.live_intro + "".join(self.lines)).split())
+        ):
+            self.lines.insert(0, self.live_intro)
+            for block in self.blocks:
+                if "line" in block:
+                    block["line"] += 1
+            self._emit({"line": 1, "style": "caption"})
+            self.blocks.insert(0, self.blocks.pop())
+            self.counts["notice_captions"] = 1
+            rules += ".live.1"
         return "\n".join(self.lines), {
             "schema": 1,
-            "rules": RULE_VERSION,
+            "rules": rules,
             "counts": {
                 **self.counts,
                 "paragraphs": len(self.lines),

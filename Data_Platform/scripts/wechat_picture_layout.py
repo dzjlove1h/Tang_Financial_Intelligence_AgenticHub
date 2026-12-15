@@ -2,6 +2,7 @@
 
 import re
 from collections import defaultdict
+from collections.abc import Callable
 from typing import NamedTuple
 from urllib.parse import parse_qs, urlsplit
 
@@ -9,6 +10,8 @@ from scripts.wechat_layout import MAX_BLOCKS, asset_reference
 from scripts.wechat_media import ArticleMedia
 from scripts.wechat_picture_list import Picture, picture_list
 from scripts.wechat_preview import PREVIEW_RULES
+
+FooterMatch = Callable[[str, list[str]], bool]
 
 
 class _Position(NamedTuple):
@@ -151,6 +154,125 @@ def _plan(account, lines, visible, pictures):
     return _ranked_feature(account, lines, gaps, pictures)
 
 
+def _essay(lines, gaps, pictures, footer_match):
+    """Require a single narrative gap and a known GIF after the same reading list."""
+    if len(pictures) != 2 or len(gaps) < 5 or not footer_match:
+        return None
+    photo, footer = pictures
+    (intro, _), (sources, _), (related, _), *entries = gaps
+    suffix = [s for s in lines[related:] if s]
+    titles = [i for i, s in enumerate(lines) if re.fullmatch(r"0[1-9]", s)]
+    if not (
+        all(size == 1 for _, size in gaps)
+        and titles
+        and titles[0] == intro + 1
+        and titles[-1] < sources
+        and all(int(lines[n]) == j for j, n in enumerate(titles, 1))
+        and lines[sources].lower() in {"reference：", "reference:"}
+        and lines[related] in {"也许你还想看：", "也许你还想看:"}
+        and 2 <= len(entries) <= 8
+        and [i for i, _ in entries] == list(range(related + 2, len(lines), 2))
+        and entries[-1][0] == len(lines) - 1
+        and _photo(photo)
+        and not _gif(photo)
+        and _gif(footer)
+        and footer_match(footer.url, suffix)
+    ):
+        return None
+    return (
+        [_Position(intro, "boundary"), _Position(len(lines), "template", "promotion")],
+        titles,
+        [],
+    )
+
+
+def _agenda(lines, gaps, pictures, footer_match):
+    """Map forum illustrations to marked takeaways, a registration poster and a proven footer."""
+    if len(pictures) < 5 or len(lines) < 10 or not footer_match:
+        return None
+    *slides, poster, footer = pictures
+    callout = lines[-5:-2]
+    if not (
+        lines[-1] == "END"
+        and callout[0] == "立即扫码报名"
+        and "议程" in callout[1]
+        and re.fullmatch("↓{2,5}", callout[2])
+        and lines.count(callout[0]) == 2
+        and lines[lines.index(callout[0]) : lines.index(callout[0]) + 3] == callout
+        and (len(lines) - 1, 1) in gaps
+        and all(_photo(p) and 0.45 <= p.height / p.width <= 0.75 for p in slides)
+        and len({p.url for p in pictures}) == len(pictures)
+        and poster.height > 3 * poster.width
+        and footer.height < footer.width
+    ):
+        return None
+    days, forums, slots = [], [], []
+    number = 0
+    for i, line in enumerate(lines):
+        if day := re.fullmatch(r"Day\s*([1-9])", line):
+            if int(day[1]) != len(days) + 1:
+                return None
+            days.append(i)
+            number = 0
+        if forum := re.fullmatch(r"分论坛\s*([1-9]\d?)", line):
+            number += 1
+            if not days or int(forum[1]) != number:
+                return None
+            forums.append(i)
+    if len(days) < 2 or not forums:
+        return None
+    for n, start in enumerate(forums):
+        stop = forums[n + 1] if n + 1 < len(forums) else len(lines) - 5
+        cues = [
+            i for i in range(start, stop) if lines[i] in {"不可错过的三点：", "不可错过的三点:"}
+        ]
+        if len(cues) != 1:
+            return None
+        cue = cues[0]
+        if [s for s in lines[cue:stop] if s.isdigit()] != ["1", "2", "3"]:
+            return None
+        if not lines[cue - 1]:
+            if (cue, 1) not in gaps:
+                return None
+            slots.append(_Position(cue, "section"))
+    if len(slots) != len(slides) or not footer_match(footer.url, ["END"]):
+        return None
+    slots.extend(
+        [_Position(len(lines) - 1, "template"), _Position(len(lines), "template", "promotion")]
+    )
+    return slots, forums, days
+
+
+def _section_breaks(lines, gaps, remaining):
+    """Two repeated frame pairs, one photograph per chapter break, then a labelled QR."""
+    if len(gaps) != 3 or [size for _, size in gaps] != [2, 2, 1] or len(remaining) != 10:
+        return None
+    (second, _), (third, _), (scan, _) = gaps
+    first, last, photo, repeat, end, illustration, top, qr, bottom, tail = remaining
+    chapters = [i for i, s in enumerate(lines) if re.fullmatch(r"0[1-9]", s)]
+    if not (
+        chapters[1:3] == [second, third]
+        and all(int(lines[n]) == j for j, n in enumerate(chapters, 1))
+        and chapters[-1] < scan
+        and first != last
+        and (first, last) == (repeat, end)
+        and all(not p.width for p in (first, last, top, bottom, tail))
+        and all(_photo(p) for p in (photo, illustration, qr))
+        and len({photo.url, illustration.url, qr.url}) == 3
+        and scan >= 3
+        and "微信号" in lines[scan - 3]
+        and "扫码关注" in lines[scan - 2]
+        and 0.98 <= qr.height / qr.width <= 1.02
+    ):
+        return None
+    slots = [
+        _Position(second, "boundary"),
+        _Position(third, "boundary"),
+        _Position(scan, "template", "qr"),
+    ]
+    return slots, chapters, []
+
+
 def _add_positions(plan, pictures, assets, layout, lines):
     positions, ranks, headings = plan
     extra = ArticleMedia()
@@ -192,7 +314,13 @@ def _add_positions(plan, pictures, assets, layout, lines):
 
 
 def complete_pictures(
-    scripts: list[str], article: dict, text: str, assets: list[dict], layout: dict
+    scripts: list[str],
+    article: dict,
+    text: str,
+    assets: list[dict],
+    layout: dict,
+    *,
+    footer_match: FooterMatch | None = None,
 ) -> None:
     """Supplement aligned preview blocks in place. Never guess a partial plan or append a gallery."""
     counts = layout["counts"]
@@ -219,15 +347,31 @@ def complete_pictures(
     remaining = pictures[len(observed) :]
     counts["unplaced_slots"] = sum(p.width > 0 for p in remaining)
     if (
-        not observed
-        or not remaining
-        or any(not p.width for p in remaining)
+        not remaining
         or not counts.get("retained_chars")
         or counts["missing_source"]
         or counts["video_slots"]
     ):
         return
     lines = [line.strip() for line in text.split("\n")]
-    plan = _plan(article["account"], lines, counts["preview_chars"], remaining)
+    visible = counts["preview_chars"]
+    gaps = _blank_runs(lines, visible)
+    rule = ""
+    if not observed and not vectors:
+        plan = _essay(lines, gaps, remaining, footer_match)
+        rule = "essay"
+    elif observed and all(not p.width for p in pictures[: len(observed)]):
+        plan = _section_breaks(lines, gaps, remaining)
+        remaining = [p for p in remaining if p.width]
+        rule = "sections"
+    elif observed and all(p.width for p in remaining):
+        plan = _plan(article["account"], lines, visible, remaining)
+        if not plan and len(observed) == 1 and pictures[0].height == pictures[0].width:
+            plan = _agenda(lines, gaps, remaining, footer_match)
+            rule = "agenda"
+    else:
+        return
     if plan:
         _add_positions(plan, remaining, assets, layout, lines)
+        if rule:
+            layout["rules"] += "." + rule + ".1"

@@ -100,7 +100,19 @@ def request_page(url: str, evidence: dict | None = None) -> str:
     if status != 200:
         raise ValueError(f"http_{status}")
     page = reply.get("page") or ""
-    validate_page(page)
+    try:
+        validate_page(page)
+    except ValueError as error:
+        if str(error) == "article_body_missing" and evidence is not None:
+            # Notice pages are not article snapshots. Retain a code, never the
+            # untrusted page, its links, query parameters or inline scripts.
+            if "该公众号已迁移" in page and "js_access_msg" in page:
+                evidence["notice"] = "account_moved"
+            elif "该内容已被发布者删除" in page or "该内容已被作者删除" in page:
+                evidence["notice"] = "publisher_deleted"
+            elif "此内容因违规无法查看" in page:
+                evidence["notice"] = "publisher_restricted"
+        raise
     return page
 
 

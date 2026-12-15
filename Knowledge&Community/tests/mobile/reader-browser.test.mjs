@@ -130,6 +130,7 @@ test("R2 the original layout keeps block order, formatting, tables, repeated pic
     image(1, { width: 1080, height: 1990 }),
     ...["公司", "产品", "金额", "期限", "状态", "备注"].map((text, index) => para(`p${4 + index}`, text, { style: "table_cell", table: 1, row: 1, column: index + 1, header: true })),
     ...["微光股份", "圆融1号", "4.08亿元", "24个月", "已逾期", "100%计提损失"].map((text, index) => para(`p${10 + index}`, text, { style: "table_cell", table: 1, row: 2, column: index + 1, header: false })),
+    para("p15b", "另起一段", { style: "table_cell", table: 1, row: 2, column: 6, marks: [{ start: 2, end: 4, bold: true }] }),
     para("p16", "第一点", { style: "list_item", ordered: true }), para("p17", "第二点", { style: "list_item", ordered: true }),
     para("p18", "被引用的一段话", { style: "quote" }),
     image(2, { width: 120, height: 40 }),
@@ -159,6 +160,9 @@ test("R2 the original layout keeps block order, formatting, tables, repeated pic
   assert.equal(await prose(page).locator(`.fig[data-media-id="${uuid(109)}"]`).count(), 0, "the cover is not repeated in the body");
   assert.equal(await prose(page).locator("table thead th").count(), 6);
   assert.equal(await prose(page).locator("table tbody td").count(), 6);
+  const note = prose(page).locator("table tbody td").last();
+  assert.deepEqual(await note.locator("[data-pid]").allTextContents(), ["100%计提损失", "另起一段"]);
+  assert.equal(await note.locator('[data-pid="p15b"] strong').innerText(), "一段");
   const table = await prose(page).locator(".table-wrap").evaluate((node) => ({ scroll: node.scrollWidth > node.clientWidth, doc: document.documentElement.scrollWidth <= innerWidth }));
   assert.deepEqual(table, { scroll: true, doc: true }, "a wide table scrolls inside its own area, the page does not");
   assert.deepEqual(await page.locator("#page-article .read-facts span").allInnerTexts(), ["2 分钟", "3 图"]);

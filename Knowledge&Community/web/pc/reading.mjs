@@ -87,6 +87,7 @@ export async function readingList(view, rerender, { member = false } = {}) {
 
 // ── 阅读器 ──
 function inline(block) {
+  if (block.paragraphs) return block.paragraphs.map(inline).join("<br>");
   return markSegments(block.text, block.marks).map((s) => {
     let html = esc(s.text);
     if (s.bold) html = `<b>${html}</b>`;

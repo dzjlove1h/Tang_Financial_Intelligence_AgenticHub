@@ -13,7 +13,8 @@ from app.db import database
 from scripts.persist_wechat_history import SHANGHAI, ArticleObject, register_objects, stage_history
 from scripts.wechat_articles import MEDIA_VERSION, article_id
 from scripts.wechat_identity import resolve
-from scripts.wechat_layout import asset_reference
+from scripts.wechat_layout import asset_reference, matches_rendered_list
+from scripts.wechat_media import downloadable
 from scripts.wechat_response import bound_link, public_link, unpack_response
 
 MAX_RAW = 20_000_000
@@ -71,11 +72,18 @@ def targets(
                 SELECT c.id,c.source_id,c.version,c.title,c.source_url,c.external_content_id,
                        src.account,src.external_account_id,c.published_at,c.body_text,
                        v.snapshot->>'published_precision' AS precision,
+                       v.snapshot->>'text_provenance' AS text_provenance,
+                       CASE WHEN v.snapshot->>'text_provenance'='attributed_reprint' THEN
+                           (SELECT bool_and(o.kind='image' AND o.status='reference'
+                                            AND o.object_key IS NULL AND o.sha256 IS NULL)
+                              FROM data.content_objects o
+                             WHERE (o.content_id,o.version)=(c.id,c.version) AND o.kind<>'raw')
+                       END AS unarchived_reprint,
                        v.snapshot->'wechat_media' AS assets,v.snapshot->'reading_layout' AS layout,
                        ARRAY(SELECT al.article_key FROM data.wechat_article_aliases al
                              WHERE (al.source_id,al.content_id)=(c.source_id,c.id)) AS aliases,
                        raw.id AS raw_id,raw.object_key,raw.sha256,raw.has_html,raw.status AS raw_status,
-                       coalesce(raw.issue,legacy.issue) AS issue,raw.repair_run_id,
+                       coalesce(raw.issue,legacy.issue) AS issue,raw.repair_run_id,raw.refresh_error,
                        {NEEDS_VERIFICATION} AS verification_pending
                 FROM src JOIN data.contents c ON c.source_id=src.id
                 JOIN data.content_versions v ON (v.content_id,v.version)=(c.id,c.version)
@@ -84,7 +92,10 @@ def targets(
                            o.status='ready' AND o.presentation->>'has_html'='true' AS has_html,
                            o.presentation#>>'{{processing,phase}}' AS phase,
                            o.presentation->>'repair_run_id' AS repair_run_id,
-                           coalesce(o.presentation#>>'{{processing,error}}',o.presentation->>'detail_error') AS issue
+                           o.presentation#>>'{{processing,refresh_error}}' AS refresh_error,
+                           coalesce(o.presentation#>>'{{processing,error}}',
+                                    o.presentation#>>'{{processing,refresh_error}}',
+                                    o.presentation->>'detail_error') AS issue
                     FROM data.content_objects o
                     WHERE (o.content_id,o.version)=(c.id,c.version) AND o.kind='raw'
                       AND o.status IN ('ready','pending','reference')
@@ -175,10 +186,8 @@ def article_input(row: dict) -> dict:
     )
 
 
-def saved_response(row: dict, url: str) -> tuple[str, dict]:
-    """Load governed HTML for precisely this version. Missing or corrupt data fails closed."""
-    if not row["has_html"]:
-        raise ValueError("no_saved_html")
+def _stored_document(row: dict) -> dict:
+    """Read and bind a retained raw object before using any of its observations."""
     reply = object_store.client().get_object(Bucket=object_store.BUCKET, Key=row["object_key"])
     with closing(reply["Body"]) as body:
         raw = body.read(MAX_RAW + 1)
@@ -188,6 +197,80 @@ def saved_response(row: dict, url: str) -> tuple[str, dict]:
         doc = json.loads(raw)
         if doc["article_id"] != row["external_content_id"] or doc["account"] != row["account"]:
             raise ValueError("article_identity_mismatch")
+        return doc
+    except (KeyError, TypeError, json.JSONDecodeError) as error:
+        raise ValueError("article_response_corrupt") from error
+
+
+def index_timestamp(row: dict) -> bool:
+    """Prove an unlabelled timestamp came from a retained index. Corrupt evidence raises ValueError."""
+    if (
+        not row.get("id")
+        or not row.get("published_at")
+        or row.get("precision") is not None
+        or row.get("layout")
+        or row.get("raw_status") != "ready"
+    ):
+        return False
+    if row.get("has_html"):
+        # Recovery HTML can be a second object on the same edition. Its new
+        # observation cannot be used as evidence for the legacy timestamp.
+        with database() as cur:
+            cur.execute(
+                """SELECT o.object_key,o.sha256 FROM data.contents c
+                   JOIN data.content_objects o ON (o.content_id,o.version)=(c.id,c.version)
+                   JOIN data.retention_policies p ON p.source_id=c.source_id AND p.kind='raw'
+                   WHERE c.id=%s AND c.version=%s AND c.source_id=%s AND c.platform='wechat'
+                     AND c.status='active' AND o.kind='raw' AND o.status='ready'
+                     AND o.object_key=c.raw_object_key AND p.storage_allowed
+                     AND (o.expires_at IS NULL OR o.expires_at>now())
+                     AND data.body_visible(c.source_id,c.id,c.version)""",
+                (row["id"], row["version"], row["source_id"]),
+            )
+            original = cur.fetchone()
+        if not original:
+            return False
+        row = {**row, **original}
+    observations = _stored_document(row).get("observations")
+    if (
+        not isinstance(observations, dict)
+        or not observations
+        or observations.keys() - {"rss", "feedly"}
+    ):
+        return False
+    matched = False
+    for obs in observations.values():
+        if not isinstance(obs, dict) or any(
+            field in obs
+            for field in (
+                "published_precision",
+                "web_response",
+                "collector_account_id",
+                "reading_layout",
+            )
+        ):
+            return False
+        if (
+            obs.get("account") != row["account"]
+            or obs.get("article_id") != row["external_content_id"]
+            or obs.get("title") != row["title"]
+            or not obs.get("index_url")
+        ):
+            return False
+        try:
+            bound_link(obs["article_url"], row["source_url"])
+            matched |= datetime.fromisoformat(obs["published_at"]) == row["published_at"]
+        except (KeyError, TypeError, ValueError):
+            return False
+    return matched
+
+
+def saved_response(row: dict, url: str) -> tuple[str, dict]:
+    """Load governed HTML for precisely this version. Missing or corrupt data fails closed."""
+    if not row["has_html"]:
+        raise ValueError("no_saved_html")
+    doc = _stored_document(row)
+    try:
         response = doc["observations"]["weixinmp"]["web_response"]
     except (KeyError, TypeError, json.JSONDecodeError) as error:
         raise ValueError("article_response_corrupt") from error
@@ -298,8 +381,74 @@ def _lock(cur, row: dict, response: dict | None = None) -> None:
                 raise ValueError("article_identity_mismatch")
 
 
-def guard_edition(row: dict, article: dict) -> None:
-    """Reject a destructive downgrade. Only whitespace changes or a verified extension may replace text."""
+def matches_footer(row: dict, url: str, lines: list[str]) -> bool:
+    """Look up the last illustration of a different, complete post by the same publisher.
+
+    Return False without an exact text suffix and media URL. Database errors propagate.
+    """
+    if not row.get("id") or not row.get("source_id") or not lines or not downloadable(url, "image"):
+        return False
+    with database() as cur:
+        cur.execute(
+            """SELECT v.snapshot->>'body_text' AS body
+               FROM data.contents c
+               JOIN data.content_versions v ON (v.content_id,v.version)=(c.id,c.version)
+               JOIN data.content_objects o ON (o.content_id,o.version)=(c.id,c.version)
+               JOIN data.retention_policies p ON p.source_id=c.source_id AND p.kind='image'
+               WHERE c.platform='wechat' AND c.status='active' AND c.source_id=%s AND c.id<>%s
+                 AND v.body_erased_at IS NULL AND data.body_visible(c.source_id,c.id,c.version)
+                 AND v.snapshot#>>'{reading_layout,schema}'='1'
+                 AND v.snapshot#>>'{reading_layout,coverage}' IS NULL
+                 AND o.kind='image' AND o.status='ready' AND o.source_url=%s
+                 AND p.storage_allowed AND o.sha256 IS NOT NULL AND o.object_key IS NOT NULL
+                 AND (o.expires_at IS NULL OR o.expires_at>now())
+                 AND o.presentation->>'role'='image' AND NOT (o.presentation ? 'file_missing')
+                 AND o.presentation->>'ref'=v.snapshot#>>'{reading_layout,blocks,-1,ref}'
+                 AND v.snapshot#>>'{reading_layout,blocks,-2,line}' IS NOT NULL
+               ORDER BY c.published_at DESC,c.id LIMIT 20""",
+            (row["source_id"], row["id"], url),
+        )
+        for candidate in cur.fetchall():
+            suffix = [s.strip() for s in (candidate["body"] or "").split("\n") if s.strip()]
+            if suffix[-len(lines) :] == lines:
+                return True
+    return False
+
+
+def _complete_reprint(row: dict, article: dict, old: str, new: str) -> bool:
+    """Upgrade only a complete embedded copy with no previously archived media."""
+    references = row.get("assets")
+    if (
+        row.get("text_provenance") != "attributed_reprint"
+        or not row.get("unarchived_reprint")
+        or not references
+        or row.get("layout")
+        or not article.get("web_response")
+        or article.get("detail_source") != "wechat_public_page"
+        or not old
+        or len(new) <= len(old)
+        or len(article["public_text"]) <= len(row["body_text"])
+        or any(a["role"] != "image" or downloadable(a["url"], "image") for a in references)
+    ):
+        return False
+    images = {
+        a["url"]
+        for a in article["assets"]
+        if a["role"] == "image" and downloadable(a["url"], "image")
+    }
+    start = new.find(old)
+    if len(images) < len(references) or start < 0 or new.find(old, start + 1) >= 0:
+        return False
+    boundaries = {0}
+    position = 0
+    for line in article["public_text"].split("\n"):
+        position += len("".join(line.split()))
+        boundaries.add(position)
+    return start in boundaries and start + len(old) in boundaries
+
+
+def guard_edition(row: dict, article: dict) -> str | None:
+    """Return any special text evidence. Raise ValueError on a destructive downgrade."""
     prior_layout = row.get("layout")
     if (
         prior_layout
@@ -309,30 +458,62 @@ def guard_edition(row: dict, article: dict) -> None:
         raise ValueError("article_layout_conflict")
     old = "".join((row["body_text"] or "").split())
     new = "".join(article["public_text"].split())
-    if (
+    basis = None
+    if _complete_reprint(row, article, old, new):
+        basis = "complete_reprint"
+    elif (
         old
         and old != new
         and (not new.startswith(old) or len(article["public_text"]) <= len(row["body_text"]))
     ):
-        raise ValueError("article_text_conflict")
+        layout = article["reading_layout"]
+        if prior_layout or layout.get("coverage") == "preview" or not article.get("web_response"):
+            raise ValueError("article_text_conflict")
+        if matches_rendered_list(row["body_text"], article["public_text"], layout):
+            basis = "rendered_list"
+        elif (
+            all(a["role"] == "cover" for a in row.get("assets") or [])
+            and len(new) > len(old)
+            and len(article["public_text"]) > len(row["body_text"])
+            and old == "".join(article.get("page_description", "").split())
+            and index_timestamp(row)
+        ):
+            basis = "index_description"
+        else:
+            raise ValueError("article_text_conflict")
     old_refs = {
         asset_reference(a)
         for a in row.get("assets") or []
         if a["role"] in {"image", "cover", "poster", "video", "player"}
     }
-    if not old_refs.issubset({asset_reference(a) for a in article["assets"]}):
+    if basis != "complete_reprint" and not old_refs.issubset(
+        {asset_reference(a) for a in article["assets"]}
+    ):
         raise ValueError("article_media_conflict")
     previous = [b["ref"] for b in (row.get("layout") or {}).get("blocks", []) if b.get("ref")]
     current = iter(b["ref"] for b in article["reading_layout"]["blocks"] if b.get("ref"))
     if any(ref not in current for ref in previous):
         raise ValueError("article_layout_conflict")
+    return basis
 
 
 def stage(row: dict, article: dict) -> tuple[dict, list[ArticleObject], int]:
     """Commit one edition plus object intents, with optimistic version and source checks."""
-    guard_edition(row, article)
+    basis = guard_edition(row, article)
     with database() as cur:
         _lock(cur, row, article.get("web_response"))
+        if basis == "complete_reprint":
+            cur.execute(
+                """SELECT kind,status,object_key,sha256 FROM data.content_objects
+                   WHERE (content_id,version)=(%s,%s) AND kind<>'raw' FOR UPDATE""",
+                (row["id"], row["version"]),
+            )
+            refs = cur.fetchall()
+            if len(refs) != len(row["assets"]) or any(
+                r["kind"] != "image" or r["status"] != "reference" or r["object_key"] or r["sha256"]
+                for r in refs
+            ):
+                raise ValueError("article_media_conflict")
         if not row["id"] and resolve(
             cur, row["source_id"], article, verified=True, reject_collision=True
         ):
@@ -415,6 +596,26 @@ def pending_jobs(jobs: list[ArticleObject], verify_files: bool) -> tuple[list[Ar
     return pending, missing
 
 
+def _receipt(row: dict, report: dict) -> dict:
+    # A failed attempt to enrich a readable edition is not a failure of
+    # its existing objects. Keep the error searchable and resumable without
+    # declaring healthy media broken. Never mask an earlier edition failure.
+    if (
+        report.get("error")
+        and report.get("source") == "http"
+        and report.get("phase") in {"read", "deferred", "identify", "capture", "parse", "validate"}
+        and not report.get("new_versions")
+        and not report.get("recovery_error")
+        and row.get("raw_status") == "ready"
+        and (row.get("body_text") or row.get("assets"))
+        and (not row.get("issue") or row.get("refresh_error"))
+    ):
+        current = dict(report)
+        current["refresh_error"] = current.pop("error")
+        return current
+    return report
+
+
 def record(row: dict, report: dict) -> None:
     """Record a bounded diagnostic on the raw intent and finish this repair, never a sync cursor."""
     if not row.get("id"):
@@ -456,6 +657,7 @@ def record(row: dict, report: dict) -> None:
                         || jsonb_build_object(
                             CASE WHEN %s AND (
                               o.presentation#>>'{processing,error}'='verification_required' OR
+                              o.presentation#>>'{processing,refresh_error}'='verification_required' OR
                               (o.presentation#>>'{processing,phase}'='verification'
                                AND o.presentation#>>'{processing,error}' IS NOT NULL))
                             THEN 'last_local_processing' ELSE 'processing' END,
@@ -465,5 +667,5 @@ def record(row: dict, report: dict) -> None:
                           AND r.status IN ('reference','pending','ready') AND (r.expires_at IS NULL OR r.expires_at>now())
                         ORDER BY (r.presentation->>'has_html'='true') DESC NULLS LAST,
                                  (r.object_key=c.raw_object_key) DESC NULLS LAST,r.created_at DESC LIMIT 1)""",
-            (Json(extra), local_replay, Json(report), row["id"], row["version"]),
+            (Json(extra), local_replay, Json(_receipt(row, report)), row["id"], row["version"]),
         )
