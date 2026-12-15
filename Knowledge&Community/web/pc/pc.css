@@ -414,6 +414,8 @@ a.btn, .btn { text-decoration: none; }
 .pf-icon b { width: 100%; height: 100%; border-radius: inherit; display: grid; place-items: center; background: var(--tone); color: #fff; font: 700 calc(var(--s) * .5)/1 var(--sans); letter-spacing: -.04em; white-space: nowrap; overflow: hidden; }
 .pf-icon.planned { filter: grayscale(1); opacity: .5; }
 .pf-icon .pf-dot { position: absolute; right: -3px; bottom: -3px; width: 9px; height: 9px; box-shadow: 0 0 0 2px var(--sunk); }
+/* 给方程式新闻标志右下方的横笔留出空间。 */
+.pf-icon img[src="/assets/platform-eqn.svg"] + .pf-dot { bottom: -6px; }
 .pf-icon .pf-dot.planned { display: none; }
 .nav.on .pf-icon .pf-dot { box-shadow: 0 0 0 2px var(--raised); }
 .with-pf { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
