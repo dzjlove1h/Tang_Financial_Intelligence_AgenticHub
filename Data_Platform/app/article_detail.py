@@ -16,7 +16,15 @@ from . import object_store
 from .auth import CurrentActor
 from .contents import VISIBILITY
 from .db import database
-from .reading import MEDIA_TYPES, Cover, MediaBlock, catalog, media_block, presentation
+from .reading import (
+    MEDIA_TYPES,
+    Cover,
+    MediaBlock,
+    catalog,
+    incomplete_articles,
+    media_block,
+    presentation,
+)
 from .reading_images import MAX_BYTES, thumbnail
 
 router = APIRouter(prefix="/v2/contents", tags=["article detail"])
@@ -88,6 +96,17 @@ def _blocks(body, layout, assets):
                 (asset.get("presentation") or {}).get("ref"): m
                 for asset, m in zip(assets, media, strict=True)
             }
+            for asset, block in zip(assets, media, strict=True):
+                poster_ref = (asset.get("presentation") or {}).get("poster_ref")
+                poster = refs.get(poster_ref) if poster_ref else None
+                if (
+                    block.type == "video"
+                    and poster
+                    and poster.role == "poster"
+                    and poster.type == "image"
+                    and poster.url
+                ):
+                    block.poster_media_id, block.poster_url = poster.media_id, poster.url
             ordered = []
             for pos, slot in enumerate(slots, 1):
                 if "line" in slot:
@@ -126,6 +145,7 @@ def article_detail(content_id: UUID, actor: CurrentActor, version: int | None) -
         if article is None:
             raise HTTPException(404, "Content not found")
         assets = catalog(cursor, [article])[(article["id"], article["version"])]
+        incomplete = bool(incomplete_articles(cursor, [article]))
     body = article["body_text"]
     layout, blocks = _blocks(body, article.pop("layout"), assets)
     return ArticleDetail(
@@ -133,7 +153,7 @@ def article_detail(content_id: UUID, actor: CurrentActor, version: int | None) -
         display_time=article["published_at"] or article["collected_at"].isoformat(),
         layout_source=layout,
         content_blocks=blocks,
-        **presentation(article["platform"], len(body), assets),
+        **presentation(article["platform"], len(body), assets, incomplete=incomplete),
     )
 
 

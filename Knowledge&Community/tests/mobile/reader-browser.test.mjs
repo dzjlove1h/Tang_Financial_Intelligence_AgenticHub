@@ -274,6 +274,33 @@ test("R5 media states: video reference, processing, unavailable and an expired p
   });
 });
 
+test("WeChat keeps the video poster in place and retries only the interrupted body picture", async (t) => {
+  let attempts = 0;
+  const player = { type: "video", role: "player", media_id: uuid(110), availability: "reference_only",
+    poster_media_id: uuid(103), poster_url: media(3), media_type: null, url: null };
+  const blocks = [
+    para("p1", "开头", { style: "heading", level: 5 }), image(1, { purpose: "background" }),
+    para("credit", "图片来源：署名"), player,
+    para("p2", "后文"), { ...player, media_id: uuid(111), poster_url: media(3, 2) },
+  ];
+  const { page, requests } = await open(t, {
+    v2: () => ({ json: detail({ cover: cover(9, { source: "share" }), content_blocks: blocks, content_status: "partial" }) }),
+    file: (path) => path === media(1) && ++attempts === 1 ? { status: 503 } : { status: 200, body: PNG },
+  });
+  await page.goto(`${base}/#/a/${ARTICLE}`);
+  await prose(page).locator(".fig.loaded img").waitFor();
+  const poster = prose(page).locator(".video-preview img");
+  await poster.scrollIntoViewIfNeeded();
+  await poster.evaluate((img) => img.decode());
+  assert.equal(await poster.getAttribute("src"), media(3));
+  assert.deepEqual(await shape(page), ["H6", "FIGURE.fig", "P.caption", "FIGURE.video-preview", "P", "DIV.media-note"]);
+  assert.equal(await prose(page).locator(".source-background img").count(), 1);
+  assert.equal(attempts, 2);
+  assert.equal(requests.filter((path) => path === `/v2/contents/${ARTICLE}`).length, 1);
+  assert.equal(requests.includes(media(3, 2)), false);
+  assert.equal(requests.includes(media(9)), false, "a share picture belongs in the feed");
+});
+
 test("R6 permission, missing content and missing versions are explained; only a deployment without v2 falls back to v1", async (t) => {
   await t.test("content not found or not visible", async (t) => {
     const { page, requests } = await open(t, { v2: () => ({ status: 404, json: { code: "not_found", detail: "Content not found" } }) });

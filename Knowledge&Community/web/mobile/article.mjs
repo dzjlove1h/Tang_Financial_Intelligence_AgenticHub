@@ -149,6 +149,8 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
     if (block.availability !== "ready" || !block.url) return pendingNote(item, block);
     const at = ctx.gallery.push({ url: block.url, width: block.width, height: block.height, alt: block.alt }) - 1;
     const figure = el("figure", "fig");
+    if (item.platform === "wechat" && block.purpose === "background") figure.classList.add("source-background");
+    let retryOnce = item.platform === "wechat";
     const draw = () => {
       const open = button("fig-btn", null, () => viewer(ctx.gallery, at), { "aria-label": `查看大图 ${at + 1}` });
       const image = el("img");
@@ -165,7 +167,14 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
       }
       if (block.mediaType === "image/gif") figure.classList.add("gif");
       image.addEventListener("load", () => figure.classList.add("loaded"), { once: true });
-      image.addEventListener("error", () => figure.replaceChildren(notice(item, { kind: "image", title: "图片加载失败", text: "可能是网络波动或资源已过期", retry: draw, compact: true })), { once: true });
+      image.addEventListener("error", () => {
+        if (retryOnce) {
+          retryOnce = false;
+          setTimeout(() => { if (image.isConnected) draw(); }, 800);
+          return;
+        }
+        figure.replaceChildren(notice(item, { kind: "image", title: "图片加载失败", text: "可能是网络波动或资源已过期", retry: draw, compact: true }));
+      }, { once: true });
       image.src = block.url;
       open.append(image);
       figure.replaceChildren(open);
@@ -179,12 +188,21 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
     if (block.availability !== "ready" || !block.url) {
       const card = pendingNote(item, block);
       if (hero) card.classList.add("hero");
+      if (block.poster) {
+        const image = el("img");
+        image.alt = "原文视频海报";
+        image.loading = "lazy";
+        image.addEventListener("error", () => image.remove(), { once: true });
+        image.src = block.poster;
+        return el("figure", "video-preview", image, card);
+      }
       return card;
     }
     const figure = el("figure", hero ? "vid hero" : "vid");
     const draw = () => {
       const video = el("video");
       Object.assign(video, { controls: true, playsInline: true, preload: "metadata", src: block.url });
+      if (block.poster) video.poster = block.poster;
       video.setAttribute("playsinline", "");
       if (block.width && block.height) { video.width = block.width; video.height = block.height; video.style.aspectRatio = `${block.width} / ${block.height}`; }
       video.setAttribute("aria-label", "原文视频");
@@ -240,7 +258,7 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
         if (entry.block.id) rule.dataset.pid = entry.block.id;
         prose.append(rule);
       }
-      else if (entry.kind === "heading") prose.append(rich(el(`h${Math.min(entry.block.level + 1, 4)}`), entry.block));
+      else if (entry.kind === "heading") prose.append(rich(el(`h${Math.min(entry.block.level + 1, 6)}`), entry.block));
       else if (entry.kind === "caption") prose.append(rich(el("p", "caption"), entry.block));
       else {
         // 抖音、X 等的标题常就是正文首段，非原文版式时避免重复展示。
@@ -255,7 +273,11 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
           }
           continue;
         }
-        prose.append(rich(el("p"), entry.block, value));
+        // 旧版正文有时用普通段落写明图源。只给图片后紧邻的短署名加图注样式。
+        const credit = item.platform === "wechat" && article.layout === "original"
+          && prose.lastElementChild?.classList.contains("fig") && raw.length <= 140
+          && /^(?:图片来源|图源|图片版权|摄影|供图|图注|Photo credit)\s*[：:]/i.test(raw);
+        prose.append(rich(el("p", credit ? "caption" : null), entry.block, value));
         sawText = true;
       }
     }

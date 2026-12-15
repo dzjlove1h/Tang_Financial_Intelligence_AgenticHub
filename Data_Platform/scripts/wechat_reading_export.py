@@ -1,32 +1,21 @@
-"""Attach a first-party WeChat page to a local collector export without opening a desktop."""
+"""Fetch an already known public article URL. No search, account session or desktop interaction."""
 
 import json
 import subprocess
 from importlib import import_module
-from urllib.parse import parse_qsl, urlencode, urlsplit
 
+from scripts.wechat_response import public_link, validate_page
 from scripts.weixinmp_adapter import MAX_BYTES
 
+# Reuse only the existing, redirect-disabled public HTTP transport.
 verify = import_module(
     "tools.WeixinMp-Python-Collector-Verify-Windows-x64.WeixinMp-Windows-x64.WeixinMpVerify"
 )
 
 
-def reading_export(payload: dict, *, classify_verification: bool = False) -> dict:
-    """Return a verified transport payload. The receiving adapter checks account and identity."""
-    url = payload.get("url")
-    if not isinstance(url, str):
-        raise ValueError("canonical_article_link_required")
-    canonical = verify.public_article_url(url)
-    if len(url) > 2083 or "\r" in url or "\n" in url:
-        raise ValueError("canonical_article_link_required")
-    if not canonical:
-        # Let observation() check the link. Some older local exports omit sn
-        # and can still safely retain their desktop text without fetching a page.
-        return {**payload, "readingError": "article_body_missing"}
-    checksum = dict(parse_qsl(urlsplit(url).query)).get("chksm", "")
-    if checksum and "?" in canonical and checksum.isalnum() and len(checksum) <= 256:
-        canonical += "&" + urlencode({"chksm": checksum})
+def request_page(url: str, evidence: dict | None = None) -> str:
+    """Fetch one public document. Reject redirects and invalid 200s with code-only ValueError."""
+    canonical = public_link(url)
     try:
         response = subprocess.run(
             [
@@ -45,20 +34,47 @@ def reading_export(payload: dict, *, classify_verification: bool = False) -> dic
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         reply = json.loads(response.stdout)
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return {**payload, "readingError": "request_failed"}
-    if reply["code"] != 200:
-        if classify_verification and 300 <= reply["code"] < 400:
-            path = (reply.get("target") or "").lower()
-            if "captcha" in path or "verify" in path:
-                return {**payload, "readingError": "verification_required"}
-        return {
-            **payload,
-            "readingError": "redirect" if 300 <= reply["code"] < 400 else "http_error",
-        }
-    page = reply.get("page", "")
-    if not page or 'id="js_content"' not in page:
+        status = int(reply["code"])
+    except (OSError, subprocess.SubprocessError, TypeError, ValueError, KeyError) as exc:
+        raise ValueError("request_failed") from exc
+    path = str(reply.get("target") or "").lower()
+    challenge = "captcha" in path or "verify" in path
+    if evidence is not None:
+        evidence["http_status"] = status
+        if 300 <= status < 400:
+            evidence["redirect"] = "verification" if challenge else "other"
+    if 300 <= status < 400:
+        raise ValueError("verification_required" if challenge else "redirect")
+    if status != 200:
+        raise ValueError(f"http_{status}")
+    page = reply.get("page") or ""
+    validate_page(page)
+    return page
+
+
+def reading_export(payload: dict, *, classify_verification: bool = False) -> dict:
+    """Preserve the existing worker envelope. Identity is checked before accepting the page."""
+    url = payload.get("url")
+    if not isinstance(url, str) or len(url) > 2083 or "\r" in url or "\n" in url:
+        raise ValueError("canonical_article_link_required")
+    if not url.startswith("https://"):
         return {**payload, "readingError": "article_body_missing"}
+    try:
+        page = request_page(url)
+    except ValueError as exc:
+        error = str(exc)
+        if error.startswith("http_"):
+            error = "http_error"
+        elif error == "verification_required" and not classify_verification:
+            error = "redirect"
+        elif error in {
+            "article_page_invalid",
+            "article_page_truncated",
+            "article_encoding_invalid",
+            "canonical_article_link_required",
+        }:
+            error = "article_body_missing"
+        return {**payload, "readingError": error}
     result = {**payload, "readingPage": page}
     if len(json.dumps(result, ensure_ascii=False).encode()) > MAX_BYTES:
         return {**payload, "readingError": "response_too_large"}

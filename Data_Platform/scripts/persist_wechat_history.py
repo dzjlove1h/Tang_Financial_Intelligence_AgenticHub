@@ -26,9 +26,11 @@ from app.reading_images import inspect_image
 from app.storage import audit
 from scripts.collector_timing import measure_stage
 from scripts.wechat_articles import checked_assets
+from scripts.wechat_cover import mark_repeated_cover
 from scripts.wechat_identity import resolve
 from scripts.wechat_layout import asset_reference
 from scripts.wechat_media import downloadable
+from scripts.wechat_response import RULE_VERSION
 
 BASIS = "Operator-requested local storage of followed WeChat public articles"
 OPERATOR = str(uuid5(NAMESPACE_URL, "tang-data-platform/local-wechat-archive"))
@@ -106,7 +108,11 @@ def _stage_article(cur, source, key, observations):
         retention_basis=BASIS,
     )
     cur.execute(
-        """SELECT c.version,c.status,v.body_erased_at,i.payload,v.snapshot->'wechat_media' AS media,
+        """SELECT c.id,c.version,c.status,v.body_erased_at,i.payload,v.snapshot->'wechat_media' AS media,
+                  EXISTS(SELECT 1 FROM data.content_objects o WHERE o.object_key=c.raw_object_key
+                      AND o.content_id=c.id AND o.version=c.version AND o.kind='raw'
+                      AND o.status='ready' AND (o.expires_at IS NULL OR o.expires_at>now())
+                      AND o.presentation->>'has_html'='true') AS has_html,
                   v.snapshot->>'reprint_url' AS reprint_url, v.snapshot->'reading_layout' AS reading_layout,
                   v.snapshot->>'published_precision' AS published_precision
                    FROM data.contents c JOIN data.content_versions v
@@ -117,6 +123,9 @@ def _stage_article(cur, source, key, observations):
     prior = cur.fetchone()
     if prior and (prior["body_erased_at"] or prior["status"] != "active"):
         raise ValueError("withdrawn_article")
+    if expected := source.get("expected"):
+        if not prior or (str(prior["id"]), prior["version"]) != expected:
+            raise ValueError("article_version_changed")
     if prior and not checked:
         normalized = prior["media"] or []
     if prior and "weixinmp" in observations:
@@ -208,32 +217,95 @@ def _stage_article(cur, source, key, observations):
         (source["id"], key),
     )
     content = cur.fetchone()
-    prefix = f"wechat/{source['id']}/{content['id']}/v{content['version']}"
+    if expected and str(content["id"]) != expected[0]:
+        raise ValueError("article_identity_mismatch")
     document = {"article_id": key, "account": source["display_name"], "observations": observations}
+    response = best.get("web_response")
+    # A raw capture is evidence, never part of the edition fingerprint. Ignore
+    # changes to unrelated page scripts and volatile page fields on replay.
+    reuse_raw = existing and prior.get("has_html")
     raw = json.dumps(document, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
-    raw_key = prefix + "/raw-" + hashlib.sha256(raw).hexdigest() + ".json"
+    raw_hint = {"role": "raw", "has_html": bool(response)}
+    if response:
+        raw_hint.update(
+            rules=RULE_VERSION, html_sha256=response["sha256"], html_bytes=response["size"]
+        )
+    elif best.get("detail_error"):
+        raw_hint["detail_error"] = best["detail_error"]
+    jobs = register_objects(
+        cur,
+        source["id"],
+        content,
+        normalized,
+        metadata.get("reading_layout"),
+        raw=None if reuse_raw else raw,
+        raw_url=best["article_url"],
+        raw_hint=raw_hint,
+    )
+    return jobs, not existing
+
+
+def media_target(prefix: str, asset: dict) -> tuple[str, str | None]:
+    """Derive the edition's catalog ID and optional storage key from a validated manifest item."""
+    role, kind, url = asset["role"], asset["kind"], asset["url"]
+    key = None
+    if role in {"cover", "image", "poster", "video"} and downloadable(url, kind):
+        key = media_key(prefix, role, kind, url)
+    identity = key or f"{prefix}/{role}/{url}/{asset['marker']}"
+    return str(uuid5(NAMESPACE_URL, identity)), key
+
+
+def register_objects(
+    cur,
+    source_id: str,
+    content: dict,
+    assets: list[dict],
+    layout: dict | None,
+    *,
+    raw: bytes | None = None,
+    raw_url: str | None = None,
+    raw_hint: dict | None = None,
+) -> list[ArticleObject]:
+    """Register deterministic version-scoped intents. Existing and retired rows stay intact."""
+    prefix = f"wechat/{source_id}/{content['id']}/v{content['version']}"
+    objects = assets
+    if raw is not None:
+        raw_key = prefix + "/raw-" + hashlib.sha256(raw).hexdigest() + ".json"
+        raw_hint = raw_hint or {"role": "raw"}
+        objects = [{"role": "raw", "url": raw_url, "kind": "raw"}, *assets]
     jobs = []
     positions = {}
-    for index, block in enumerate(metadata.get("reading_layout", {}).get("blocks", [])):
+    for index, block in enumerate((layout or {}).get("blocks", [])):
         if block.get("ref"):
             positions.setdefault(block["ref"], index)
-    for asset in [{"role": "raw", "url": best["article_url"], "kind": "raw"}, *normalized]:
+    for asset in objects:
         role, url = asset["role"], asset["url"]
         kind = asset["kind"] if role != "live_notice" else "video"
-        upload = role == "raw" or (
-            role in {"cover", "image", "poster", "video"} and downloadable(url, kind)
-        )
-        object_key = (
-            raw_key if role == "raw" else media_key(prefix, role, kind, url) if upload else None
-        )
-        oid = str(uuid5(NAMESPACE_URL, object_key or f"{prefix}/{role}/{url}/{asset['marker']}"))
+        if role == "raw":
+            if raw is None:
+                raise ValueError("raw_snapshot_missing")
+            # Retrying after a failed PUT can change the capture time. Keep one
+            # intent per edition. Only an unfilled reference may change key.
+            object_key = raw_key
+            identity = (
+                prefix + "/verified-response"
+                if raw_hint.get("has_html") and not raw_hint.get("recovery")
+                else raw_key
+            )
+            oid = str(uuid5(NAMESPACE_URL, identity))
+        else:
+            oid, object_key = media_target(prefix, asset)
+        display = raw_hint if role == "raw" else media_presentation(asset, positions)
         cur.execute(
             """INSERT INTO data.content_objects(id,content_id,version,kind,source_url,object_key,status,expires_at,presentation)
                        SELECT %s,%s,%s,%s,%s,%s,'reference',now()+make_interval(days=>p.retention_days),%s
                        FROM (SELECT 1) one LEFT JOIN data.retention_policies p ON p.source_id=%s AND p.kind=%s
-                       ON CONFLICT(id) DO UPDATE SET object_key=excluded.object_key
-                       WHERE content_objects.status='reference' AND content_objects.object_key IS NULL
-                         AND excluded.object_key IS NOT NULL""",
+                       ON CONFLICT(id) DO UPDATE SET object_key=excluded.object_key,
+                         presentation=coalesce(content_objects.presentation,'{}'::jsonb) || excluded.presentation
+                       WHERE content_objects.status='reference' AND excluded.object_key IS NOT NULL
+                         AND (content_objects.object_key IS NULL OR (excluded.kind='raw'
+                           AND excluded.presentation->>'has_html'='true'
+                           AND content_objects.object_key<>excluded.object_key))""",
             (
                 oid,
                 content["id"],
@@ -241,24 +313,30 @@ def _stage_article(cur, source, key, observations):
                 kind,
                 url or None,
                 object_key,
-                Json(
-                    {
-                        "role": role,
-                        "ref": asset_reference(asset),
-                        "position": positions.get(asset_reference(asset)),
-                    }
-                )
-                if role != "raw"
-                else None,
-                source["id"],
+                Json(display),
+                source_id,
                 kind,
             ),
         )
-        if upload:
+        if object_key:
             jobs.append(
                 ArticleObject(oid, object_key, prefix, asset, raw if role == "raw" else None)
             )
-    return jobs, not existing
+    return jobs
+
+
+def media_presentation(asset: dict, positions: dict[str, int]) -> dict:
+    """Store only non-executable display hints alongside the stable version-bound reference."""
+    ref = asset_reference(asset)
+    display = {"role": asset["role"], "ref": ref, "position": positions.get(ref)}
+    for field in ("cover_source", "purpose", "source_width", "source_ratio", "format_hint"):
+        if field in asset:
+            display[field] = asset[field]
+    if asset.get("poster"):
+        display["poster_ref"] = asset_reference(
+            {"role": "poster", "url": asset["poster"], "marker": ""}
+        )
+    return display
 
 
 def _transfer(job, folder):
@@ -269,9 +347,9 @@ def _transfer(job, folder):
         cur.execute(
             """UPDATE data.content_objects o SET status='pending',object_key=%s,created_at=clock_timestamp()
                FROM data.contents c JOIN data.retention_policies p ON p.source_id=c.source_id
-               WHERE o.id=%s AND o.content_id=c.id AND p.kind=o.kind AND p.storage_allowed
+               WHERE o.id=%s AND o.object_key=%s AND o.content_id=c.id AND p.kind=o.kind AND p.storage_allowed
                AND c.status='active' AND o.status='reference' AND (o.expires_at IS NULL OR o.expires_at>now())""",
-            (key, oid),
+            (key, oid, key),
         )
     with database() as cur:
         cur.execute("SELECT pg_advisory_xact_lock_shared(731019)")
@@ -279,11 +357,11 @@ def _transfer(job, folder):
             """SELECT o.status,o.sha256,c.source_id,p.basis FROM data.content_objects o
                        JOIN data.contents c ON c.id=o.content_id JOIN data.content_versions v ON v.content_id=c.id AND v.version=o.version
                        JOIN data.retention_policies p ON p.source_id=c.source_id AND p.kind=o.kind
-                       WHERE o.id=%s AND c.status='active' AND p.storage_allowed AND o.status IN ('reference','pending','ready')
+                       WHERE o.id=%s AND o.object_key=%s AND c.status='active' AND p.storage_allowed AND o.status IN ('reference','pending','ready')
                        AND (o.expires_at IS NULL OR o.expires_at>now()) AND
                        (o.kind<>'raw' OR (v.body_erased_at IS NULL AND data.body_visible(c.source_id,c.id,o.version)))
                        FOR UPDATE OF o FOR SHARE OF p,v""",
-            (oid,),
+            (oid, key),
         )
         row = cur.fetchone()
         if not row:
@@ -291,25 +369,43 @@ def _transfer(job, folder):
         if row["status"] == "ready":
             try:
                 head = store.head_object(Bucket=object_store.BUCKET, Key=key)
-                if head["Metadata"].get("sha256") == row["sha256"]:
+                if head["ContentLength"] and head["Metadata"].get("sha256") == row["sha256"]:
+                    cur.execute(
+                        """UPDATE data.content_objects SET presentation=presentation-'file_missing'-'archive_error'
+                                   WHERE id=%s AND presentation ? 'file_missing'""",
+                        (oid,),
+                    )
                     return
+                raise ValueError("archived_media_digest_changed")
             except ClientError as exc:
                 if exc.response["ResponseMetadata"]["HTTPStatusCode"] != 404:
                     raise
         if raw is not None:
             digest = hashlib.sha256(raw).hexdigest()
             mime = "application/json"
-            store.put_object(
-                Bucket=object_store.BUCKET,
-                Key=key,
-                Body=raw,
-                ContentType=mime,
-                Metadata={"sha256": digest},
-            )
+            if not key.endswith(f"/raw-{digest}.json") or (
+                row["status"] == "ready" and row["sha256"] != digest
+            ):
+                raise ValueError("snapshot_checksum_mismatch")
+            if not asset.get("resume_upload"):
+                store.put_object(
+                    Bucket=object_store.BUCKET,
+                    Key=key,
+                    Body=raw,
+                    ContentType=mime,
+                    Metadata={"sha256": digest},
+                )
             if object_hash(store, key, object_store.BUCKET) != digest:
                 raise ValueError("snapshot_checksum_mismatch")
         else:
-            result = archive_asset(folder, asset, prefix, object_store.BUCKET, downloadable)
+            result = archive_asset(
+                folder,
+                asset,
+                prefix,
+                object_store.BUCKET,
+                downloadable,
+                expected_sha256=row["sha256"] if row["status"] == "ready" else None,
+            )
             if result["status"] != "ready":
                 raise ValueError(result.get("reason", result["status"]))
             digest = result["sha256"]
@@ -322,29 +418,42 @@ def _transfer(job, folder):
                 geometry = inspect_image(content.read())
         cur.execute(
             """UPDATE data.content_objects SET object_key=%s,status='ready',sha256=%s,media_type=%s,
-                   presentation=CASE WHEN kind='image' THEN coalesce(presentation,'{}'::jsonb) || %s::jsonb
-                                     ELSE presentation END WHERE id=%s""",
+                   presentation=(coalesce(presentation,'{}'::jsonb) - 'archive_error' - 'file_missing') || %s::jsonb WHERE id=%s""",
             (key, digest, mime, Json(geometry), oid),
         )
         if raw is not None:
             cur.execute(
                 """UPDATE data.contents c SET raw_object_key=%s FROM data.content_objects o
-                           WHERE o.id=%s AND c.id=o.content_id AND c.version=o.version""",
+                           WHERE o.id=%s AND c.id=o.content_id AND c.version=o.version
+                             AND NOT coalesce(o.presentation ? 'recovery',false)""",
                 (key, oid),
             )
         audit(cur, row["source_id"], oid, None, "stored", row["basis"])
 
 
-def _retain_failed_reference(oid, key):
+def _retain_failed_reference(oid, key, code):
     # Keep a pending object recoverable once bytes exist, and a failed CDN link retryable otherwise.
+    with database() as cur:
+        cur.execute(
+            """UPDATE data.content_objects SET presentation=coalesce(presentation,'{}'::jsonb)
+                   || jsonb_build_object('archive_error',%s::text)
+               WHERE id=%s AND object_key=%s AND status IN ('reference','pending')""",
+            (code, oid, key),
+        )
     try:
         object_store.client().head_object(Bucket=object_store.BUCKET, Key=key)
     except ClientError as error:
         if error.response["ResponseMetadata"]["HTTPStatusCode"] == 404:
             with database() as cur:
                 cur.execute(
-                    "UPDATE data.content_objects SET status='reference' WHERE id=%s AND status='pending'",
-                    (oid,),
+                    """UPDATE data.content_objects SET presentation=coalesce(presentation,'{}'::jsonb)
+                                || jsonb_build_object('file_missing',true,'archive_error',%s::text)
+                               WHERE id=%s AND status='ready' AND object_key=%s""",
+                    (code, oid, key),
+                )
+                cur.execute(
+                    "UPDATE data.content_objects SET status='reference' WHERE id=%s AND object_key=%s AND status='pending'",
+                    (oid, key),
                 )
 
 
@@ -399,9 +508,12 @@ def stage_history(
     reading_repair: bool,
     *,
     defer_success: bool = False,
+    expected: tuple[str, int] | None = None,
 ) -> tuple[dict, list[ArticleObject], int]:
     """Write the observations in the caller's transaction. Leave object transfer to the caller."""
     source = _source(cur, account, source_id)
+    if expected:
+        source["expected"] = expected
     if reading_repair:
         cur.execute("SET LOCAL dp.reading_repair='on'")
     cur.execute(
@@ -411,8 +523,15 @@ def stage_history(
     policy = cur.fetchone()
     if not policy or not policy["storage_allowed"]:
         raise ValueError("WeChat body storage needs an enabled source policy")
+    normalized = {
+        k: {
+            name: {field: value for field, value in obs.items() if field != "web_response"}
+            for name, obs in observations.items()
+        }
+        for k, observations in entries.items()
+    }
     operation = str(
-        uuid5(NAMESPACE_URL, "wechat-sync/" + str(source["id"]) + "/" + checksum(entries))
+        uuid5(NAMESPACE_URL, "wechat-sync/" + str(source["id"]) + "/" + checksum(normalized))
     )
     cur.execute(
         """INSERT INTO data.collection_runs(config_id,operation_id,mode) VALUES(%s,%s,'incremental')
@@ -480,7 +599,12 @@ def missing_objects(cur, jobs: list[ArticleObject], ready: Counter) -> list[Arti
 
 
 def archive_objects(
-    jobs: list[ArticleObject], ready: Counter, references_only: bool = False
+    jobs: list[ArticleObject],
+    ready: Counter,
+    references_only: bool = False,
+    *,
+    workers: int = 12,
+    compare_cover: bool = True,
 ) -> list[dict]:
     """Transfer only the supplied objects and report individual failures."""
     with measure_stage("archive"):
@@ -489,7 +613,7 @@ def archive_objects(
     with (
         measure_stage("archive"),
         TemporaryDirectory() as tmp,
-        ThreadPoolExecutor(max_workers=12) as pool,
+        ThreadPoolExecutor(max_workers=workers) as pool,
     ):
         tasks = [
             (job, pool.submit(_transfer, job, Path(tmp)))
@@ -508,16 +632,45 @@ def archive_objects(
                 ClientError,
                 BotoCoreError,
             ) as exc:
+                code = type(exc).__name__
+                if isinstance(getattr(exc, "code", None), int):
+                    code = f"http_{exc.code}"
+                elif isinstance(exc, ValueError) and str(exc) in {
+                    "storage_not_enabled_or_withdrawn",
+                    "snapshot_checksum_mismatch",
+                    "archived_media_digest_changed",
+                    "Unsupported media signature",
+                    "Incomplete media body",
+                    "Incomplete media response",
+                    "Media kind mismatch",
+                    "Unexpected media redirect",
+                }:
+                    code = str(exc).replace(" ", "_").lower()
                 try:
-                    _retain_failed_reference(job.object_id, job.key)
-                except (OSError, BotoCoreError, psycopg2.Error):
+                    _retain_failed_reference(job.object_id, job.key, code)
+                except (OSError, BotoCoreError, ClientError, psycopg2.Error):
                     pass  # Preserve the original transfer error; a committed pending row remains discoverable.
                 failures.append(
                     {
                         "object_id": job.object_id,
                         "key": job.key,
                         "role": job.asset["role"],
-                        "error": str(exc)[:200],
+                        "error": code,
                     }
                 )
+    if (
+        compare_cover
+        and not failures
+        and not references_only
+        and any(job.asset["role"] in {"cover", "image"} for job in jobs)
+    ):
+        with database() as cur:
+            cur.execute(
+                """SELECT DISTINCT content_id,version FROM data.content_objects
+                           WHERE id=ANY(%s::uuid[]) AND kind='image' AND status='ready'""",
+                ([job.object_id for job in jobs],),
+            )
+            editions = cur.fetchall()
+        for edition in editions:
+            mark_repeated_cover(edition["content_id"], edition["version"])
     return failures

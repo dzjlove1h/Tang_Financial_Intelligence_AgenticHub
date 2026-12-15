@@ -8,7 +8,7 @@ const PLACEHOLDER = "http://reader.invalid";
 
 export const STYLES = new Set(["body", "heading", "quote", "caption", "list_item", "table_cell", "divider"]);
 export const AVAILABILITY = new Set(["ready", "reference_only", "pending", "unavailable"]);
-export const COVER_SOURCES = new Set(["original", "video_poster", "gallery", "inline", "archive"]);
+export const COVER_SOURCES = new Set(["original", "share", "video_poster", "gallery", "inline", "archive"]);
 export const LAYOUTS = new Set(["original", "grouped", "text", "empty"]);
 export const CONTENT_STATUS = new Set(["ready", "partial", "unavailable", "missing"]);
 
@@ -43,10 +43,14 @@ export function mediaOf(raw, owner) {
   const mediaId = text(raw.media_id);
   const url = raw.availability === "ready" ? mediaUrl(raw.url, { ...owner, mediaId }) : null;
   const thumb = url && raw.type === "image" ? mediaUrl(raw.thumbnail_url, { ...owner, mediaId, thumbnail: true }) : null;
+  const posterId = text(raw.poster_media_id);
+  const poster = raw.type === "video" && posterId ? mediaUrl(raw.poster_url, { ...owner, mediaId: posterId }) : null;
   // 声称 ready 却没有合规地址的，按不可用处理，不加载外链。
   const availability = url ? "ready" : raw.availability !== "ready" && AVAILABILITY.has(raw.availability) ? raw.availability : "unavailable";
   return {
     type: raw.type, role: text(raw.role), mediaId, availability, url, thumb,
+    ...(poster ? { poster } : {}),
+    ...(["background", "decoration", "qr", "promotion"].includes(raw.purpose) ? { purpose: raw.purpose } : {}),
     mediaType: text(raw.media_type), width: positive(raw.width), height: positive(raw.height), alt: text(raw.alt).trim(),
   };
 }
@@ -67,7 +71,7 @@ function marksOf(raw) {
 export function paragraphOf(raw) {
   let style = STYLES.has(raw.style) ? raw.style : "body";
   const block = { type: "paragraph", id: text(raw.id), style, text: text(raw.text), marks: marksOf(raw.marks) };
-  if (style === "heading") block.level = Math.min(positive(raw.level) ?? 1, 4);
+  if (style === "heading") block.level = Math.min(positive(raw.level) ?? 1, 6);
   if (style === "list_item") block.ordered = raw.ordered === true;
   if (style === "table_cell") {
     const [table, row, column] = [positive(raw.table), positive(raw.row), positive(raw.column)];
@@ -178,4 +182,4 @@ export function mediaFacts(item) {
   return facts;
 }
 
-export const coverLabel = { original: "原封面", video_poster: "视频海报", gallery: "图集", inline: "配图", archive: "配图" };
+export const coverLabel = { original: "原封面", share: "分享封面", video_poster: "视频海报", gallery: "图集", inline: "配图", archive: "配图" };

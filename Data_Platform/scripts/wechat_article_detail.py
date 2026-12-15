@@ -1,7 +1,7 @@
 """Read public WeChat article links and extract their body and attachments."""
 
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from html import unescape
 from html.parser import HTMLParser
 from urllib.error import HTTPError
@@ -9,8 +9,9 @@ from urllib.parse import parse_qsl, urlsplit
 from xml.sax.saxutils import escape
 
 from scripts.wechat_articles import article_id
-from scripts.wechat_layout import reading_layout
-from scripts.wechat_media import article_media
+from scripts.wechat_layout import ReadingParser
+from scripts.wechat_media import ArticleMedia, public_url, video_metadata
+from scripts.wechat_response import pack_response, public_link, validate_page
 from scripts.x_public_io import PublicIndex
 
 ORIGIN = "https://mp.weixin.qq.com"
@@ -31,7 +32,12 @@ class PublicArticle(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         props = dict(attrs)
-        if not self.complete and tag == "div" and props.get("id") == "js_content":
+        if (
+            not self.depth
+            and not self.complete
+            and tag == "div"
+            and props.get("id") == "js_content"
+        ):
             self.depth = 1
         elif self.depth:
             self.depth += tag == "div"
@@ -40,7 +46,7 @@ class PublicArticle(HTMLParser):
             self.publisher = ""
             self.publisher_tag = tag
         elif tag == "meta":
-            if props.get("property") == "og:image":
+            if (props.get("property") or props.get("name")) == "og:image":
                 self.cover = props.get("content") or ""
             if props.get("property") == "og:article:author" and not self.publisher:
                 self.publisher = props.get("content") or ""
@@ -80,9 +86,21 @@ def _parts(
         account.split()
     ):
         raise ValueError("article_publisher_mismatch")
-    body = "".join(page.body)
-    assets = article_media(body, "", [("cover", page.cover)])
-    text, layout = reading_layout(body)
+    parser = ReadingParser(video_metadata(html))
+    parser.feed("".join(page.body))
+    parser.close()
+    text, layout = parser.result()
+    # Only the scoped body drives placements. Independent page metadata may supply
+    # an authentic cover even when there is no img element anywhere in the article.
+    covers = ArticleMedia()
+    original = public_url(_variable(html, "msg_cdn_url"))
+    share = public_url(page.cover)
+    if original:
+        covers.add("cover", original, cover_source="original")
+    if share and share != original:
+        covers.add("cover", share, cover_source="share")
+    assets = [*parser.assets.values(), *covers.assets.values()]
+    layout["counts"].update(original_cover=bool(original), share_cover=bool(share))
     if not text and not assets:
         raise ValueError("article_body_missing")
     if len(text) > 2_000_000:
@@ -91,25 +109,53 @@ def _parts(
 
 
 def _variable(page: str, key: str) -> str:
-    match = re.search(r"^\s*var " + key + r'\s*=\s*"([^"]*)";', page, re.M)
-    return unescape(match[1]).strip() if match else ""
+    match = re.search(
+        r"""^[ \t]*var\s+""" + re.escape(key) + r"""\s*=\s*(['"])([^\r\n]*?)\1\s*(?:;|\|\|)""",
+        page,
+        re.M,
+    )
+    return unescape(match[2].replace(r"\x26", "&").replace(r"\/", "/")).strip() if match else ""
 
 
 def _identity(url: str) -> tuple:
     return article_id(url), dict(parse_qsl(urlsplit(url).query)).get("sn")
 
 
-def verified_detail(article: dict, page: str) -> dict:
-    """Accept a first-party export only if the article, title and publisher agree."""
-    if not isinstance(page, str) or not page or len(page.encode()) > 8_000_000:
-        raise ValueError("article_page_invalid")
+def _matches(page: str, url: str, canonical: str) -> bool:
+    if _identity(url) == _identity(canonical):
+        return True
+    # WeChat often publishes a short msg_link even for a request made with
+    # a signed long URL. Require all four independent public fields to agree.
+    if not urlsplit(canonical).path.startswith("/s/") or urlsplit(url).path != "/s":
+        return False
+    query = dict(parse_qsl(urlsplit(url).query))
+    return all(
+        query.get(name) == _variable(page, name.lstrip("_"))
+        for name in ("__biz", "mid", "idx", "sn")
+    )
+
+
+def page_title(page: str) -> str:
+    """Return the heading as text, or an empty string for an unidentified page."""
     match = re.search(
         r'<h[1-6]\b[^>]*\bid=["\']activity-name["\'][^>]*>(.*?)</h[1-6]>', page, re.S | re.I
     )
-    title = unescape(re.sub(r"<[^>]*>", "", match[1])).strip() if match else ""
+    return unescape(re.sub(r"<[^>]*>", "", match[1])).strip() if match else ""
+
+
+def identify_page(article: dict, page: str) -> dict:
+    """Verify the signed article identity before archiving. Raise ValueError on disagreement."""
+    validate_page(page, complete=False)
+    title = page_title(page)
     if not title or "".join(title.split()) != "".join(article["title"].split()):
         raise ValueError("article_title_mismatch")
-    if _identity(_variable(page, "msg_link")) != _identity(article["article_url"]):
+    validate_page(page)
+    url = public_link(article["article_url"])
+    try:
+        canonical = public_link(_variable(page, "msg_link"))
+    except ValueError as exc:
+        raise ValueError("article_identity_mismatch") from exc
+    if not _matches(page, url, canonical) or article_id(url) != article["article_id"]:
         raise ValueError("article_identity_mismatch")
     account_id = _variable(page, "user_name")
     if not account_id or (
@@ -126,20 +172,45 @@ def verified_detail(article: dict, page: str) -> dict:
             != int(stamp) // 60
         ):
             raise ValueError("article_publication_mismatch")
+    if article.get("published_at") and article.get("published_precision") == "day":
+        china = timezone(timedelta(hours=8))
+        if (
+            datetime.fromisoformat(article["published_at"]).astimezone(china).date()
+            != published.astimezone(china).date()
+        ):
+            raise ValueError("article_publication_mismatch")
+    return {
+        **article,
+        "collector_account_id": account_id,
+        "published_at": published.isoformat(),
+        "published_precision": "minute",
+    }
+
+
+def structure_page(article: dict, page: str, response: dict) -> dict:
+    """Parse an identified first-party document. Invalid or unresolved bodies raise ValueError."""
     text, assets, layout = _parts(page, article["account"], require_publisher=True)
+    if layout["counts"]["missing_source"] and not layout["counts"]["image_slots"]:
+        raise ValueError("article_media_unresolved")
     if not text and not any(a["role"] in {"image", "video", "player"} for a in assets):
         raise ValueError("article_body_missing")
     return {
         **article,
         "public_text": text,
         "assets": assets,
-        "collector_account_id": account_id,
-        "published_at": published.isoformat(),
-        "published_precision": "minute",
         "reading_layout": layout,
         "detail_source": "wechat_public_page",
         "media_status": "extracted",
+        "web_response": response,
     }
+
+
+def verified_detail(article: dict, page: str, *, source: str = "http") -> dict:
+    """Validate, capture and structure a public page. Raise ValueError on disagreement."""
+    identified = identify_page(article, page)
+    return structure_page(
+        identified, page, pack_response(page, article["article_url"], source=source)
+    )
 
 
 def fetch_detail(article: dict) -> dict:
@@ -149,7 +220,12 @@ def fetch_detail(article: dict) -> dict:
         raise ValueError("canonical_article_link_required")
     try:
         # Only fetch the canonical link. PublicIndex applies site rules and bounds reads.
-        text, assets, layout = _parts(INDEX.fetch(url), article["account"])
+        page = INDEX.fetch(url)
+        if re.search(r"<html\b", page, re.I) or page_title(page):
+            return verified_detail(article, page)
+        # Legacy fragments have no signature, so never treat them as replayable pages.
+        validate_page(page)
+        text, assets, layout = _parts(page, article["account"])
     except (OSError, ValueError) as error:
         reason = f"http_{error.code}" if isinstance(error, HTTPError) else str(error)
         return {

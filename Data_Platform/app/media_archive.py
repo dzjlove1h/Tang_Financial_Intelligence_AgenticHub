@@ -86,6 +86,8 @@ def archive_asset(
     bucket: str,
     validate: Callable[[str, str], bool],
     store_error: str | None = None,
+    *,
+    expected_sha256: str | None = None,
 ) -> dict:
     """Return the file receipt; invalid media raises ValueError and transfer errors may propagate."""
     kind, url, role = job["kind"], job["url"], job["role"]
@@ -112,6 +114,8 @@ def archive_asset(
     except BotoCoreError as e:
         store_error = str(e)
     checksum = remote["Metadata"].get("sha256") if remote else None
+    if expected_sha256 and remote and checksum != expected_sha256:
+        raise ValueError("archived_media_digest_changed")
     receipt = path.with_suffix(path.suffix + ".sha256")
     if not path.is_file() and checksum and not store_error:
         try:
@@ -150,6 +154,10 @@ def archive_asset(
         finally:
             if scratch is not None:
                 scratch.unlink(missing_ok=True)
+    if expected_sha256 and local_hash != expected_sha256:
+        # A disappeared file may be restored from its original CDN only if every
+        # byte matches. A replacement at the same URL must not rewrite an edition.
+        raise ValueError("archived_media_digest_changed")
     record = {"file": "files/" + key, "bytes": path.stat().st_size, "sha256": local_hash}
     if store_error:
         return {**record, "status": "local_only", "reason": store_error}

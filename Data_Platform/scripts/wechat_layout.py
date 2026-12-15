@@ -7,6 +7,7 @@ from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
 from scripts.wechat_media import ArticleMedia
+from scripts.wechat_response import RULE_VERSION
 
 BLOCKS = {
     "div",
@@ -87,13 +88,23 @@ def _marks(tag: str, attributes: dict) -> dict:
 class ReadingParser(HTMLParser):
     """Parse only the body fragment. Only semantic fields, never CSS or DOM attributes, go to clients."""
 
-    def __init__(self):
+    def __init__(self, videos: dict[str, dict[str, str]] | None = None):
         super().__init__()
         self.stack = []
         self.lines = []
         self.blocks = []
         self.runs = []
-        self.media = ArticleMedia()
+        self.media = ArticleMedia(videos)
+        self.assets = {}
+        self.counts = dict(
+            img_tags=0,
+            lazy=0,
+            hidden=0,
+            missing_source=0,
+            backgrounds=0,
+            image_slots=0,
+            video_slots=0,
+        )
         self.table = 0
         self.row = 0
         self.column = 0
@@ -102,6 +113,21 @@ class ReadingParser(HTMLParser):
         if len(self.blocks) >= MAX_BLOCKS:
             raise ValueError("article_too_many_blocks")
         self.blocks.append(block)
+
+    def _attachments(self, alt: str = "") -> None:
+        # Drain events, not a deduplicated gallery. A file can have many positions.
+        for asset in self.media.assets.values():
+            role = asset["role"]
+            ref = asset_reference(asset)
+            self.assets.setdefault(ref, asset)
+            if role not in {"image", "video", "player"}:
+                continue
+            self._flush()
+            self.counts["image_slots" if role == "image" else "video_slots"] += 1
+            if asset.get("purpose") == "background":
+                self.counts["backgrounds"] += 1
+            self._emit({"ref": ref, **({"alt": alt[:300]} if alt else {})})
+        self.media.assets.clear()
 
     def _flush(self):
         if not self.runs:
@@ -136,10 +162,14 @@ class ReadingParser(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         a = {k: v or "" for k, v in attrs}
+        if tag == "img":
+            self.counts["img_tags"] += 1
+            self.counts["lazy"] += bool(a.get("data-src") or a.get("data-original"))
         if len(self.stack) > 256:
             raise ValueError("article_layout_too_deep")
         _, style, fmt, hidden = self.stack[-1] if self.stack else ("", {}, {}, False)
         if hidden or tag in HIDDEN:
+            self.counts["hidden"] += tag == "img"
             if tag not in VOID:
                 self.stack.append((tag, style, fmt, True))
             return
@@ -173,14 +203,12 @@ class ReadingParser(HTMLParser):
         elif re.fullmatch("h[1-6]", tag):
             style = {"style": "heading", "level": int(tag[1])}
         self.media.handle_starttag(tag, attrs)
-        for asset in self.media.assets.values():
-            if asset["role"] in {"image", "video", "player"}:
-                self._flush()
-                block = {"ref": asset_reference(asset)}
-                if tag == "img" and (alt := a.get("alt", "").strip()):
-                    block["alt"] = alt[:300]
-                self._emit(block)
-        self.media.assets.clear()
+        if tag == "img" and not any(
+            asset["role"] == "image" and asset.get("purpose") != "background"
+            for asset in self.media.assets.values()
+        ):
+            self.counts["missing_source"] += 1
+        self._attachments(a.get("alt", "").strip() if tag == "img" else "")
         if tag not in VOID:
             self.stack.append((tag, style, {**fmt, **_marks(tag, a)}, False))
 
@@ -189,11 +217,9 @@ class ReadingParser(HTMLParser):
             return
         if tag in BLOCKS:
             self._flush()
-        if tag == "video":
+        if tag == "video" and not (self.stack and self.stack[-1][3]):
             self.media.handle_endtag(tag)
-            for asset in self.media.assets.values():
-                self._emit({"ref": asset_reference(asset)})
-            self.media.assets.clear()
+            self._attachments()
         for index in range(len(self.stack) - 1, -1, -1):
             if self.stack[index][0] == tag:
                 del self.stack[index:]
@@ -202,7 +228,16 @@ class ReadingParser(HTMLParser):
     def result(self) -> tuple[str, dict]:
         """Return the canonical text and layout. Text is referenced by one-based line number."""
         self._flush()
-        return "\n".join(self.lines), {"schema": 1, "blocks": self.blocks}
+        return "\n".join(self.lines), {
+            "schema": 1,
+            "rules": RULE_VERSION,
+            "counts": {
+                **self.counts,
+                "paragraphs": len(self.lines),
+                "image_files": sum(a["role"] == "image" for a in self.assets.values()),
+            },
+            "blocks": self.blocks,
+        }
 
 
 def reading_layout(fragment: str) -> tuple[str, dict]:
