@@ -109,7 +109,7 @@ export function overview(view, rerender) {
       if (p.flash) {
         const s = d.settings.get(p.id);
         return `<tr data-go="#/sources?platform=${p.id}" tabindex="0">
-          <td class="main"><span class="with-pf">${pfIcon(p.id, { size: "lg" })}<span>${esc(p.name)}<small>实时快讯</small></span></span></td>
+          <td class="main"><span class="with-pf">${pfIcon(p.id, { size: "lg" })}<span>${esc(p.name)}<small>${esc(p.desc ?? "实时快讯")}</small></span></span></td>
           <td><button class="switch" role="switch" data-platform="${p.id}" aria-checked="${p.enabled}" ${s?.manageable ? "" : "disabled"} aria-label="${esc(p.name)}平台开关"></button></td>
           <td class="num"><span class="sample">—</span></td><td class="num"><span class="sample">常驻</span></td>
           <td>${p.stats24 ? hourBand(p.stats24, p.name) : '<span class="sample">读不到统计</span>'}</td>
@@ -1010,7 +1010,7 @@ function hourBand(stats, name) {
   return `<span class="flash-band" role="img" aria-label="${esc(name)}过去 24 小时共新增 ${stats.added ?? 0} 条">${bars.map((b) => `<i style="--h:${Math.round((b.added / peak) * 100)}" class="${b.added ? "" : "zero"}" data-tip="${esc(clock(b.at))} 起 1 小时新增 ${b.added} 条"></i>`).join("")}</span>`;
 }
 
-// 两路快讯的运行指标：今日新增、重点与占比、最近接收、运行状态、入库耗时、失败及异常。
+// 三路快讯的运行指标：今日新增、重点与占比、最近接收、运行状态、入库耗时、失败及异常。方程式新闻上游不提供重点，显示「不提供」而不是 0。
 function flashSection(d) {
   const rows = d.summaries.filter((p) => p.flash).map((p) => {
     const s = d.settings.get(p.id);
@@ -1020,7 +1020,7 @@ function flashSection(d) {
       <td class="main"><span class="with-pf">${pfIcon(p.id)}<span>${esc(p.name)}</span></span></td>
       <td><span class="tag ${TAG_TONE[p.flashStatus.tone]}">${esc(p.flashStatus.text)}</span></td>
       <td class="num">${n(t?.today)}</td>
-      <td class="num">${n(t?.important)}<small class="dim">${percent(t?.important_ratio)}</small></td>
+      <td class="num">${p.rest ? '<span class="sample">不提供</span>' : `${n(t?.important)}<small class="dim">${percent(t?.important_ratio)}</small>`}</td>
       <td>${s?.received_at ? when(s.received_at) : "—"}</td>
       <td class="num">${ms(t?.p95_ms)}<small class="dim">P50 ${ms(t?.p50_ms)}</small></td>
       <td class="num">${t ? `${n(t.failures)}<small class="dim">未结 ${n(t.unresolved)}</small>` : "—"}</td></tr>`;

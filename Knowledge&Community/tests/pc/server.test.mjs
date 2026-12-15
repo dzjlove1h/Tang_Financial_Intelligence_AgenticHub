@@ -31,6 +31,19 @@ test("只放行白名单里的方法、路径和查询参数", () => {
   assert.equal(matchRoute("GET", u("/v1/collectors/cls/settings")), "ok");
   assert.equal(matchRoute("POST", u("/v1/collectors/jin10/commands")), "ok");
   assert.equal(matchRoute("POST", u("/v1/collectors/x/commands")), null);
+  // 方程式新闻是第三路快讯：设置读写与命令放行；批次、快讯列表、增量与订阅照样不转发。
+  assert.equal(matchRoute("GET", u("/v1/collectors/eqn/settings")), "ok");
+  assert.equal(matchRoute("PUT", u("/v1/collectors/eqn/settings")), "ok");
+  assert.equal(matchRoute("POST", u("/v1/collectors/eqn/commands")), "ok");
+  assert.equal(matchRoute("POST", u("/v1/collectors/eqn/batches")), null);
+  assert.equal(matchRoute("GET", u("/v1/flash-news/stats?platform=eqn")), "ok");
+  assert.equal(matchRoute("GET", u("/v1/collection-jobs?platform=eqn&limit=50")), "ok");
+  assert.equal(matchRoute("GET", u("/v1/collection-failures?platform=eqn&unresolved_only=true&limit=50&offset=0")), "ok");
+  assert.equal(matchRoute("GET", u("/v1/flash-news?platform=eqn")), null);
+  assert.equal(matchRoute("GET", u("/v1/flash-news/stream?platform=eqn&after=1")), null);
+  assert.equal(matchRoute("GET", u("/v1/flash-news/changes?platform=eqn&after=1")), null);
+  assert.equal(matchRoute("POST", u("/v1/collectors/eqnx/commands")), null);
+  assert.equal(matchRoute("GET", u("/v1/collectors/eqn2/settings")), null);
   // PC 只管快讯采集：放行统计，不转发快讯列表、增量、SSE 和详情（阅读在客户端底栏）。
   assert.equal(matchRoute("GET", u("/v1/flash-news/stats?platform=cls&start_time=2026-12-14T00:00:00Z&end_time=2026-12-14T08:00:00Z")), "ok");
   assert.equal(matchRoute("GET", u("/v1/flash-news/stats?keyword=x")), "query");

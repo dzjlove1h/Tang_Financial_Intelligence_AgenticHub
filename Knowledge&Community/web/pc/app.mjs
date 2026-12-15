@@ -26,7 +26,7 @@ function renderRail(page, params) {
     // 快讯平台按实际运行状态点灯：异常红、运行中绿、其余灰。
     const fs = p.flash ? s?.flashStatus : null;
     const dot = p.planned ? "" : !s ? "" : fs ? (fs.tone === "bad" ? "bad" : fs.tone === "ok" ? "" : "off") : s.failing ? "bad" : s.enabled ? "" : "off";
-    const count = p.planned ? '<span class="count quiet">待接入</span>' : fs ? (fs.tone === "ok" ? "" : `<span class="count${fs.tone === "bad" ? "" : " quiet"}">${esc(fs.text)}</span>`)
+    const count = p.planned ? '<span class="count quiet">待接入</span>' : fs ? (fs.tone === "ok" ? "" : `<span class="count${fs.tone === "bad" ? "" : " quiet"}">${esc(fs.short ?? fs.text)}</span>`)
       : s?.failing ? `<span class="count">${s.failing}</span>` : s && !s.enabled ? '<span class="count quiet">已关闭</span>' : "";
     const word = p.planned ? "待接入" : !s ? "" : fs ? fs.text : s.failing ? `${s.failing} 个来源失败` : s.enabled ? "开着" : "平台开关关闭";
     return `<a class="nav${on ? " on" : ""}" href="#/sources?platform=${p.id}" title="${esc(p.name)}${word ? `：${word}` : ""}">${pfIcon(p.id, { dot: p.planned ? "" : dot || "ok" })}<span class="nav-label">${esc(p.name)}</span>${count}</a>`;
@@ -37,8 +37,8 @@ function renderRail(page, params) {
     <div class="rail-scroll">
       ${NAV.map((g) => `<nav class="nav-group" aria-label="${g.group}"><div class="nav-title">${g.group}</div>${g.items.map(link).join("")}</nav>`).join("")}
       <nav class="nav-group" aria-label="平台"><div class="nav-title">平台</div>${platformLinks}</nav>
-      <nav class="nav-group" aria-label="Tang-Bot"><a class="nav bot${page === "bot" ? " on" : ""}" href="#/bot" title="Tang-Bot">${icon("bot")}<span class="nav-label">Tang-Bot</span></a></nav>
     </div>
+    <nav class="nav-group rail-pin" aria-label="Tang-Bot"><a class="nav bot${page === "bot" ? " on" : ""}" href="#/bot" title="Tang-Bot">${icon("bot")}<span class="nav-label">Tang-Bot</span></a></nav>
     <div class="rail-foot"><span class="who" title="未配置成员令牌时，使用中台本机开发模式指定的成员">中台本机开发身份</span>
       <button class="icon-btn" id="theme" aria-label="${dark ? "切换到浅色" : "切换到深色"}" title="${dark ? "浅色" : "深色"}">${icon(dark ? "sun" : "moon")}</button></div>`;
   rail.querySelector("#theme").onclick = () => {
