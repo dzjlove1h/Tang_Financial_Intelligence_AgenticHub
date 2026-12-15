@@ -1,7 +1,7 @@
-"""Organization-scoped flash controls shared by the six-platform management API."""
+"""Organization-scoped flash controls shared by the platform management API."""
 
 import os
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Literal
 from uuid import UUID
 
@@ -11,7 +11,8 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, model_validator
 
 from ..auth import Actor, CurrentActor
 from ..db import database
-from .models import PLATFORMS, FlashPlatform, Options, utc
+from .models import PLATFORMS, FlashPlatform, Options, options_for, utc
+from .routing import EQN
 
 router = APIRouter(prefix="/v1/collectors", tags=["platform collection"])
 
@@ -46,6 +47,38 @@ def _admin(actor):
         raise HTTPException(403, "Flash operator organization required")
 
 
+def _eqn_status(row, expected):
+    checkpoint = row.get("checkpoint") or {}
+    limited = checkpoint.get("limited_until")
+    now = utc()
+    if limited and datetime.fromisoformat(limited) <= now:
+        limited = None
+    channels = {}
+    for key, (name, category) in EQN.items():
+        channel = checkpoint.get("channels", {}).get(key, {})
+        success = channel.get("last_success_at")
+        since = datetime.fromisoformat(success) if success else row.get("connected_at")
+        missed = since and (now - since).total_seconds() > 60
+        health = "running" if success else "connecting"
+        if not expected:
+            health = row["state"]
+        elif limited:
+            health = "rate_limited"
+        elif channel.get("failures", 0) >= 3 or missed or channel.get("gap"):
+            health = "degraded"
+        elif channel.get("failures"):
+            health = "retrying"
+        channels[key] = {
+            "name": name,
+            "category": category,
+            "health": health,
+            "recovering": bool(channel.get("pending")),
+            "gap": channel.get("gap"),
+            **{k: v for k, v in channel.items() if k not in ("pending", "recent", "gap")},
+        }
+    return {"since": checkpoint.get("since"), "limited_until": limited, "channels": channels}
+
+
 def settings(db: RealDictCursor, actor: Actor, platform: FlashPlatform) -> dict:
     """Read only the actor's runtime and non-secret configuration."""
     db.execute(
@@ -55,7 +88,7 @@ def settings(db: RealDictCursor, actor: Actor, platform: FlashPlatform) -> dict:
         (actor.org_id, platform),
     )
     row = db.fetchone() or {"enabled": False, "state": "stopped", "desired": "stopped"}
-    options = Options.model_validate(row.get("options", {}))
+    options = options_for(platform, row.get("options", {}))
     last = row.get("heartbeat_at")
     age = (utc() - last).total_seconds() if last else None
     expected = row["enabled"] and options.collector_enabled and row["desired"] == "running"
@@ -68,16 +101,29 @@ def settings(db: RealDictCursor, actor: Actor, platform: FlashPlatform) -> dict:
         if row.get("worker_started_at") and not stale
         else None
     )
+    rest = platform == "eqn"
+    health = "heartbeat_timeout" if stale else row["state"]
+    if rest:
+        row["checkpoint"] = _eqn_status(row, expected)
+        statuses = {s["health"] for s in row["checkpoint"]["channels"].values()}
+        if health == "running" and "degraded" in statuses:
+            health = "degraded"
+        if health == "running" and row["checkpoint"]["limited_until"]:
+            health = "rate_limited"
     return {
         "platform": platform,
         "kind": "flash",
-        "options": options.model_dump(),
+        "options": options.model_dump(
+            exclude={"poll_ms", "jin10_categories", "category_interval_seconds", "connect_seconds"}
+            if rest
+            else {"poll_seconds"}
+        ),
         "manageable": actor.role == "admin"
         and os.getenv("DP_FLASH_ORG_ID", "").lower() == actor.org_id,
-        "health": "heartbeat_timeout" if stale else row["state"],
+        "health": health,
         "uptime_seconds": max(0, int(uptime)) if uptime is not None else None,
         "restart_required": [
-            "DP_FLASH_BROWSER",
+            *([] if rest else ["DP_FLASH_BROWSER"]),
             "DP_FLASH_CA_FILE",
             "DP_FLASH_LOG_LEVEL",
             "DP_FLASH_SPOOL",
@@ -110,7 +156,7 @@ def configure(
         (*scope, Json(options.model_dump(exclude_unset=True) if options else {})),
     )
     try:
-        Options.model_validate(db.fetchone()["options"])
+        options_for(platform, db.fetchone()["options"])
     except ValueError as exc:
         raise HTTPException(422, "Invalid combined flash options") from exc
     return settings(db, actor, platform)
@@ -178,7 +224,7 @@ def control(platform: FlashPlatform, command: Command, actor: CurrentActor) -> d
         row = db.fetchone()
         if not row:
             raise HTTPException(409, "Configure the platform first")
-        options = Options.model_validate(row["options"])
+        options = options_for(platform, row["options"])
         if action not in ("stop", "pause", "close") and not (
             row["enabled"] and options.collector_enabled
         ):

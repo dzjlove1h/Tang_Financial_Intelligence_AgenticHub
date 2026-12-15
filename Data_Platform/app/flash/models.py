@@ -8,9 +8,9 @@ from urllib.parse import urlsplit
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, model_validator
 
-from .routing import NativeCategory, route
+from .routing import EQN, NativeCategory, route
 
-FlashPlatform = Literal["cls", "jin10"]
+FlashPlatform = Literal["cls", "jin10", "eqn"]
 PLATFORMS = get_args(FlashPlatform)
 SHANGHAI = timezone(timedelta(hours=8))
 
@@ -18,7 +18,8 @@ SHANGHAI = timezone(timedelta(hours=8))
 class Options(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     collector_enabled: bool = True
-    mode: Literal["public_dom"] = "public_dom"
+    mode: Literal["public_dom", "public_rest"] = "public_dom"
+    poll_seconds: int = Field(10, ge=5, le=60)
     poll_ms: int = Field(100, ge=50, le=2000)
     connect_seconds: int = Field(10, ge=3, le=60)
     timeout_seconds: int = Field(25, ge=5, le=120)
@@ -43,6 +44,21 @@ class Options(BaseModel):
         return self
 
 
+def options_for(platform: FlashPlatform, values: dict) -> Options:
+    """Validate persisted settings against the source. Raise ValueError on mode mismatch."""
+    rest = platform == "eqn"
+    mode = "public_rest" if rest else "public_dom"
+    options = Options.model_validate({"mode": mode, **values})
+    incompatible = (
+        {"poll_ms", "jin10_categories", "category_interval_seconds", "connect_seconds"}
+        if rest
+        else {"poll_seconds"}
+    )
+    if options.mode != mode or incompatible.intersection(values):
+        raise ValueError("incompatible_transport")
+    return options
+
+
 class Entry(BaseModel):
     """Whitelisted, rendered fields. Missing time source or identity is never invented."""
 
@@ -55,6 +71,9 @@ class Entry(BaseModel):
     category: str | None = Field(None, max_length=100)
     native_categories: list[NativeCategory] = Field(default_factory=list, max_length=64)
     card_id: str | None = Field(None, pattern=r"^[0-9]{1,32}$")
+    source_no: str | None = Field(None, pattern=r"^[1-9][0-9]{0,31}$")
+    channels: list[str] | None = Field(None, min_length=1, max_length=3)
+    link_issue: Literal["missing_permalink", "invalid_permalink"] | None = None
     display_day: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     status: Literal["active", "withdrawn"] = "active"
     published_at: AwareDatetime | None = None
@@ -88,6 +107,20 @@ def normalize(platform: FlashPlatform, row: Entry, observed: datetime) -> dict:
         if platform != "jin10" or (external and row.card_id != external):
             raise ValueError("invalid_card_id")
         external = row.card_id
+    if platform == "eqn":
+        if (
+            not row.source_no
+            or (external and row.source_no != external)
+            or not row.published_at
+            or row.important_hint
+            or not row.channels
+            or not set(row.channels) <= EQN.keys()
+            or {EQN[k][0] for k in row.channels} != {t.name for t in row.native_categories}
+        ):
+            raise ValueError("invalid_eqn_entry")
+        external = row.source_no
+    elif row.source_no or row.channels or row.link_issue:
+        raise ValueError("invalid_rest_fields")
     date = observed.astimezone(SHANGHAI)
     inferred = datetime.fromisoformat(f"{row.display_day or date.date()}T{row.clock}+08:00")
     if not row.display_day and inferred > date + timedelta(hours=6):
@@ -100,7 +133,16 @@ def normalize(platform: FlashPlatform, row: Entry, observed: datetime) -> dict:
     stamp = (row.published_at or inferred).astimezone(UTC)
     fields = row.model_dump(
         mode="json",
-        exclude={"published_at", "clock", "display_day", "card_id", "native_categories"},
+        exclude={
+            "published_at",
+            "clock",
+            "display_day",
+            "card_id",
+            "native_categories",
+            "source_no",
+            "channels",
+            "link_issue",
+        },
     )
     digest = sha256(
         dumps(
@@ -128,17 +170,19 @@ def normalize(platform: FlashPlatform, row: Entry, observed: datetime) -> dict:
         platform=platform,
         message_key=("id:" if external else "hash:") + key,
         external_id=external,
-        key_basis="visible_link"
+        key_basis="source_id"
+        if platform == "eqn"
+        else "visible_link"
         if row.link
         else "visible_card"
         if external
         else "estimated_time_hash",
         published_at=stamp.isoformat(),
-        time_precision="second",
+        time_precision="millisecond" if platform == "eqn" else "second",
         time_inferred=row.published_at is None,
         official_published_at=stamp.isoformat() if row.published_at else None,
         content_hash=digest,
         important=row.important_hint,
-        importance_basis="display_hint",
+        importance_basis="not_provided" if platform == "eqn" else "display_hint",
         **fields,
     )

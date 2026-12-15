@@ -20,7 +20,7 @@ x-flash: &flash
       condition: service_completed_successfully
 
 services:
-  # The two workers need their backing database and read API after Docker restarts.
+  # All workers need their backing database and read API after Docker restarts.
   db:
     restart: unless-stopped
   api:
@@ -35,7 +35,12 @@ services:
     <<: *flash
     command: ["jin10"]
     volumes: ["jin10-spool:/var/lib/flash"]
+  flash-eqn:
+    <<: *flash
+    command: ["eqn"]
+    volumes: ["eqn-spool:/var/lib/flash"]
 
 volumes:
   cls-spool:
   jin10-spool:
+  eqn-spool:

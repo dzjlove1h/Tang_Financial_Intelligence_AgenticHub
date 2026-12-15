@@ -15,7 +15,7 @@ from pydantic import AwareDatetime, BaseModel, Field, model_validator
 from ..auth import CurrentActor, bearer, current_actor
 from ..db import database
 from .models import FlashPlatform, utc
-from .routing import NativeCategory
+from .routing import EQN, NativeCategory
 from .statistics import statistics
 from .wakeup import wakeups
 
@@ -79,7 +79,7 @@ class Revision(BaseModel):
     event_id: int
     event_type: str
     snapshot: News
-    dom_seen_at: AwareDatetime
+    dom_seen_at: AwareDatetime | None
     received_at: AwareDatetime
     parsed_at: AwareDatetime
     validation_ms: float
@@ -108,6 +108,7 @@ class Change(BaseModel):
     version: int
     platform: FlashPlatform
     occurred_at: AwareDatetime
+    compensated: bool
     item: News | None
 
 
@@ -135,12 +136,21 @@ class Filters(BaseModel):
         return self
 
 
-def _bounds(db, org, platform, after=None):
+def _visible(platform, important=False, category=None):
+    dedicated = platform == "eqn"
+    if (dedicated and important) or (
+        category is not None and dedicated != (category in {v for _, v in EQN.values()})
+    ):
+        raise HTTPException(422, "Incompatible flash channel or category")
+    return [platform] if platform else ["cls", "jin10"]
+
+
+def _bounds(db, org, visible, after=None):
     db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
     db.execute(
-        """SELECT coalesce(max(event_floor) FILTER(WHERE %s::text IS NULL OR platform=%s),0) AS floor,
+        """SELECT coalesce(max(event_floor) FILTER(WHERE platform=ANY(%s)),0) AS floor,
                   coalesce(max(event_floor),0) AS watermark FROM data.flash_sources WHERE org_id=%s""",
-        (platform, platform, org),
+        (visible, org),
     )
     floor, watermark = db.fetchone().values()
     db.execute(
@@ -160,22 +170,22 @@ def _bounds(db, org, platform, after=None):
 def latest(actor: CurrentActor, filters: Annotated[Filters, Query()]) -> dict:
     """Latest active items and replay position from one PostgreSQL snapshot."""
     f = filters
+    visible = _visible(f.platform, f.important_only, f.category)
     with database() as db:
-        high = _bounds(db, actor.org_id, f.platform)
-        terms = ["n.org_id=%s", "n.status='active'"]
-        args = [actor.org_id]
+        high = _bounds(db, actor.org_id, visible)
+        terms = ["n.org_id=%s", "n.status='active'", "n.platform=ANY(%s)"]
+        args = [actor.org_id, visible]
         if f.cursor:
             db.execute(
                 "SELECT published_at,platform FROM data.flash_news WHERE org_id=%s AND id=%s",
                 (actor.org_id, str(f.cursor)),
             )
             anchor = db.fetchone()
-            if not anchor or (f.platform and anchor["platform"] != f.platform):
+            if not anchor or anchor["platform"] not in visible:
                 raise HTTPException(422, "Unknown list cursor")
             terms.append("(n.published_at,n.id)<(%s,%s::uuid)")
             args.extend([anchor["published_at"], str(f.cursor)])
         for key, value in (
-            ("n.platform=%s", f.platform),
             ("n.published_at>=%s", f.start_time),
             ("n.published_at<%s", f.end_time),
         ):
@@ -209,8 +219,9 @@ def latest(actor: CurrentActor, filters: Annotated[Filters, Query()]) -> dict:
 
 
 def _changes(org, platform, important, after, limit, category=None):
+    visible = _visible(platform, important, category)
     with database() as db:
-        high = _bounds(db, org, platform, after)
+        high = _bounds(db, org, visible, after)
         if after is None or high == after:
             return {"items": [], "has_more": False, "cursor": high}
         previous = ""
@@ -230,13 +241,13 @@ def _changes(org, platform, important, after, limit, category=None):
             params = [category, category, important] * 2
         db.execute(
             """SELECT v.event_id,v.event_type AS type,n.id,v.version,n.platform,
-                   v.written_at AS occurred_at,v.snapshot AS item"""
+                   v.written_at AS occurred_at,v.compensated,v.snapshot AS item"""
             + JOIN
             + previous
-            + " WHERE n.org_id=%s AND v.event_id>%s AND (%s::text IS NULL OR n.platform=%s)"
+            + " WHERE n.org_id=%s AND v.event_id>%s AND n.platform=ANY(%s)"
             + predicate
             + " ORDER BY v.event_id LIMIT %s",
-            (org, after, platform, platform, *params, limit + 1),
+            (org, after, visible, *params, limit + 1),
         )
         rows = db.fetchall()
     for row in rows:

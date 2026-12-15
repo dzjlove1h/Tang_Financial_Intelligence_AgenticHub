@@ -8,6 +8,11 @@ from pydantic import BaseModel, ConfigDict, Field
 _routes = json.loads(Path(__file__).with_name("routes.json").read_text(encoding="utf-8"))
 CLASSES: dict[str, str] = _routes["classes"]
 JIN10: dict[str, str] = _routes["jin10"]
+EQN = {
+    "pricechange": ("价格异动", "价格异动"),
+    "oi": ("OI价格异动", "OI异动"),
+    "major": ("加密重大行情", "重大行情"),
+}
 _topics = {
     (topic_id, name): codes for codes, pairs in _routes["cls"].items() for topic_id, name in pairs
 }
@@ -23,6 +28,9 @@ class NativeCategory(BaseModel):
 
 def route(platform: str, labels: list[NativeCategory]) -> list[str]:
     """Return unique categories in display order. Unsupported or unknown labels add nothing."""
+    if platform == "eqn":
+        names = {label.name for label in labels if label.id is None}
+        return [category for name, category in EQN.values() if name in names]
     codes = set()
     for label in labels:
         if platform == "cls":

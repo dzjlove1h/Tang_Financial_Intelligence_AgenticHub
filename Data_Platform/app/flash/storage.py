@@ -69,7 +69,8 @@ def _version(
 ):
     scope = (org, item["platform"], item["message_key"])
     db.execute(
-        """SELECT n.*,v.snapshot->>'source_updated_at' AS source_updated_at,v.dom_seen_at,
+        """SELECT n.*,v.snapshot->>'source_updated_at' AS source_updated_at,
+             coalesce(v.dom_seen_at,v.received_at) AS observed_at,
              v.snapshot->>'base_hash' AS base_hash,v.snapshot->'native_categories' AS native
         FROM data.flash_news n JOIN data.flash_versions v ON (v.news_id,v.version)=(n.id,n.version)
         WHERE n.org_id=%s AND n.platform=%s AND n.message_key IN (%s,%s)
@@ -89,7 +90,7 @@ def _version(
         # A category view must never create news, resurrect it or roll back an edit.
         return None
     if old:
-        if old["content_hash"] == item["content_hash"] or observed < old["dom_seen_at"]:
+        if old["content_hash"] == item["content_hash"] or observed < old["observed_at"]:
             return None
         if (
             old["native"]
@@ -163,7 +164,7 @@ def _version(
             bool(old and old["important"]),
             Json(item),
             Json(raw) if raw else None,
-            observed,
+            None if item["platform"] == "eqn" else observed,
             received,
             parsed,
             validation_ms,
@@ -187,7 +188,9 @@ def persist(
 ) -> dict:
     """Commit one bounded page. A failed transaction leaves the caller's spool intact."""
     received = datetime.fromisoformat(batch["received_at"])
-    observed = datetime.fromtimestamp(batch["seen_ms"] / 1000, UTC)
+    observed = (
+        received if platform == "eqn" else datetime.fromtimestamp(batch["seen_ms"] / 1000, UTC)
+    )
     rows, bad, stamps = [], [], []
     offset = batch.get("offset", 0)
     receipt = (batch.get("batch_id") or str(uuid4()), offset)
@@ -203,7 +206,7 @@ def persist(
                 continue
             rows.append((item, entry.model_dump(mode="json", exclude_unset=True), utc(), elapsed))
         except (ValueError, TypeError):
-            key = f"{batch['seen_ms']}:{index}"
+            key = f"{batch.get('seen_ms', batch['received_at'])}:{index}"
             if isinstance(raw, dict) and isinstance(raw.get("link"), str):
                 if len(raw["link"]) <= 300 and ADAPTERS[platform].permalink.fullmatch(raw["link"]):
                     key = "id:" + raw["link"].rstrip("/").split("/")[-1].removesuffix(".html")
@@ -248,6 +251,8 @@ def persist(
                 duplicates += 1
             else:
                 pending.append(event_id)
+                if raw.get("link_issue"):
+                    record_error(db, run, "validation", raw["link_issue"], key=item["message_key"])
                 if item["version"] == 1:
                     added += 1
                 else:
@@ -270,7 +275,13 @@ def persist(
                    VALUES (%s,%s,%s,%s,%s)""",
             (run, *receipt, duplicates, len(bad)),
         )
-        if advance and rows and not native_only:
+        if platform == "eqn" and pending:
+            db.execute(
+                """UPDATE data.flash_sources SET collected_at=clock_timestamp(),
+                   received_at=greatest(received_at,%s) WHERE org_id=%s AND platform=%s""",
+                (received, org, platform),
+            )
+        elif platform != "eqn" and advance and rows and not native_only:
             latest = max(
                 (item for item, *_ in rows),
                 key=lambda r: (datetime.fromisoformat(r["published_at"]), r["message_key"]),

@@ -22,6 +22,11 @@ class Adapter:
 
 
 ADAPTERS = {
+    "eqn": Adapter(
+        "https://api.eqn.news/public/v1/news",
+        "",
+        re.compile(r"https://eqn\.news/monitor/[1-9][0-9]{0,31}"),
+    ),
     "cls": Adapter(
         "https://www.cls.cn/telegraph",
         ".f-l.w-894 .c-b.m-b-15.o-h.f-s-16.w-b-a",

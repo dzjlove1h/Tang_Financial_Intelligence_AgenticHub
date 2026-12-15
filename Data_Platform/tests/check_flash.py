@@ -14,6 +14,7 @@ from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -23,6 +24,7 @@ import psycopg2
 from psycopg2.extras import RealDictCursor
 
 from app.flash.adapters import Reader, SourceError
+from app.flash.eqn import Page, parse_page
 from app.flash.models import SHANGHAI, Entry, Options, normalize, utc
 from app.flash.reading import FlashReading
 from app.flash.storage import expire, persist
@@ -187,11 +189,100 @@ class FlashTests(unittest.TestCase):
             self.settings(data={"enabled": True, "options": opts}, status=422)
         self.settings("x", {"enabled": True, "options": {}}, status=422)
         self.settings("cls", {"enabled": True, "collector_type": "weixinmp_v1"}, status=422)
-        for platform in ("wechat", "x", "xiaohongshu", "douyin", "cls", "jin10"):
+        for platform in ("wechat", "x", "xiaohongshu", "douyin", "cls", "jin10", "eqn"):
             self.assertEqual(self.settings(platform)["platform"], platform)
-        self.assertEqual(len(self.api("/v1/monitoring")["flash"]), 2)
+        self.assertEqual(len(self.api("/v1/monitoring")["flash"]), 3)
         self.api("/v1/collection-jobs?platform=jin10&source_id=" + str(uuid4()), status=422)
         self.assertEqual(self.api(ROOT, token="FLASH_OTHER")["items"], [])
+
+    def test_eqn_rest_and_feed_isolation(self):
+        for platform, wrong in (
+            ("eqn", {"poll_ms": 100}),
+            ("eqn", {"mode": "public_dom"}),
+            ("eqn", {"poll_seconds": 4}),
+            ("eqn", {"poll_seconds": 61}),
+            ("jin10", {"poll_seconds": 10}),
+            ("cls", {"mode": "public_rest"}),
+        ):
+            self.settings(platform, {"enabled": True, "options": wrong}, status=422)
+        self.settings("eqn", {"enabled": True}, token="FLASH_MEMBER", status=403)
+        source = self.settings(
+            "eqn", {"enabled": True, "options": {"poll_seconds": 5, "mode": "public_rest"}}
+        )
+        self.assertNotIn("poll_ms", source["options"])
+        self.assertEqual(source["options"]["mode"], "public_rest")
+        for filters in (
+            {"category": "OI异动"},
+            {"platform": "eqn", "category": "美股"},
+            {"platform": "eqn", "important_only": "true"},
+        ):
+            for path in ("?", "/changes?after=0&", "/stream?after=0&"):
+                self.api(ROOT + path + urlencode(filters), status=422)
+        cursor = self.api(ROOT)["event_cursor"]
+        stamp = utc() - timedelta(minutes=5)
+        numbers = {"pricechange": 71001, "oi": 71002, "major": 71003}
+
+        def fake(request, timeout):
+            if request.etag:
+                return Page(utc(), 304, [], etag=request.etag)
+            key = request.channel
+            item = {
+                "no": numbers[key],
+                "time": stamp.isoformat(),
+                "zh": "rest-test-" + key,
+                "channels": [key],
+                "url": f"https://eqn.news/monitor/{numbers[key]}",
+            }
+            past = dict(item, no=numbers[key] + 100, time=(stamp - timedelta(days=2)).isoformat())
+            return parse_page({"items": [item, past]}, key, utc(), '"head"')
+
+        with tempfile.TemporaryDirectory() as temp, patch("app.flash.eqn_feed.fetch", fake):
+            worker = Worker(self.org, "eqn", Path(temp))
+            loop = threading.Thread(target=worker.serve, daemon=True)
+            loop.start()
+            try:
+                dedicated = ROOT + "?platform=eqn"
+                rows = _wait(lambda: self.api(dedicated), lambda v: len(v["items"]) == 3, 15)[
+                    "items"
+                ]
+                self.assertEqual({v["external_id"] for v in rows}, {"71001", "71002", "71003"})
+                self.assertTrue(all(not v["important"] and not v["time_inferred"] for v in rows))
+                self.assertFalse(self.api(ROOT + "?keyword=rest-test-")["items"])
+                self.api(ROOT + "?cursor=" + rows[0]["id"], status=422)
+                self.api(ROOT + "/" + rows[0]["id"], token="FLASH_OTHER", status=404)
+                self.assertFalse(self.api(ROOT + f"/changes?after={cursor}")["items"])
+                changes = self.api(ROOT + f"/changes?after={cursor}&platform=eqn")["items"]
+                self.assertEqual(len(changes), 3)
+                self.assertTrue(all(m["compensated"] for m in changes))
+                self.assertEqual(self.listen(cursor, 3, query="&platform=eqn"), changes)
+                oi = self.api(dedicated + "&" + urlencode({"category": "OI异动"}))["items"]
+                self.assertEqual([v["external_id"] for v in oi], ["71002"])
+                versions = self.api(ROOT + "/" + oi[0]["id"] + "/versions")["items"]
+                self.assertIsNone(versions[0]["dom_seen_at"])
+                stats = self.api(ROOT + "/stats?platform=eqn")["platforms"][0]
+                self.assertEqual(stats["live_official_samples"], 0)
+                self.assertIsNone(stats["avg_official_ms"])
+                job = self.command("sync", "eqn", operation_id=str(uuid4()))
+
+                def result():
+                    page = self.api("/v1/collection-jobs?platform=eqn")
+                    return next(v for v in page["items"] if v["id"] == job["id"])
+
+                _wait(result, lambda v: v["status"] == "succeeded", 15)
+                _wait(
+                    lambda: self.settings("eqn"),
+                    lambda v: v["checkpoint"]["channels"]["pricechange"].get("not_modified"),
+                    12,
+                )
+                self.assertTrue(all(r["version"] == 1 for r in self.api(dedicated)["items"]))
+                self.command("pause", "eqn")
+                _wait(lambda: self.settings("eqn"), lambda v: v["state"] == "paused", 8)
+                self.command("resume", "eqn")
+                _wait(lambda: self.settings("eqn"), lambda v: v["health"] == "running", 8)
+            finally:
+                worker.stop.set()
+                loop.join(10)
+                self.assertFalse(loop.is_alive())
 
     def test_robots_and_visible_rows(self):
         for path, code in (
