@@ -1,5 +1,5 @@
 // 跨模块共用：图标、平台标识、署名行、内容条目、加载/空/错误反馈、底部抽屉、轻提示。
-import { coverLabel, mediaFacts } from "./reader-model.mjs";
+import { coverLabel, mediaFacts, stripPostUrls } from "./reader-model.mjs";
 export const platforms = new Map([
   ["wechat", "公众号"], ["x", "X"], ["xiaohongshu", "小红书"], ["douyin", "抖音"],
 ]);
@@ -151,7 +151,7 @@ export function byline(item, { time = shortTime(item), showPlatform = true } = {
 }
 
 export function displayTitle(item) {
-  return item.title?.trim() || (item.preview || "").slice(0, 60) || `${platforms.get(item.platform) || ""}内容`;
+  return stripPostUrls(item.title || "") || stripPostUrls(item.preview || "").slice(0, 60) || `${platforms.get(item.platform) || ""}内容`;
 }
 
 // 内容条目：署名 → 标题 → 一段正文预览 → 距发布时长与媒体。
@@ -164,8 +164,8 @@ export function contentItem(item, onOpen, { compact = false } = {}) {
   if (compact) { row.append(title); return row; }
   const main = el("div", "item-main");
   const words = el("div", "item-text", title);
-  const body = item.preview?.trim();
-  if (body && item.title?.trim()) words.append(el("p", null, body));
+  const body = stripPostUrls(item.preview || "");
+  if (body && item.title?.trim() && body !== title.textContent) words.append(el("p", null, body));
   main.append(words);
   const facts = mediaFacts(item);
   const status = item.contentStatus === "missing" ? "暂无正文" : item.contentStatus === "unavailable" ? "媒体处理中" : null;

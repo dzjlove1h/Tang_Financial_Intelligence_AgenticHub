@@ -34,7 +34,7 @@ export function safeHref(value) {
   if (typeof value !== "string" || !value.trim()) return null;
   try {
     const url = new URL(value.trim());
-    return ["http:", "https:"].includes(url.protocol) ? url.href : null;
+    return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password ? url.href : null;
   } catch { return null; }
 }
 
@@ -99,6 +99,51 @@ export function paragraphsFromBody(bodyText) {
 
 export const readable = (blocks) => blocks.some((block) => (block.type === "paragraph" ? block.style !== "divider" : true));
 
+// 正文里的明文网址独立于文章的 source_url。保留查询串和锚点，把句末标点留给正文。
+const urlPattern = /(?<![\w@/+=.-])https?:\/\/[^\s<>"“”‘’《》【】（），。！？、；：\u200b]+/giu;
+
+function* rawUrls(value) {
+  for (const match of value.matchAll(urlPattern)) {
+    let raw = match[0].replace(/[.,!?;:']+$/, "");
+    for (const [open, close] of [["(", ")"], ["[", "]"]]) {
+      if (raw.endsWith(close) && raw.split(close).length > raw.split(open).length) raw = raw.slice(0, -1);
+    }
+    yield { index: match.index, raw };
+  }
+}
+
+function* bodyUrls(value) {
+  let lastIndex = 0, offset = 0;
+  for (const { index, raw } of rawUrls(value)) {
+    const href = safeHref(raw);
+    if (!href) continue;
+    // 正则的 index 是 UTF-16 偏移；与富文本、划线一样按码点给出区间。
+    const start = offset + Array.from(value.slice(lastIndex, index)).length;
+    const end = start + Array.from(raw).length;
+    lastIndex = index + raw.length;
+    offset = end;
+    yield { start, end, href };
+  }
+}
+
+// 各平台的标题和列表预览都可能截在网址中间。去掉网址和只包住它的括号，正文仍用完整地址。
+const closingBracket = { "（": "）", "(": ")", "【": "】", "[": "]" };
+export function stripPostUrls(value) {
+  if (!/https?:\//i.test(value)) return value.trim();
+  let result = "", cursor = 0;
+  for (const { index, raw } of rawUrls(value)) {
+    let start = index, end = index + raw.length;
+    const close = closingBracket[value[start - 1]];
+    if (close && (value[end] === close || end === value.length)) {
+      start--;
+      if (value[end] === close) end++;
+    }
+    result += value.slice(cursor, start);
+    cursor = end;
+  }
+  return (result + value.slice(cursor)).replace(/[（(【\[]?https?:\/\/?$/i, "").replace(/[ \t]{2,}/g, " ").trim();
+}
+
 // marks 的 start 含、end 不含，按 Unicode 码点（Array.from）切分。
 export function markSegments(value, marks = []) {
   const chars = Array.from(text(value));
@@ -108,11 +153,25 @@ export function markSegments(value, marks = []) {
     cuts.add(Math.min(mark.start, chars.length));
     cuts.add(Math.min(mark.end, chars.length));
   }
+  const urls = new Map();
+  for (const { start, end, href } of bodyUrls(value)) {
+    const linked = marks.find(mark => mark.href && mark.start < end && mark.end > start);
+    if (linked && (linked.start !== start || linked.end !== end)) continue;
+    cuts.add(start);
+    cuts.add(end);
+    urls.set(start, { end, href: linked?.href || href });
+  }
   const points = [...cuts].sort((a, b) => a - b);
   const segments = [];
   for (let index = 0; index < points.length - 1; index++) {
     const [start, end] = [points[index], points[index + 1]];
     if (end <= start) continue;
+    const url = urls.get(start);
+    if (url) {
+      segments.push({ text: chars.slice(start, url.end).join(""), href: url.href, isUrl: true });
+      while (points[index + 1] < url.end) index++;
+      continue;
+    }
     const active = marks.filter((mark) => mark.start <= start && mark.end >= end);
     const segment = {
       text: chars.slice(start, end).join(""),
@@ -120,7 +179,7 @@ export function markSegments(value, marks = []) {
       highlight: active.some((mark) => mark.highlight), href: active.find((mark) => mark.href)?.href ?? null,
     };
     const last = segments.at(-1);
-    if (last && last.bold === segment.bold && last.italic === segment.italic && last.highlight === segment.highlight && last.href === segment.href) {
+    if (last && !last.isUrl && last.bold === segment.bold && last.italic === segment.italic && last.highlight === segment.highlight && last.href === segment.href) {
       last.text += segment.text;
     } else segments.push(segment);
   }

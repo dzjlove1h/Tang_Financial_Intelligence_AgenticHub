@@ -2,13 +2,44 @@
 const cp = (value) => Array.from(value);
 const pid = /^p[1-9]\d*$/;
 const graphemes = typeof Intl.Segmenter === "function" ? new Intl.Segmenter("zh", { granularity: "grapheme" }) : null;
+const expandParagraph = new WeakMap();
 
-function endpoint(node, container, offset, atEnd) {
-  if (!node.contains(container)) return atEnd ? node.textContent.length : 0;
+// 折叠的首段若命中旧划线，交回阅读器按原有富文本格式展开。
+export function setContinuation(node, original, value, expand) {
+  const trimmed = original.trimEnd();
+  const generated = !trimmed.endsWith(value) && value.startsWith("…") ? 1 : 0;
+  node.dataset.synthetic = String(generated);
+  node.dataset.origin = String(cp(trimmed).length - cp(value).length + generated);
+  expandParagraph.set(node, expand);
+}
+
+// 「查看原文」按一个整体选取。只在选区副本上还原网址，服务端始终收到原文和原坐标。
+function restoreUrls(fragment) {
+  for (const link of fragment.querySelectorAll("a[data-url-text]")) link.textContent = link.dataset.urlText;
+  return fragment.textContent;
+}
+
+export function originalText(node) {
+  return node.querySelector("a[data-url-text]") ? restoreUrls(node.cloneNode(true)) : node.textContent;
+}
+
+function endpoint(node, container, offset, atEnd, text) {
+  if (!node.contains(container)) return atEnd ? text.length : 0;
   const before = document.createRange();
   before.selectNodeContents(node);
   before.setEnd(container, offset);
-  return before.toString().length;
+  if (!node.querySelector("a[data-url-text]")) return before.toString().length;
+  const element = container.nodeType === Node.TEXT_NODE ? container.parentElement : container;
+  const link = element.closest("a[data-url-text]");
+  if (link) {
+    const prefix = document.createRange();
+    prefix.selectNodeContents(link);
+    prefix.setEnd(container, offset);
+    const length = prefix.toString().length;
+    if (length === link.textContent.length || (atEnd && length)) before.setEndAfter(link);
+    else before.setEndBefore(link);
+  }
+  return restoreUrls(before.cloneContents()).length;
 }
 
 function snap(text, offset, end) {
@@ -35,12 +66,12 @@ export function capture(prose, blocks, selection = window.getSelection()) {
   for (const p of prose.querySelectorAll("[data-pid]")) {
     const id = p.dataset.pid;
     if (!pid.test(id) || p.hidden || !range.intersectsNode(p)) continue;
-    const text = p.textContent;
+    const text = originalText(p);
     const source = blocks.get(id);
     if (!source) return [];
     const { origin, shift } = geometry(p);
-    const a = snap(text, endpoint(p, range.startContainer, range.startOffset, false), false);
-    const b = snap(text, endpoint(p, range.endContainer, range.endOffset, true), true);
+    const a = snap(text, endpoint(p, range.startContainer, range.startOffset, false, text), false);
+    const b = snap(text, endpoint(p, range.endContainer, range.endOffset, true, text), true);
     const start = Math.max(origin, cp(text.slice(0, a)).length + shift);
     const end = cp(text.slice(0, b)).length + shift;
     if (end <= start) continue;
@@ -53,13 +84,17 @@ export function capture(prose, blocks, selection = window.getSelection()) {
 
 function paintLeaf(node, base, segments) {
   const chars = cp(node.data);
-  const end = base + chars.length;
-  const local = segments.filter(r => r.start < end && r.end > base);
+  const raw = node.parentElement.dataset.urlText;
+  const end = base + (raw ? cp(raw).length : chars.length);
+  let local = segments.filter(r => r.start < end && r.end > base);
   if (!local.length) return end;
-  const breaks = new Set([base,end]);
+  // 旧划线可能只覆盖部分网址。标记整个链接，后文仍从原始末尾起算。
+  const visibleEnd = base + chars.length;
+  if (raw) local = local.map(r => ({...r, start:base, end:visibleEnd}));
+  const breaks = new Set([base,visibleEnd]);
   for (const {start:a,end:b} of local) {
     breaks.add(Math.max(base,a));
-    breaks.add(Math.min(end,b));
+    breaks.add(Math.min(visibleEnd,b));
   }
   const fragment = document.createDocumentFragment();
   let last = base;
@@ -109,10 +144,17 @@ export function paint(prose, blocks, items) {
     const ranges = byId.get(p.dataset.pid);
     if (!ranges?.length) continue;
     let {origin,shift} = geometry(p);
-    if (p.hidden || ranges.some(r => r.start < origin || r.end > cp(p.textContent).length + shift)) {
+    const length = cp(originalText(p)).length;
+    if (p.hidden || ranges.some(r => r.start < origin || r.end > length + shift)) {
       // 首段在阅读模式可能与标题重复。历史划线落在折叠区域时展开原段。
       p.hidden = false;
-      p.textContent = blocks.get(p.dataset.pid);
+      const expand = expandParagraph.get(p);
+      if (expand) {
+        expand();
+        expandParagraph.delete(p);
+      } else if (origin || length !== cp(blocks.get(p.dataset.pid)).length) {
+        p.textContent = blocks.get(p.dataset.pid);
+      }
       delete p.dataset.synthetic;
       delete p.dataset.origin;
       shift = 0;

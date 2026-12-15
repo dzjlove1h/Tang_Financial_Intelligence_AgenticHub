@@ -65,7 +65,9 @@ function domOffsets() {
     if (node.nodeType === Node.ELEMENT_NODE && node.matches(".fig, .vid, .media-note") && !node.parentElement.closest(".fig, .vid, .media-note")) {
       media.push({ kind: node.className.split(" ")[0], id: node.dataset.mediaId || null, before: seen,
         width: Number(node.querySelector("img")?.getAttribute("width")) || null, height: Number(node.querySelector("img")?.getAttribute("height")) || null });
-    } else if (node.nodeType === Node.TEXT_NODE && !inMedia(node)) {
+    } else if (node.nodeType === Node.ELEMENT_NODE && node.matches("a[data-url-text]")) {
+      seen += Array.from(node.dataset.urlText).length;
+    } else if (node.nodeType === Node.TEXT_NODE && !inMedia(node) && !node.parentElement.closest("a[data-url-text]")) {
       seen += Array.from(node.textContent).filter((char) => !/\s/u.test(char)).length;
     }
   }

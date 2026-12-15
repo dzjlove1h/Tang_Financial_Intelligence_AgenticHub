@@ -359,10 +359,11 @@ test("WeChat keeps reconstructed positions, labels inferences and does not repea
 });
 
 test("WeChat keeps a repeated texture behind its own paragraphs and respects image display widths", async (t) => {
+  const url = "https://example.org/report";
   const blocks = [
-    image(1, { purpose: "background", background_chars: 3 }),
+    image(1, { purpose: "background", background_chars: 3 + url.length }),
     image(2, { width: 430, height: 430, purpose: "qr", display_width: 161 }),
-    para("p1", "文 🌍"), image(1, { purpose: "background", background_chars: 0 }), para("p2","图"),
+    para("p1", "文 🌍 " + url), image(1, { purpose: "background", background_chars: 0 }), para("p2","图"),
     para("p3","下文"), image(3, { display_width: "12px", purpose: "background", background_chars: -1 }),
   ];
   const { page } = await open(t, { v2: () => ({ json: detail({content_blocks: blocks}) }) });
@@ -372,6 +373,7 @@ test("WeChat keeps a repeated texture behind its own paragraphs and respects ima
   assert.equal(await panel.locator("[data-texture]").count(),2);
   assert.equal(await panel.locator("button img").evaluate((img) => img.clientWidth),161);
   assert.equal(await panel.locator("p").count(),2);
+  assert.equal(await panel.locator("a").innerText(), "查看原文");
   assert.doesNotMatch(await panel.innerText(),/下文/);
   assert.equal(await prose(page).locator(".fig[data-texture]").count(),2);
   assert.equal(await panel.locator("[data-texture]").first().evaluate((fig) => fig.clientHeight === fig.parentElement.clientHeight), true);
@@ -488,6 +490,150 @@ test("R8 original links open the exact platform post and clear when another vers
       assert.equal(await page.locator(".fab-bar [aria-label='暂无原文链接']").isDisabled(), true);
     });
   }
+});
+
+test("R8a X 的长网址在正文显示为查看原文，标题和预览不露截断地址，平台入口仍指向原帖", async (t) => {
+  const sentence = "这是一条带站外报道链接的消息，正文和网址在同一段。";
+  const url = "https://news.example.org/articles/" + encodeURIComponent("一段很长的中文新闻标题") + "?from=x&ref=a%2Bb#story";
+  const body = sentence + " " + url;
+  const source = "https://x.com/news/status/123";
+  const item = detail({ platform: "x", title: body.slice(0, 100), body_preview: body.slice(0, 120),
+    source_url: source, body_text: body, content_blocks: [para("p1", body)] });
+  const { page } = await open(t, { list: () => ({ items: [item] }), v2: () => ({ json: item }) },
+    { viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
+  await page.context().route("https://news.example.org/**", route => route.fulfill({ body: "Original", contentType: "text/plain" }));
+  await page.goto(base);
+  const card = page.locator("#feed .item");
+  assert.equal(await card.locator("h3").innerText(), sentence);
+  assert.doesNotMatch(await card.innerText(), /https?:|%[A-F0-9]{2}/);
+  await card.click();
+  const link = prose(page).getByRole("link", { name: "查看原文", exact: true });
+  await link.waitFor();
+  assert.equal(await page.locator("#page-article h1").innerText(), sentence);
+  assert.equal(await prose(page).locator('[data-pid="p1"]').textContent(), sentence + " 查看原文");
+  assert.equal(await link.getAttribute("href"), url);
+  assert.equal(await link.getAttribute("rel"), "noopener noreferrer");
+  for (const selector of [".byline a", ".source-line a", ".fab-bar a"]) {
+    assert.equal(await page.locator("#page-article " + selector).getAttribute("href"), source);
+  }
+  for (const width of [375, 1280]) {
+    await page.setViewportSize({ width, height: 812 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.ok((await link.boundingBox()).width < 130);
+  }
+  const popup = page.waitForEvent("popup");
+  await link.focus();
+  await page.keyboard.press("Enter");
+  const opened = await popup;
+  await opened.waitForLoadState("domcontentloaded");
+  assert.equal(opened.url(), url);
+  assert.equal(await opened.evaluate(() => window.opener), null);
+  await opened.close();
+});
+
+test("R8d 所有平台的标题和预览都清理网址，正文保留括号和完整目标", async (t) => {
+  const link = "https://example.org/paper?lang=zh&v=2#intro";
+  const body = `项目主页（${link}），这里有介绍。`;
+  const items = ["wechat", "x", "douyin", "xiaohongshu"].map((platform, i) => detail({
+    id: uuid(i + 1), platform, title: "新项目 (" + link + ")", body_preview: body + " " + link.slice(0, 25),
+    body_text: body, content_blocks: [para("p1", body)],
+  }));
+  const { page } = await open(t, { list: () => ({ items }), v2: () => ({ json: items[0] }) });
+  await page.goto(base);
+  const cards = page.locator("#feed .item");
+  await cards.nth(3).waitFor();
+  assert.deepEqual(await cards.locator("h3").allTextContents(), items.map(() => "新项目"));
+  assert.deepEqual(await cards.locator(".item-text p").allTextContents(), items.map(() => "项目主页，这里有介绍。"));
+  await cards.first().click();
+  const p = prose(page).locator("p");
+  assert.equal(await p.textContent(), "项目主页（查看原文），这里有介绍。");
+  assert.equal(await p.locator("a").getAttribute("href"), link);
+  assert.equal(await page.locator("#page-article h1").innerText(), "新项目");
+});
+
+test("R8b 正文网址保留标点、命名链接和跨段选区，网址前后的私人划线和同事笔记不移位", async (t) => {
+  const url = "https://news.example.org/report?q=1%202#part";
+  const prefix = "📊详见：";
+  const suffix = "，后续数据见附表。";
+  const body = prefix + url + suffix;
+  const start = Array.from(prefix).length;
+  const end = start + url.length;
+  const blocks = [
+    para("p1", body, { marks: [{ start: end + 1, end: end + 5, bold: true }, { start: end + 6, end: end + 8, href: "https://example.org/table" }] }),
+    para("p2", url, { marks: [{ start: 0, end: url.length, href: url }] }),
+    para("p3", "结尾"),
+    para("p4", "javascript:alert(1) https://name@example.org/ https://[invalid"),
+  ];
+  const { page } = await open(t, { v2: () => ({ json: detail({ content_blocks: blocks }) }) });
+  await page.goto(`${base}/#/a/${ARTICLE}`);
+  const root = prose(page);
+  await root.waitFor();
+  assert.deepEqual(await root.locator("a").allTextContents(), ["查看原文", "附表", "查看原文"]);
+  assert.equal(await root.locator("p").first().textContent(), prefix + "查看原文" + suffix);
+  const result = await root.evaluate(async (root, { blocks, start, end }) => {
+    const { capture, paint } = await import("/mobile/selection.mjs");
+    const source = new Map(blocks.map(p => [p.id, p.text]));
+    const [first,, third] = root.querySelectorAll("p");
+    const select = (a, i, b, j) => {
+      const s = getSelection();
+      s.setBaseAndExtent(a, i, b, j);
+      const ranges = capture(root, source);
+      s.removeAllRanges();
+      return ranges.map(r => [r.paragraph_id, r.start, r.end, r.selected_text]);
+    };
+    const span = select(first.firstChild, 2, third.firstChild, 1);
+    const label = first.querySelector("a").firstChild;
+    const inside = select(label, 1, label, 3);
+    const mark = (id, start, end, peer = false) => ({ id, public: peer, status: "resolved", color: "yellow",
+      ranges: [{ paragraph_id: "p1", start, end }] });
+    const marks = [mark("before", 0, 1), mark("across", start + 3, end + 3, true), mark("after", end + 1, end + 5)];
+    paint(root, source, marks);
+    paint(root, source, marks);
+    const ink = key => [...first.querySelectorAll(key)].map(s => s.textContent).join("");
+    const own = ink('[data-marks="before"]') + ink('[data-marks="after"]');
+    const peer = ink("[data-public]");
+    const after = select(first.querySelector("strong"), 0, first.querySelector("strong"), first.querySelector("strong").childNodes.length);
+    paint(root, source, []);
+    return { span, inside, own, peer, after, text: first.textContent, href: first.querySelector("a").href };
+  }, { blocks, start, end });
+  assert.deepEqual(result.span, [["p1", 1, Array.from(body).length, body.slice(2)], ["p2", 0, url.length, url], ["p3", 0, 1, "结"]]);
+  assert.deepEqual(result.inside, [["p1", start, end, url]]);
+  assert.equal(result.own, "📊后续数据");
+  assert.equal(result.peer, "查看原文，后续");
+  assert.deepEqual(result.after, [["p1", end + 1, end + 5, "后续数据"]]);
+  assert.equal(result.text, prefix + "查看原文" + suffix);
+  assert.equal(result.href, url);
+});
+
+test("R8c 旧版纯文本的首段去重和历史划线展开均保留完整链接", async (t) => {
+  const heading = "这篇旧版文章的标题取自正文第一句。";
+  const url = "https://example.org/" + "x".repeat(105);
+  const body = heading + " " + url;
+  const item = detail({ platform: "x", title: body.slice(0, 100), body_text: body, source_url: null });
+  const { page } = await open(t, { v2: () => ({ json: item }) });
+  await page.addInitScript(() => {
+    globalThis.privateReader = { toolbar() {}, prepare() {}, open() {} };
+  });
+  await page.goto(`${base}/#/a/${ARTICLE}`);
+  const p = prose(page).locator('[data-pid="p1"]');
+  assert.equal(await p.innerText(), "查看原文");
+  assert.equal(await p.locator("a").getAttribute("href"), url);
+  assert.equal(await page.locator(".fab-bar [aria-label='暂无原文链接']").isDisabled(), true);
+  const selected = await p.evaluate(async (p, body) => {
+    const { capture, paint } = await import("/mobile/selection.mjs");
+    const blocks = new Map([["p1", body]]);
+    const root = p.closest(".prose");
+    const selection = getSelection();
+    selection.selectAllChildren(p);
+    const [segment] = capture(root, blocks);
+    selection.removeAllRanges();
+    paint(root, blocks, [{ id: "history", status: "resolved", color: "pink", ranges: [{ paragraph_id: "p1", start: 0, end: 2 }] }]);
+    return segment;
+  }, body);
+  assert.deepEqual(selected, { paragraph_id: "p1", selected_text: url, start: heading.length + 1, end: body.length });
+  assert.equal(await p.locator(".k-ink").innerText(), "这篇");
+  assert.equal(await p.textContent(), heading + " 查看原文");
+  assert.equal(await p.locator("a").getAttribute("href"), url);
 });
 
 test("R7 phone and desktop widths in light and dark themes keep the page inside the viewport", async (t) => {

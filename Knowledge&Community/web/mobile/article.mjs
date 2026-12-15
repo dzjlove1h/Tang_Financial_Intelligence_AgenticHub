@@ -5,11 +5,13 @@
 import { readArticle } from "./data.mjs";
 import { createGallery, recall, remember } from "./gallery.mjs";
 import { headImage, markSegments, mediaFacts, planBlocks, readable, readingEstimate } from "./reader-model.mjs";
+import { originalText, setContinuation } from "./selection.mjs";
 import { button, byline, displayTitle, el, errorText, fullTime, icon, platformBadge, platforms, sourceLink, stateBlock, toast } from "./ui.mjs";
 
 // 标题在句中被截断时，余下的正文以省略号衔接。
 function continuation(rest) {
   const trimmed = rest.replace(/^\s+/, "");
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
   if (!trimmed || /^[，。,.!！?？；;]/.test(trimmed)) return trimmed.replace(/^[，。,.!！?？；;\s]+/, "");
   return `…${trimmed}`;
 }
@@ -18,26 +20,28 @@ function continuation(rest) {
 function rich(node, block, override) {
   const value = override ?? block.text;
   if (override != null && globalThis.privateReader) {
-    const trimmed = block.text.trimEnd();
-    const generated = !trimmed.endsWith(value) && value.startsWith("…") ? 1 : 0;
-    node.dataset.synthetic = String(generated);
-    node.dataset.origin = String(Array.from(trimmed).length - Array.from(value).length + generated);
+    setContinuation(node, block.text, value, () => {
+      node.replaceChildren();
+      rich(node, block);
+    });
   }
   const marks = override == null ? block.marks : [];
   for (const segment of markSegments(value, marks)) {
+    if (segment.isUrl) {
+      const link = sourceLink({ sourceUrl: segment.href }, "source-link", "查看原文", icon("external"));
+      link.title = new URL(segment.href).hostname;
+      link.dataset.urlText = segment.text;
+      node.append(link);
+      continue;
+    }
     let child = document.createTextNode(segment.text);
     if (segment.highlight) child = el("mark", null, child);
     if (segment.italic) child = el("em", null, child);
     if (segment.bold) child = el("strong", null, child);
-    if (segment.href) {
-      const link = el("a", null, child);
-      link.href = segment.href;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      child = link;
-    }
+    if (segment.href) child = sourceLink({ sourceUrl: segment.href }, null, child);
     node.append(child);
   }
+  if (node.lastChild?.matches?.("a[data-url-text]")) node.lastChild.classList.add("trailing-url");
   if (block.id) node.dataset.pid = block.id;
   return node;
 }
@@ -257,7 +261,7 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
       const content = [];
       for (let node = figure.nextElementSibling; node && remaining > 0 && content.length < 200; node = node.nextElementSibling) {
         if (node.matches(".vid,.media-note,.texture-panel")) break;
-        if (!node.matches(".fig")) remaining -= Array.from(node.textContent.replace(/\s/g, "")).length;
+        if (!node.matches(".fig")) remaining -= Array.from(originalText(node).replace(/\s/g, "")).length;
         content.push(node);
       }
       if (remaining !== 0) continue;
