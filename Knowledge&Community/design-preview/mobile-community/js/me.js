@@ -1,6 +1,6 @@
 // 我的：首页（继续阅读与知识库优先）、收藏、划线、笔记、我的互动、阅读历史、消息、设置。
 import { avatar, banner, button, confirmSheet, dayKey, dayLabel, el, failText, go, icon, mast, platformBadge, platforms, read, sampleTag, sheet, skeleton, stateBlock, toast, topbar, when, write, clock } from "./core.js";
-import { articleSource, articles, bookmarks, canSee, colors, comments, folders, groupById, groups, highlights, history, joined, labels, live, myInbox, notes, people, postById, posts, quoteOf, saves, session, unread } from "./data.js";
+import { articleSource, articles, bookmarks, canSee, colors, comments, folders, groupById, groups, highlights, history, joined, labels, live, myInbox, notes, people, postById, posts, quoteOf, reports, saves, session, unread } from "./data.js";
 import { opItem, person } from "./opinion.js";
 import { folderSheet, highlightSheet, manageFolders, noteEditor } from "./knowledge.js";
 
@@ -51,6 +51,8 @@ export function meHome(page) {
       button(null, [icon("bookmark"), "收藏"], () => go("/me/saves")),
       button(null, [icon("clock"), "历史"], () => go("/me/history"))));
     for (const h of data.recent || []) body.append(button("recent", [el("q", null, el("span", `hl-inline c-${h.color}`, quoteOf(h))), el("small", null, `${articles[h.article].title} · ${when(h.at)}`)], () => highlightSheet(h, { onChange: load })));
+    // 「我的关注」由并行任务开发（web/mobile/follows.mjs），这里只标出入口位置，不做页面。
+    body.append(el("h2", "sec-h rule", "信息来源"), el("div", "rows", button("row", [icon("follow"), el("span", "row-main", "我的关注", el("small", null, "关注的公众号和账号，新内容进入信息广场")), el("span", "row-meta", "并行任务"), icon("chevronRight", "chev")], () => toast("「我的关注」由并行任务开发，入口放在这里；本预览不包含该页面"))));
     const n = unread();
     const joinedCount = groups.filter((g) => joined(g) && !g.archived_at).length;
     const rows = el("div", "rows",
@@ -59,11 +61,12 @@ export function meHome(page) {
       button("row", [icon("people"), el("span", "row-main", "我的群组", el("small", null, joinedCount ? `已加入 ${joinedCount} 个` : "还没有加入群组")), icon("chevronRight", "chev")], () => go("/plaza/groups")));
     body.append(el("h2", "sec-h rule", "企业广场"), rows);
     if (isAdmin()) {
-      const pending = 2;
+      // 正式版：读 GET /v1/community/reports?closed=false 第一页计数，有 next_cursor 时显示「50+」（接口不返回总数）。
+      const pending = reports.filter((r) => r.status === "pending").length;
       body.append(el("h2", "sec-h rule", "企业管理", el("small", null, "仅管理员可见，操作以服务端校验为准")), el("div", "rows",
         button("row", [icon("people"), el("span", "row-main", "成员管理", el("small", null, "邀请、重置密码、停用、角色")), icon("chevronRight", "chev")], () => go("/me/admin/members")),
         button("row", [icon("sliders"), el("span", "row-main", "群组管理", el("small", null, "创建、改名、成员、归档")), icon("chevronRight", "chev")], () => go("/plaza/groups")),
-        button("row", [icon("flag"), el("span", "row-main", "举报处理"), el("span", "pill-n", String(pending)), icon("chevronRight", "chev")], () => go("/me/admin/reports")),
+        button("row", [icon("flag"), el("span", "row-main", "举报处理"), pending ? el("span", "pill-n", String(pending)) : el("span", "row-meta", "没有待处理"), icon("chevronRight", "chev")], () => go("/me/admin/reports")),
         button("row", [icon("link"), el("span", "row-main", "来源引用许可", el("small", null, "按来源开通或关闭引用")), icon("chevronRight", "chev")], () => go("/me/admin/quotes")),
         button("row", [icon("list"), el("span", "row-main", "操作记录"), icon("chevronRight", "chev")], () => go("/me/admin/audit"))));
     }
