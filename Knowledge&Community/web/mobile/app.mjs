@@ -49,7 +49,7 @@ const viewer = (images, index, options) => imageViewer.open(images, index, optio
 
 // ── 模块 ──
 const feed = createFeed({ channels: $("#channels"), root: $("#feed"), onOpen: (item) => go(`#/a/${item.id}`, item) });
-const flash = createFlash({ tabs: $("#flash-tabs"), root: $("#flash") });
+const flash = createFlash({ tabs: $("#flash-tabs"), cats: $("#flash-cats"), root: $("#flash") });
 const plaza = createPlaza({ tabs: $("#plaza-tabs"), root: $("#plaza"), onOpenStory: (story) => go(`#/demo/${story.id}`, story) });
 const me = createMe($("#me"));
 const summary = createSummary($("#summary-sheet"), {

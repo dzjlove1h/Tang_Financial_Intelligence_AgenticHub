@@ -7,6 +7,15 @@
       "port": 4173
     },
     {
+      "name": "mobile-flash-real",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "set DATA_PLATFORM_URL=http://127.0.0.1:18761&& set MOBILE_PORT=4191&& node scripts/serve-mobile.mjs"
+      ],
+      "port": 4191
+    },
+    {
       "name": "mobile-v2-design",
       "runtimeExecutable": "node",
       "runtimeArgs": [

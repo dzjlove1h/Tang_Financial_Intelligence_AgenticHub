@@ -1,10 +1,13 @@
-// 财经电报：四个频道（全部 / 财联社 / 金十数据 / 重点）的只读快讯时间线。
-// 每条只展示发布时间、正文、原文链接、重点标签和来源五个字段；正文一律按纯文本渲染。
+// 财经电报：四个一级频道（全部 / 财联社 / 金十数据 / 重点）× 七个分类选项（不限分类 + 中台六类）的只读快讯时间线。
+// 一级频道与分类相互独立、可组合；切换频道保留分类。筛选交给中台，每个组合独立保存进度。
+// 每条只展示发布时间、正文、原文链接、重点标签和来源五个字段；正文一律按纯文本渲染，不叠加分类标签。
 // 用户在看历史时，新快讯照常写入列表但保持当前阅读位置，用「有 N 条新快讯」提示，点了再回到最新。
 import { client } from "./data.mjs";
-import { FLASH_CHANNELS, FLASH_PLATFORMS, readingFields } from "./flash-model.mjs";
+import { FLASH_CATEGORIES, FLASH_CHANNELS, FLASH_PLATFORMS, filterKey, readingFields } from "./flash-model.mjs";
 import { createFlashSync } from "./flash-sync.mjs";
 import { button, dayKey, dayLabel, el, errorText, icon, skeleton, stateBlock } from "./ui.mjs";
+
+const ANY_CATEGORY = "不限分类";
 
 const clock = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
 const fullClock = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
@@ -15,10 +18,12 @@ function flashError(error) {
   return errorText(error);
 }
 
-export function createFlash({ tabs, root, request = (path, options) => client.request(path, { endpoint: path.split("?")[0], retry: false, ...options }),
+export function createFlash({ tabs, cats, root, request = (path, options) => client.request(path, { endpoint: path.split("?")[0], retry: false, ...options }),
   openStream = (url) => new EventSource(url) }) {
   let active = false;
   let channel = "all";
+  let category = null;
+  const filter = () => filterKey(channel, category);
   let unseen = new Set();
   let loadingMore = null;
   let moreError = null;
@@ -45,20 +50,12 @@ export function createFlash({ tabs, root, request = (path, options) => client.re
     onStatus: (next) => { status = next; keepPosition(paintStatus); },
   });
 
-  // ── 频道 ──
+  // ── 一级频道 ──
   for (const { key, label } of FLASH_CHANNELS) {
     const tab = button("channel", label, () => {
       if (channel === key) return jumpToLatest();
       channel = key;
-      paintTabs();
-      unseen = new Set();
-      moreError = null;
-      loadingMore = null;
-      line.className = "flash-status";
-      line.replaceChildren();
-      clearList();
-      window.scrollTo(0, 0);
-      if (active) sync.open(channel);
+      switchFilter();
       tab.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
     }, { "aria-pressed": "false" });
     tab.dataset.value = key;
@@ -67,7 +64,60 @@ export function createFlash({ tabs, root, request = (path, options) => client.re
   function paintTabs() {
     for (const tab of tabs.children) tab.setAttribute("aria-pressed", String(tab.dataset.value === channel));
   }
+
+  // ── 二级分类：单选，横向滑动；「不限分类」清除分类限制 ──
+  // 外层是吸顶的栏（底色、分隔线），内层轨道负责横向滚动和两端渐隐，渐隐不会让栏底色变透明。
+  const track = el("div", "flash-cat-track");
+  cats.replaceChildren(track);
+  for (const value of [null, ...FLASH_CATEGORIES]) {
+    const chip = button("flash-cat", value ?? ANY_CATEGORY, () => {
+      if (category === value) return jumpToLatest();
+      category = value;
+      switchFilter();
+      centerChip(chip);
+    }, { "aria-pressed": "false" });
+    chip.dataset.value = value ?? "";
+    track.append(chip);
+  }
+  function paintCats() {
+    for (const chip of track.children) chip.setAttribute("aria-pressed", String(chip.dataset.value === (category ?? "")));
+  }
+  // 只在分类轨道内横向滚动，不牵动页面纵向位置。
+  function centerChip(chip) {
+    const left = chip.offsetLeft - (track.clientWidth - chip.offsetWidth) / 2;
+    track.scrollTo({ left: Math.max(0, left), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }
+  // 两端还有未露出的选项时显示渐隐，提示可以横向滑动。
+  function paintEdges() {
+    const max = track.scrollWidth - track.clientWidth;
+    track.classList.toggle("more-start", track.scrollLeft > 2);
+    track.classList.toggle("more-end", max - track.scrollLeft > 2);
+  }
+  track.addEventListener("scroll", paintEdges, { passive: true });
+  new ResizeObserver(paintEdges).observe(track);
   paintTabs();
+  paintCats();
+
+  // 切换任一筛选：旧订阅与请求由同步层关闭，列表换成新组合的进度。
+  // 筛选栏已吸顶时停在吸顶位置，栏位不跳动，方便连续点选；未吸顶时不滚动。
+  function switchFilter() {
+    paintTabs();
+    paintCats();
+    unseen = new Set();
+    moreError = null;
+    loadingMore = null;
+    line.className = "flash-status";
+    line.replaceChildren();
+    clearList();
+    window.scrollTo(0, Math.min(window.scrollY, stuckAt()));
+    if (active) sync.open(filter());
+  }
+  // 频道栏本身吸顶时量不出原位，用它上方随页面滚走的品牌行推算开始吸顶的滚动距离。
+  const stuckAt = () => {
+    const above = tabs.previousElementSibling;
+    if (!above) return 0;
+    return Math.max(0, above.getBoundingClientRect().bottom + window.scrollY - (parseFloat(getComputedStyle(tabs).top) || 0));
+  };
 
   function clearList() {
     rows.clear();
@@ -114,7 +164,8 @@ export function createFlash({ tabs, root, request = (path, options) => client.re
   }
 
   // ── 阅读位置：不在最新处时，记录视口内首条的位置，变更后补偿滚动，内容不跳 ──
-  const barBottom = () => tabs.getBoundingClientRect().bottom;
+  // 两级筛选栏一起吸顶，以分类栏底边为阅读区上沿。
+  const barBottom = () => cats.getBoundingClientRect().bottom;
   const atLatest = () => window.scrollY <= 4 || list.getBoundingClientRect().top >= barBottom() - 4;
   function anchors() {
     const edge = barBottom();
@@ -173,13 +224,13 @@ export function createFlash({ tabs, root, request = (path, options) => client.re
       paintTail(null);
       return;
     }
+    // 同步层已按代数丢弃旧筛选的结果，这里再核对一次，任何情况下都不把别的组合画进当前列表。
+    if (store.key !== filter()) return;
     if (detail.reason === "first" || detail.reason === "reset") list.replaceChildren();
     const browsing = active && !atLatest() && ["live", "catchup"].includes(detail.reason);
-    const before = new Set(rows.keys());
     keepPosition(() => reconcile(store));
-    if (browsing && detail.added) {
-      for (const id of rows.keys()) if (!before.has(id)) unseen.add(id);
-    }
+    // 只有本列表第一次出现、且已渲染出来的快讯才计入提示；修订、补充分类、移出后再归入都不重复提醒。
+    if (browsing) for (const id of detail.fresh || []) if (rows.has(id)) unseen.add(id);
     for (const id of unseen) if (!store.has(id)) unseen.delete(id);
     paintPill();
     paintTail(store);
@@ -202,18 +253,31 @@ export function createFlash({ tabs, root, request = (path, options) => client.re
   function paintTail(store) {
     if (!store) { tail.replaceChildren(); return; }
     if (!store.size && store.exhausted) {
-      const label = FLASH_CHANNELS.find((item) => item.key === channel)?.label;
-      list.replaceChildren(stateBlock({
-        title: channel === "important" ? "暂时没有重点快讯" : "暂时没有快讯",
-        text: channel === "all" ? "有新快讯时会自动出现在这里" : `${label}的新快讯会自动出现在这里`,
-        action: channel === "all" ? null : "查看全部", onAction: () => tabs.firstElementChild.click(),
-      }));
+      list.replaceChildren(emptyState());
       tail.replaceChildren();
       return;
     }
     if (loadingMore) tail.replaceChildren(el("span", "spinner"));
     else if (moreError) tail.replaceChildren(button("btn small ghost", `${flashError(moreError)} · 点此重试`, () => { moreError = null; void more(); }));
     else tail.replaceChildren(store.exhausted ? "已经到底了" : "");
+  }
+
+  // 空状态说明当前组合，并给出放宽一级的出口：有分类先「不限分类」，否则回到「全部」。
+  function emptyState() {
+    const label = FLASH_CHANNELS.find((item) => item.key === channel)?.label;
+    const kind = channel === "important" ? "重点快讯" : "快讯";
+    if (category) {
+      return stateBlock({
+        title: `暂时没有${category}${kind}`,
+        text: `${channel === "all" ? "" : `${label} · `}${category}的新快讯会自动出现在这里`,
+        action: ANY_CATEGORY, onAction: () => track.firstElementChild.click(),
+      });
+    }
+    return stateBlock({
+      title: `暂时没有${kind}`,
+      text: channel === "all" ? "有新快讯时会自动出现在这里" : `${label}的新快讯会自动出现在这里`,
+      action: channel === "all" ? null : "查看全部", onAction: () => tabs.firstElementChild.click(),
+    });
   }
 
   function paintStatus() {
@@ -292,7 +356,8 @@ export function createFlash({ tabs, root, request = (path, options) => client.re
       if (active) return;
       active = true;
       document.documentElement.classList.add("flash-active");
-      if (sync.channel === channel) sync.resume(); else sync.open(channel);
+      if (sync.channel === filter()) sync.resume(); else sync.open(filter());
+      paintEdges();
     },
     leave() {
       if (!active) return;
@@ -302,6 +367,7 @@ export function createFlash({ tabs, root, request = (path, options) => client.re
     },
     jumpToLatest,
     get channel() { return channel; },
+    get category() { return category; },
     get unseen() { return unseen.size; },
   };
 }
