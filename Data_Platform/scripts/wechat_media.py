@@ -190,11 +190,26 @@ class ArticleMedia(HTMLParser):
     def handle_starttag(self, tag, attrs):
         a = {k: v or "" for k, v in attrs}
         src = a.get("data-src") or a.get("src", "")
+        sizes = re.findall(r"(?:^|;)\s*background-size\s*:\s*([^;]+)", a.get("style", ""), re.I)
+        size = (
+            re.fullmatch(r"\s*(\d{1,3})px\s+(\d{1,3})px\s*", sizes[0], re.I)
+            if len(sizes) == 1
+            else None
+        )
         for style in re.findall(
             r"(?:^|;)\s*background(?:-image)?\s*:\s*([^;]+)", a.get("style", ""), re.I
         ):
             for bg in re.findall(r"""url\(\s*['"]?([^)'"]+)""", style, re.I):
-                self.add("image", bg.strip(), purpose="background")
+                metadata = {}
+                if size and tag != "img" and "/mmbiz_svg/" in bg:
+                    width, height = map(int, size.groups())
+                    if (
+                        min(width, height) > 0
+                        and max(width, height) <= 64
+                        and min(width, height) <= 24
+                    ):
+                        metadata["css_size"] = [width, height]
+                self.add("image", bg.strip(), purpose="background", **metadata)
         if tag == "img":
             self.add("image", _image_source(a), **_image_metadata(a))
         elif tag == "video":

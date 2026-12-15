@@ -9,8 +9,9 @@ from urllib.parse import parse_qsl, urlsplit
 from xml.sax.saxutils import escape
 
 from scripts.wechat_articles import article_id
-from scripts.wechat_layout import ReadingParser
+from scripts.wechat_layout import ReadingParser, asset_reference
 from scripts.wechat_media import ArticleMedia, public_url, video_metadata
+from scripts.wechat_preview import align_preview
 from scripts.wechat_response import pack_response, public_link, validate_page
 from scripts.x_public_io import PublicIndex
 
@@ -26,6 +27,7 @@ class PublicArticle(HTMLParser):
         self.body = []
         self.depth = 0
         self.complete = False
+        self.preview = False
         self.publisher = ""
         self.publisher_tag = None
         self.cover = ""
@@ -42,6 +44,14 @@ class PublicArticle(HTMLParser):
         elif self.depth:
             self.depth += tag == "div"
             self.body.append(self.get_starttag_text())
+        elif (
+            self.complete
+            and tag == "a"
+            and "anticrawler_goto_link" in (props.get("class") or "").split()
+        ):
+            # A real link in the page footer, not the name in a script or a
+            # guess based on article length. The body above is a preview.
+            self.preview = True
         elif props.get("id") == "js_name":
             self.publisher = ""
             self.publisher_tag = tag
@@ -101,6 +111,8 @@ def _parts(
         covers.add("cover", share, cover_source="share")
     assets = [*parser.assets.values(), *covers.assets.values()]
     layout["counts"].update(original_cover=bool(original), share_cover=bool(share))
+    if page.preview:
+        layout["coverage"] = "preview"
     if not text and not assets:
         raise ValueError("article_body_missing")
     if len(text) > 2_000_000:
@@ -194,13 +206,23 @@ def structure_page(article: dict, page: str, response: dict) -> dict:
         raise ValueError("article_media_unresolved")
     if not text and not any(a["role"] in {"image", "video", "player"} for a in assets):
         raise ValueError("article_body_missing")
+    preview = layout.get("coverage") == "preview"
+    if preview:
+        text, layout = align_preview(text, layout, article.get("public_text") or "")
+    # Display size hints belong to the media object. They must not change the
+    # edition identity or detach existing inline references during media repair.
+    sizes = {asset_reference(a): a.pop("css_size") for a in assets if "css_size" in a}
+    hints = {asset_reference(a): a.pop("display_hint") for a in assets if "display_hint" in a}
     return {
         **article,
         "public_text": text,
         "assets": assets,
         "reading_layout": layout,
-        "detail_source": "wechat_public_page",
-        "media_status": "extracted",
+        **({"css_sizes": sizes} if sizes else {}),
+        **({"image_hints": hints} if hints else {}),
+        "detail_source": "wechat_public_preview" if preview else "wechat_public_page",
+        "media_status": "detail_unavailable" if preview else "extracted",
+        **({"detail_error": "article_preview_only"} if preview else {}),
         "web_response": response,
     }
 

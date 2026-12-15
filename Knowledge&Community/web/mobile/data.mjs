@@ -64,6 +64,8 @@ export async function listContents({ platform, cursor, signal }) {
 function fromV2(raw) {
   const owner = { id: raw.id, version: raw.version };
   const layout = LAYOUTS.has(raw.layout_source) ? raw.layout_source : "original";
+  const preview = raw.platform === "wechat" && Number.isSafeInteger(raw.source_preview?.visible_chars)
+    && raw.source_preview.visible_chars >= 0 ? raw.source_preview : null;
   let blocks = (Array.isArray(raw.content_blocks) ? raw.content_blocks : []).map((block) => blockOf(block, owner)).filter(Boolean);
   // 只有确实没有可用块时才退到 body_text。
   const fallback = !readable(blocks) && Boolean(text(raw.body_text).trim());
@@ -72,6 +74,7 @@ function fromV2(raw) {
     via: "v2", id: raw.id, version: raw.version, platform: text(raw.platform), title: text(raw.title),
     author: text(raw.author_name), sourceUrl: originalUrl(raw.source_url) || "", bodyText: text(raw.body_text),
     layout: fallback ? "text" : layout, ...timeOf(raw), ...factsOf(raw), blocks,
+    ...(preview ? { previewChars: preview.visible_chars, continued: count(preview.retained_chars) > 0 } : {}),
   };
 }
 

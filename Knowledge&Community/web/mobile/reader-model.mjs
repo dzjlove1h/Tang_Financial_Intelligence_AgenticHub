@@ -51,6 +51,9 @@ export function mediaOf(raw, owner) {
     type: raw.type, role: text(raw.role), mediaId, availability, url, thumb,
     ...(poster ? { poster } : {}),
     ...(["background", "decoration", "qr", "promotion"].includes(raw.purpose) ? { purpose: raw.purpose } : {}),
+    ...(Number.isSafeInteger(raw.display_width) && raw.display_width >= 32 && raw.display_width <= 2048 ? { displayWidth: raw.display_width } : {}),
+    ...(raw.purpose === "background" && Number.isSafeInteger(raw.background_chars)
+      && raw.background_chars >= 0 && raw.background_chars <= 2000000 ? { backgroundChars: raw.background_chars } : {}),
     mediaType: text(raw.media_type), width: positive(raw.width), height: positive(raw.height), alt: text(raw.alt).trim(),
   };
 }

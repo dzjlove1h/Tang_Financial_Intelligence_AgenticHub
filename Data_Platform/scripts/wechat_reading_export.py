@@ -1,9 +1,14 @@
-"""Fetch an already known public article URL. No search, account session or desktop interaction."""
+"""Fetch a known article URL, with optional operator verification in an isolated web browser."""
 
 import json
+import os
 import subprocess
+import threading
+import time
+from contextlib import closing
 from importlib import import_module
 
+from scripts.wechat_interactive import ArticleBrowser, progress
 from scripts.wechat_response import public_link, validate_page
 from scripts.weixinmp_adapter import MAX_BYTES
 
@@ -11,6 +16,53 @@ from scripts.weixinmp_adapter import MAX_BYTES
 verify = import_module(
     "tools.WeixinMp-Python-Collector-Verify-Windows-x64.WeixinMp-Windows-x64.WeixinMpVerify"
 )
+_OPERATOR = threading.Lock()
+
+
+def _operator_read(url: str) -> str:
+    # The worker has a finite lease. Include time spent waiting behind another
+    # article in this budget. No database transaction is held while waiting.
+    try:
+        timeout = int(os.getenv("DP_WECHAT_VERIFICATION_TIMEOUT", "180"))
+    except ValueError as exc:
+        raise ValueError("verification_required") from exc
+    if not 15 <= timeout <= 300:
+        raise ValueError("verification_required")
+    deadline = time.monotonic() + timeout
+    if not _OPERATOR.acquire(timeout=timeout):
+        raise ValueError("verification_required")
+    try:
+        remaining = round(deadline - time.monotonic())
+        if remaining < 15:
+            raise ValueError("verification_required")
+        with closing(ArticleBrowser()) as browser:
+            progress("browser_opening", None)
+            page = browser.read(url, remaining, lambda event: progress(event, None))
+            progress("article_received", None)
+            return page
+    except ValueError as exc:
+        # Preserve the existing non-retryable queue result. Closing the window
+        # must not trigger three more popups through the transport retry path.
+        progress("browser_stopped", None)
+        raise ValueError("verification_required") from exc
+    finally:
+        _OPERATOR.release()
+
+
+def _worker_page(url: str, interactive_queue: bool) -> str | dict[str, str]:
+    try:
+        return request_page(url)
+    except ValueError as exc:
+        if (
+            interactive_queue
+            and str(exc) == "verification_required"
+            and os.getenv("DP_WECHAT_VERIFY_IN_BROWSER") == "1"
+        ):
+            # The private queue forwards only readingPage to the store. Keep
+            # the transport with this document, including across a parse retry.
+            # The ordinary HTTP and legacy export contracts remain plain text.
+            return {"source": "browser", "html": _operator_read(url)}
+        raise
 
 
 def request_page(url: str, evidence: dict | None = None) -> str:
@@ -60,7 +112,7 @@ def reading_export(payload: dict, *, classify_verification: bool = False) -> dic
     if not url.startswith("https://"):
         return {**payload, "readingError": "article_body_missing"}
     try:
-        page = request_page(url)
+        page = _worker_page(url, classify_verification)
     except ValueError as exc:
         error = str(exc)
         if error.startswith("http_"):

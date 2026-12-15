@@ -27,6 +27,8 @@ from app.storage import audit
 from scripts.collector_timing import measure_stage
 from scripts.wechat_articles import checked_assets
 from scripts.wechat_cover import mark_repeated_cover
+from scripts.wechat_decoration import MIME as DECORATION_MIME
+from scripts.wechat_decoration import archive_decoration, is_tiny_background
 from scripts.wechat_identity import resolve
 from scripts.wechat_layout import asset_reference
 from scripts.wechat_media import downloadable
@@ -136,6 +138,14 @@ def _stage_article(cur, source, key, observations):
         }
         previous = prior["payload"]
         incoming = best.get("reading_layout")
+        if incoming and incoming.get("coverage") == "preview":
+            if (
+                prior.get("reading_layout") and prior["reading_layout"].get("coverage") != "preview"
+            ) or len(assets) > len(normalized):
+                raise ValueError("article_layout_conflict")
+            current_text = "".join((previous.get("body_text") or "").split())
+            if not "".join(payload["body_text"].split()).startswith(current_text):
+                raise ValueError("article_text_conflict")
         # A complete, verified edition owns its exact media set. A partial replay may
         # supplement legacy media but must not append obsolete covers to an ordered edition.
         if not incoming:
@@ -228,9 +238,11 @@ def _stage_article(cur, source, key, observations):
     raw_hint = {"role": "raw", "has_html": bool(response)}
     if response:
         raw_hint.update(
-            rules=RULE_VERSION, html_sha256=response["sha256"], html_bytes=response["size"]
+            rules=(best.get("reading_layout") or {}).get("rules", RULE_VERSION),
+            html_sha256=response["sha256"],
+            html_bytes=response["size"],
         )
-    elif best.get("detail_error"):
+    if best.get("detail_error"):
         raw_hint["detail_error"] = best["detail_error"]
     jobs = register_objects(
         cur,
@@ -241,6 +253,8 @@ def _stage_article(cur, source, key, observations):
         raw=None if reuse_raw else raw,
         raw_url=best["article_url"],
         raw_hint=raw_hint,
+        css_sizes=best.get("css_sizes"),
+        image_hints=best.get("image_hints"),
     )
     return jobs, not existing
 
@@ -265,6 +279,8 @@ def register_objects(
     raw: bytes | None = None,
     raw_url: str | None = None,
     raw_hint: dict | None = None,
+    css_sizes: dict[str, list[int]] | None = None,
+    image_hints: dict[str, dict] | None = None,
 ) -> list[ArticleObject]:
     """Register deterministic version-scoped intents. Existing and retired rows stay intact."""
     prefix = f"wechat/{source_id}/{content['id']}/v{content['version']}"
@@ -296,6 +312,17 @@ def register_objects(
         else:
             oid, object_key = media_target(prefix, asset)
         display = raw_hint if role == "raw" else media_presentation(asset, positions)
+        hints = {}
+        if role == "image" and image_hints:
+            hints = _image_hints(asset, image_hints.get(display["ref"], {}))
+            display.update(hints)
+        if (
+            role == "image"
+            and css_sizes
+            and is_tiny_background(asset, css_sizes.get(display["ref"]))
+        ):
+            display["css_size"] = css_sizes[display["ref"]]
+            asset = {**asset, "css_size": display["css_size"]}
         cur.execute(
             """INSERT INTO data.content_objects(id,content_id,version,kind,source_url,object_key,status,expires_at,presentation)
                        SELECT %s,%s,%s,%s,%s,%s,'reference',now()+make_interval(days=>p.retention_days),%s
@@ -318,11 +345,43 @@ def register_objects(
                 kind,
             ),
         )
+        if hints and not cur.rowcount:
+            # Re-parsing the identical edition can add display metadata to a
+            # retained file. Never replace its bytes, version, ref, or position.
+            cur.execute(
+                """UPDATE data.content_objects SET presentation=presentation || %s::jsonb
+                   WHERE id=%s AND (content_id,version)=(%s,%s) AND kind='image'
+                     AND status IN ('reference','pending','ready')
+                     AND presentation->>'role'='image' AND presentation->>'ref'=%s
+                     AND (expires_at IS NULL OR expires_at>now())
+                     AND NOT presentation @> %s::jsonb""",
+                (Json(hints), oid, content["id"], content["version"], display["ref"], Json(hints)),
+            )
         if object_key:
             jobs.append(
                 ArticleObject(oid, object_key, prefix, asset, raw if role == "raw" else None)
             )
     return jobs
+
+
+def _image_hints(asset: dict, hints: dict) -> dict:
+    result = {}
+    width = hints.get("display_width")
+    if type(width) is int and 32 <= width <= 2048:
+        result["display_width"] = width
+    if hints.get("purpose") == "qr" and not asset.get("purpose"):
+        result["purpose"] = "qr"
+    spans = hints.get("tile_chars")
+    if (
+        asset.get("purpose") == "background"
+        and isinstance(spans, list)
+        and 0 < len(spans) <= 20000
+        and all(type(n) is int and 0 <= n <= 2000000 for n in spans)
+    ):
+        result["tile_chars"] = spans
+    if result:
+        result["display_rules"] = "wechat-display.1"
+    return result
 
 
 def media_presentation(asset: dict, positions: dict[str, int]) -> dict:
@@ -354,7 +413,7 @@ def _transfer(job, folder):
     with database() as cur:
         cur.execute("SELECT pg_advisory_xact_lock_shared(731019)")
         cur.execute(
-            """SELECT o.status,o.sha256,c.source_id,p.basis FROM data.content_objects o
+            """SELECT o.status,o.sha256,c.source_id,p.basis,o.presentation->'css_size' AS css_size FROM data.content_objects o
                        JOIN data.contents c ON c.id=o.content_id JOIN data.content_versions v ON v.content_id=c.id AND v.version=o.version
                        JOIN data.retention_policies p ON p.source_id=c.source_id AND p.kind=o.kind
                        WHERE o.id=%s AND o.object_key=%s AND c.status='active' AND p.storage_allowed AND o.status IN ('reference','pending','ready')
@@ -380,6 +439,8 @@ def _transfer(job, folder):
             except ClientError as exc:
                 if exc.response["ResponseMetadata"]["HTTPStatusCode"] != 404:
                     raise
+        geometry = {}
+        size = asset.get("css_size") or row.get("css_size")
         if raw is not None:
             digest = hashlib.sha256(raw).hexdigest()
             mime = "application/json"
@@ -397,6 +458,16 @@ def _transfer(job, folder):
                 )
             if object_hash(store, key, object_store.BUCKET) != digest:
                 raise ValueError("snapshot_checksum_mismatch")
+        elif is_tiny_background(asset, size):
+            digest = archive_decoration(store, object_store.BUCKET, key, asset, size, row["sha256"])
+            mime = DECORATION_MIME
+            geometry = {
+                "role": "decoration",
+                "purpose": "decoration",
+                "css_size": size,
+                "source_mime": "image/svg+xml",
+                "classification": "wechat-css-vector.1",
+            }
         else:
             result = archive_asset(
                 folder,
@@ -410,7 +481,6 @@ def _transfer(job, folder):
                 raise ValueError(result.get("reason", result["status"]))
             digest = result["sha256"]
             mime = store.head_object(Bucket=object_store.BUCKET, Key=key)["ContentType"]
-        geometry = {}
         if mime.startswith("image/"):
             with closing(
                 store.get_object(Bucket=object_store.BUCKET, Key=key, Range="bytes=0-65535")["Body"]
@@ -429,6 +499,7 @@ def _transfer(job, folder):
                 (key, oid),
             )
         audit(cur, row["source_id"], oid, None, "stored", row["basis"])
+        return geometry.get("role", asset["role"])
 
 
 def _retain_failed_reference(oid, key, code):
@@ -622,8 +693,7 @@ def archive_objects(
         ]
         for job, future in tasks:
             try:
-                future.result()
-                ready[job.asset["role"]] += 1
+                ready[future.result() or job.asset["role"]] += 1
             except (
                 OSError,
                 HTTPException,
@@ -638,6 +708,8 @@ def archive_objects(
                 elif isinstance(exc, ValueError) and str(exc) in {
                     "storage_not_enabled_or_withdrawn",
                     "snapshot_checksum_mismatch",
+                    "invalid_wechat_decoration",
+                    "incomplete_decoration",
                     "archived_media_digest_changed",
                     "Unsupported media signature",
                     "Incomplete media body",

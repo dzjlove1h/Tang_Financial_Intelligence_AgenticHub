@@ -24,6 +24,7 @@ from .reading import (
     incomplete_articles,
     media_block,
     presentation,
+    reading_assets,
 )
 from .reading_images import MAX_BYTES, thumbnail
 
@@ -62,6 +63,13 @@ class ParagraphBlock(BaseModel):
     header: bool | None = None
 
 
+class SourcePreview(BaseModel):
+    """Non-whitespace characters from the visible preview and any retained continuation."""
+
+    visible_chars: int = Field(ge=0)
+    retained_chars: int = Field(ge=0)
+
+
 class ArticleDetail(BaseModel):
     id: UUID
     platform: str
@@ -81,6 +89,9 @@ class ArticleDetail(BaseModel):
     ready_media_count: int
     content_status: Literal["ready", "partial", "unavailable", "missing"]
     layout_source: Literal["original", "grouped", "text", "empty"]
+    source_preview: SourcePreview | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     cover: Cover | None
     content_blocks: list[Annotated[ParagraphBlock | MediaBlock, Field(discriminator="type")]]
 
@@ -95,6 +106,14 @@ def _blocks(body, layout, assets):
             refs = {
                 (asset.get("presentation") or {}).get("ref"): m
                 for asset, m in zip(assets, media, strict=True)
+            }
+            textures = {
+                meta["ref"]: iter(meta["tile_chars"])
+                for asset in assets
+                if (meta := asset.get("presentation") or {}).get("ref")
+                and meta.get("display_rules") == "wechat-display.1"
+                and meta.get("purpose") == "background"
+                and isinstance(meta.get("tile_chars"), list)
             }
             for asset, block in zip(assets, media, strict=True):
                 poster_ref = (asset.get("presentation") or {}).get("poster_ref")
@@ -115,7 +134,12 @@ def _blocks(body, layout, assets):
                 elif slot.get("style") == "divider":
                     ordered.append(ParagraphBlock(id=f"d{pos}", text="", style="divider"))
                 elif slot.get("ref") and (medium := refs.get(slot["ref"])):
-                    ordered.append(medium.model_copy(update={"alt": slot.get("alt")}))
+                    update = {"alt": slot.get("alt")}
+                    if slot["ref"] in textures:
+                        span = next(textures[slot["ref"]], None)
+                        if type(span) is int and 0 <= span <= 2000000:
+                            update["background_chars"] = span
+                    ordered.append(medium.model_copy(update=update))
             return "original", ordered
     paragraphs = [
         ParagraphBlock(id=f"p{i}", text=line) for i, line in enumerate(body.splitlines(), 1) if line
@@ -147,11 +171,20 @@ def article_detail(content_id: UUID, actor: CurrentActor, version: int | None) -
         assets = catalog(cursor, [article])[(article["id"], article["version"])]
         incomplete = bool(incomplete_articles(cursor, [article]))
     body = article["body_text"]
-    layout, blocks = _blocks(body, article.pop("layout"), assets)
+    structure = article.pop("layout")
+    layout, blocks = _blocks(body, structure, reading_assets(article["platform"], assets))
+    preview = None
+    if article["platform"] == "wechat" and (structure or {}).get("coverage") == "preview":
+        counts = structure.get("counts", {})
+        preview = SourcePreview(
+            visible_chars=counts.get("preview_chars", 0),
+            retained_chars=counts.get("retained_chars", 0),
+        )
     return ArticleDetail(
         **article,
         display_time=article["published_at"] or article["collected_at"].isoformat(),
         layout_source=layout,
+        source_preview=preview,
         content_blocks=blocks,
         **presentation(article["platform"], len(body), assets, incomplete=incomplete),
     )

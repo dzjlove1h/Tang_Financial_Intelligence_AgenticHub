@@ -67,14 +67,14 @@ def validate_page(page: str, *, complete: bool = True) -> None:
 def pack_response(page: str, url: str, *, source: str = "http") -> dict:
     """Keep exact UTF-8 bytes and request evidence. Never guess the timestamp of a supplied file."""
     data = page.encode()
-    if len(data) > MAX_PAGE or source not in {"http", "file"}:
+    if len(data) > MAX_PAGE or source not in {"http", "file", "browser"}:
         raise ValueError("article_page_invalid")
     return {
         "schema": 1,
         "url": public_link(url),
         "source": source,
-        "captured_at": datetime.now(UTC).isoformat() if source == "http" else None,
-        "status": 200 if source == "http" else None,
+        "captured_at": datetime.now(UTC).isoformat() if source != "file" else None,
+        "status": 200 if source != "file" else None,
         "encoding": "utf-8",
         "size": len(data),
         "sha256": hashlib.sha256(data).hexdigest(),
@@ -103,7 +103,8 @@ def unpack_response(response: dict, url: str, *, aliases: Collection[str] = ()) 
         if (
             response["schema"] != 1
             or response["encoding"] != "utf-8"
-            or (response["source"], response["status"]) not in {("http", 200), ("file", None)}
+            or (response["source"], response["status"])
+            not in {("http", 200), ("browser", 200), ("file", None)}
             or not 0 < response["size"] <= MAX_PAGE
             or len(response["gzip_base64"]) > 11_000_000
         ):

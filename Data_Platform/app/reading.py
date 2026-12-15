@@ -47,6 +47,12 @@ class MediaBlock(BaseModel):
     )
     source_width: int | None = Field(default=None, exclude_if=lambda value: value is None)
     source_ratio: float | None = Field(default=None, exclude_if=lambda value: value is None)
+    display_width: int | None = Field(
+        default=None, ge=32, le=2048, exclude_if=lambda value: value is None
+    )
+    background_chars: int | None = Field(
+        default=None, ge=0, le=2000000, exclude_if=lambda value: value is None
+    )
     poster_media_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     poster_url: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
@@ -76,7 +82,8 @@ def incomplete_articles(db, rows: list[dict]) -> set[tuple]:
            JOIN data.contents c ON c.id=page.id AND c.platform='wechat' AND c.status='active'
            JOIN data.content_versions v ON (v.content_id,v.version)=(c.id,page.version)
            WHERE v.body_erased_at IS NULL AND data.body_visible(c.source_id,c.id,v.version)
-             AND (coalesce((v.snapshot#>>'{reading_layout,counts,missing_source}')::int,0)>0
+             AND (v.snapshot#>>'{reading_layout,coverage}'='preview'
+               OR coalesce((v.snapshot#>>'{reading_layout,counts,missing_source}')::int,0)>0
                OR (v.snapshot#>'{reading_layout,counts}' IS NOT NULL AND EXISTS (
                  SELECT 1 FROM jsonb_array_elements(v.snapshot#>'{reading_layout,blocks}') b
                  WHERE b ? 'ref' AND NOT EXISTS (
@@ -150,6 +157,9 @@ def media_block(asset: dict) -> MediaBlock:
         else None,
         source_width=meta.get("source_width"),
         source_ratio=meta.get("source_ratio"),
+        display_width=meta.get("display_width")
+        if meta.get("display_rules") == "wechat-display.1"
+        else None,
     )
 
 
@@ -220,10 +230,18 @@ def _cover(platform, assets, media):
     return None
 
 
+def reading_assets(platform: str, assets: list[dict]) -> list[dict]:
+    """Leave the full audit catalog intact. Only exclude verified WeChat template vectors."""
+    if platform != "wechat":
+        return assets
+    return [a for a in assets if (a.get("presentation") or {}).get("role") != "decoration"]
+
+
 def presentation(
     platform: str, body_chars: int, assets: list[dict], *, incomplete: bool = False
 ) -> dict:
     """Return matching list/detail indicators. Counts exclude dedicated covers and posters."""
+    assets = reading_assets(platform, assets)
     media = [media_block(a) for a in assets]
     cover = _cover(platform, assets, media)
     images = [m for m in media if m.type == "image" and m.role not in {"cover", "poster"}]

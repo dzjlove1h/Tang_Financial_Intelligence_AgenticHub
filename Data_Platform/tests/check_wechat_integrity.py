@@ -373,6 +373,11 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(str(row["id"]), cid)
         self.assertEqual(row["source_url"], URL)
         args = repair.options(["--source-id", sid, "--url", links.LONG, "--apply"])
+        with patch.object(repair, "request_page", side_effect=AssertionError):
+            paused = repair.process(row, args)
+        self.assertEqual((paused["source"], paused["requests"]), ("checkpoint", 0))
+        # A non-interactive retry of the URL must now be explicit, even via a known alias.
+        args = repair.options(["--source-id", sid, "--url", links.LONG, "--apply", "--refresh"])
         with (
             patch.object(
                 repair,

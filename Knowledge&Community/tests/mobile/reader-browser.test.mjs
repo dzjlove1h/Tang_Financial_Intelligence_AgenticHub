@@ -274,6 +274,37 @@ test("R5 media states: video reference, processing, unavailable and an expired p
   });
 });
 
+test("WeChat labels the preview boundary without dropping the saved continuation", async (t) => {
+  const { page } = await open(t, {
+    v2: () => ({ json: detail({ content_status: "partial", source_preview: { visible_chars: 2, retained_chars: 5 },
+      content_blocks: [para("p1", "前文"), image(1), para("p2", "已有文字。")] }) }),
+  });
+  await page.goto(`${base}/#/a/${ARTICLE}`);
+  await prose(page).locator(".fig.loaded img").waitFor();
+  assert.match(await page.locator("#page-article .read-facts").innerText(), /原文网页仅展示前 2 字，后文沿用已保存的文字/);
+  assert.deepEqual(await shape(page), ["P", "FIGURE.fig", "P"]);
+  assert.match(await prose(page).innerText(), /已有文字。/);
+});
+
+test("WeChat keeps a repeated texture behind its own paragraphs and respects image display widths", async (t) => {
+  const blocks = [
+    image(1, { purpose: "background", background_chars: 3 }),
+    image(2, { width: 430, height: 430, purpose: "qr", display_width: 161 }),
+    para("p1", "文 🌍"), image(1, { purpose: "background", background_chars: 0 }), para("p2","图"),
+    para("p3","下文"), image(3, { display_width: "12px", purpose: "background", background_chars: -1 }),
+  ];
+  const { page } = await open(t, { v2: () => ({ json: detail({content_blocks: blocks}) }) });
+  await page.goto(`${base}/#/a/${ARTICLE}`);
+  const panel = prose(page).locator(".texture-panel");
+  await panel.locator("button img").waitFor();
+  assert.equal(await panel.locator("[data-texture]").count(),2);
+  assert.equal(await panel.locator("button img").evaluate((img) => img.clientWidth),161);
+  assert.equal(await panel.locator("p").count(),2);
+  assert.doesNotMatch(await panel.innerText(),/下文/);
+  assert.equal(await prose(page).locator(".fig[data-texture]").count(),2);
+  assert.equal(await panel.locator("[data-texture]").first().evaluate((fig) => fig.clientHeight === fig.parentElement.clientHeight), true);
+});
+
 test("WeChat keeps the video poster in place and retries only the interrupted body picture", async (t) => {
   let attempts = 0;
   const player = { type: "video", role: "player", media_id: uuid(110), availability: "reference_only",

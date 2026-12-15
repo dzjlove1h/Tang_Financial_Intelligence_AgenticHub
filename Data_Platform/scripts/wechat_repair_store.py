@@ -17,6 +17,8 @@ from scripts.wechat_layout import asset_reference
 from scripts.wechat_response import bound_link, public_link, unpack_response
 
 MAX_RAW = 20_000_000
+NEEDS_VERIFICATION = """(coalesce(raw.issue,legacy.issue,'')='verification_required'
+    OR (coalesce(raw.phase,'')='verification' AND raw.issue IS NOT NULL))"""
 SOURCES = """
     FROM data.sources s JOIN data.source_accounts a ON a.id=s.account_id
     WHERE a.platform='wechat' AND s.business_status='active'
@@ -34,6 +36,7 @@ def targets(
     limit: int,
     after: str | None,
     failures: bool,
+    verification_only: bool = False,
 ) -> list[dict]:
     """Return only eligible current versions. Dates are inclusive in Asia/Shanghai."""
     filters, args = [], []
@@ -52,6 +55,8 @@ def targets(
     if after:
         filters.append("c.id>%s::uuid")
         args.append(after)
+    if verification_only:
+        filters.append(NEEDS_VERIFICATION)
     if failures:
         filters.append("""(raw.issue IS NOT NULL OR legacy.issue IS NOT NULL OR EXISTS (
             SELECT 1 FROM data.content_objects o WHERE (o.content_id,o.version)=(c.id,c.version)
@@ -70,12 +75,14 @@ def targets(
                        ARRAY(SELECT al.article_key FROM data.wechat_article_aliases al
                              WHERE (al.source_id,al.content_id)=(c.source_id,c.id)) AS aliases,
                        raw.id AS raw_id,raw.object_key,raw.sha256,raw.has_html,raw.status AS raw_status,
-                       coalesce(raw.issue,legacy.issue) AS issue,raw.repair_run_id
+                       coalesce(raw.issue,legacy.issue) AS issue,raw.repair_run_id,
+                       {NEEDS_VERIFICATION} AS verification_pending
                 FROM src JOIN data.contents c ON c.source_id=src.id
                 JOIN data.content_versions v ON (v.content_id,v.version)=(c.id,c.version)
                 LEFT JOIN LATERAL (
                     SELECT o.id,o.object_key,o.sha256,o.status,
                            o.status='ready' AND o.presentation->>'has_html'='true' AS has_html,
+                           o.presentation#>>'{{processing,phase}}' AS phase,
                            o.presentation->>'repair_run_id' AS repair_run_id,
                            coalesce(o.presentation#>>'{{processing,error}}',o.presentation->>'detail_error') AS issue
                     FROM data.content_objects o
@@ -293,6 +300,13 @@ def _lock(cur, row: dict, response: dict | None = None) -> None:
 
 def guard_edition(row: dict, article: dict) -> None:
     """Reject a destructive downgrade. Only whitespace changes or a verified extension may replace text."""
+    prior_layout = row.get("layout")
+    if (
+        prior_layout
+        and prior_layout.get("coverage") != "preview"
+        and article["reading_layout"].get("coverage") == "preview"
+    ):
+        raise ValueError("article_layout_conflict")
     old = "".join((row["body_text"] or "").split())
     new = "".join(article["public_text"].split())
     if (
@@ -348,6 +362,16 @@ def stage(row: dict, article: dict) -> tuple[dict, list[ArticleObject], int]:
             or edition["layout"] != article["reading_layout"]
         ):
             raise ValueError("edition_integrity_failed")
+        if added and row.get("id"):
+            # A recovery snapshot can be a second raw object. Finish the
+            # checkpoint on the original intent only after committing its successor.
+            cur.execute(
+                """UPDATE data.content_objects SET presentation=jsonb_set(
+                       presentation,'{processing,verification}','"superseded"'::jsonb)
+                   WHERE (content_id,version)=(%s,%s) AND kind='raw'
+                       AND presentation#>>'{processing,verification}' IN ('opening','waiting')""",
+                (row["id"], row["version"]),
+            )
         return {**row, **edition, "run_id": source["run_id"]}, jobs, added
 
 
@@ -423,14 +447,23 @@ def record(row: dict, report: dict) -> None:
             }
         if report["transfers"] or report["new_versions"]:
             extra["last_transfer"] = report
+        # A media-only or offline replay is independent from a pending page
+        # refresh. Retain the latter's checkpoint, including concurrent waits.
+        local_replay = report.get("source") in {"manifest", "saved"}
         cur.execute(
             """UPDATE data.content_objects o SET presentation=coalesce(o.presentation,'{}'::jsonb)
                         || %s::jsonb
-                        || jsonb_build_object('processing', %s::jsonb || jsonb_build_object('at',clock_timestamp()))
+                        || jsonb_build_object(
+                            CASE WHEN %s AND (
+                              o.presentation#>>'{processing,error}'='verification_required' OR
+                              (o.presentation#>>'{processing,phase}'='verification'
+                               AND o.presentation#>>'{processing,error}' IS NOT NULL))
+                            THEN 'last_local_processing' ELSE 'processing' END,
+                            %s::jsonb || jsonb_build_object('at',clock_timestamp()))
                        WHERE o.id=(SELECT r.id FROM data.content_objects r JOIN data.contents c ON c.id=r.content_id
                         WHERE (r.content_id,r.version)=(%s,%s) AND r.kind='raw'
                           AND r.status IN ('reference','pending','ready') AND (r.expires_at IS NULL OR r.expires_at>now())
                         ORDER BY (r.presentation->>'has_html'='true') DESC NULLS LAST,
                                  (r.object_key=c.raw_object_key) DESC NULLS LAST,r.created_at DESC LIMIT 1)""",
-            (Json(extra), Json(report), row["id"], row["version"]),
+            (Json(extra), local_replay, Json(report), row["id"], row["version"]),
         )

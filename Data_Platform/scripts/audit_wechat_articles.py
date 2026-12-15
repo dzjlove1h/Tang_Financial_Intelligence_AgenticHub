@@ -25,6 +25,7 @@ AUDIT_SQL = """
            to_char(c.published_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') AS day,
            to_char(c.collected_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') AS collected,
            v.snapshot ? 'reading_layout' AS layout, length(c.body_text) AS chars,
+           v.snapshot#>>'{reading_layout,coverage}' AS coverage,
            CASE WHEN c.status='active' AND v.body_erased_at IS NULL
                      AND data.body_visible(c.source_id,c.id,c.version)
                 THEN v.snapshot->'wechat_media' END AS manifest,
@@ -155,6 +156,9 @@ def scan(*, inspect_raw: bool, verify_files: bool, workers: int) -> list[dict]:
             raw_data[i] if inspect_raw else (bool(hint.get("has_html")), "", "catalog")
         )
         issue = (hint.get("processing") or {}).get("error") or hint.get("detail_error") or legacy
+        pending_verification = issue == "verification_required" or bool(
+            issue and (hint.get("processing") or {}).get("phase") == "verification"
+        )
         if issue and not re.fullmatch("[a-zA-Z0-9_]{1,80}", str(issue)):
             issue = "detail_error"
         results.append(
@@ -169,10 +173,15 @@ def scan(*, inspect_raw: bool, verify_files: bool, workers: int) -> list[dict]:
                 active=row["status"] == "active",
                 visible=bool(row["visible"]),
                 layout=bool(row["layout"]),
+                preview=row["coverage"] == "preview",
+                verification_pending=pending_verification,
                 cover=cover.source if cover else "-",
                 images=api["image_count"],
                 videos=api["video_count"],
                 ready=api["ready_media_count"],
+                decorations=sum(
+                    (a["presentation"] or {}).get("role") == "decoration" for a in media
+                ),
                 body_ready=sum(
                     a["kind"] == "image"
                     and (a["presentation"] or {}).get("role", "image") == "image"
@@ -222,6 +231,8 @@ def metrics(rows: list[dict]) -> dict:
         "有就绪正文图": lambda r: r["body_ready"] > 0,
         "无就绪正文图": lambda r: not r["body_ready"],
         "有HTML": lambda r: r["html"],
+        "原文仅预览": lambda r: r["preview"],
+        "有归档模板装饰": lambda r: r["decorations"] > 0,
         "可重解析": lambda r: r["html"] and r["visible"] and r["active"],
         "需再取网页": lambda r: not r["html"] and r["fetchable"] and r["visible"] and r["active"],
         "已知处理失败": lambda r: r["error"] != "-" or r["retry"] or r["file_errors"],
@@ -229,7 +240,7 @@ def metrics(rows: list[dict]) -> dict:
         "媒体待处理": lambda r: r["pending"] > 0,
         "含仅引用对象": lambda r: r["ref_only"] > 0,
         "原文排版": lambda r: r["layout"],
-        "验证页": lambda r: r["error"] == "verification_required",
+        "验证页": lambda r: r["verification_pending"],
         "文件待核实": lambda r: r["unknown_files"] > 0,
         "正文图全部仅引用": lambda r: r["image_refs"] > 0 and r["image_refs"] == r["images"],
         "清单与可见对象不符": lambda r: r["association_errors"] > 0,

@@ -20,6 +20,7 @@ from scripts.persist_wechat_history import ArticleObject, archive_objects
 from scripts.wechat_article_detail import identify_page, page_title, structure_page
 from scripts.wechat_articles import article_id
 from scripts.wechat_cover import mark_repeated_cover
+from scripts.wechat_interactive import ArticleBrowser, progress
 from scripts.wechat_reading_export import request_page
 from scripts.wechat_response import MAX_PAGE, RULE_VERSION, pack_response
 
@@ -53,9 +54,17 @@ def _page(row: dict, url: str, args: argparse.Namespace, report: dict) -> tuple[
         if len(data) > MAX_PAGE:
             raise ValueError("response_too_large")
         return data.decode("utf-8"), None
-    if args.reparse or (row["has_html"] and not args.refresh):
+    # A refresh can be interrupted even when an older snapshot exists.
+    # An explicit request to resume must not succeed by rereading that copy.
+    resume = row.get("verification_pending") and getattr(args, "verify_in_browser", False)
+    if args.reparse or (row["has_html"] and not args.refresh and not resume):
         report["source"] = "saved"
         return store.saved_response(row, row["source_url"])
+    if row.get("verification_pending") and not args.refresh:
+        # A previous run already identified this challenge. Never poll the
+        # publisher while it is pending, even across independent invocations.
+        report["source"] = "checkpoint"
+        raise ValueError("verification_required")
     report["source"] = "http"
     for attempt in range(1, args.attempts + 1):
         report["requests"] = attempt
@@ -82,6 +91,7 @@ def _archive(jobs: list[ArticleObject], args: argparse.Namespace, report: dict) 
         "archived_media_digest_changed",
         "storage_not_enabled_or_withdrawn",
         "unsupported_media_signature",
+        "invalid_wechat_decoration",
         "media_kind_mismatch",
         "unexpected_media_redirect",
     }
@@ -120,12 +130,51 @@ def _manifest_counts(assets: list[dict], report: dict) -> None:
 
 
 def _prepare(row: dict, args: argparse.Namespace, report: dict) -> dict:
-    with _phase(report, "read"):
-        article = store.article_input(row)
-        request = row.get("request_url", article["article_url"])
-        page, saved = _page(row, request, args, report)
-        if saved:
-            request = saved["url"]
+    try:
+        with _phase(report, "read"):
+            article = store.article_input(row)
+            request = row.get("request_url", article["article_url"])
+            page, saved = _page(row, request, args, report)
+            if saved:
+                request = saved["url"]
+    except ValueError as error:
+        browser = getattr(args, "browser", None)
+        if str(error) != "verification_required" or report.get("source") not in {
+            "http",
+            "checkpoint",
+        }:
+            raise
+        if not browser:
+            report.update(phase="deferred", verification="deferred")
+            raise
+        with _phase(report, "verification"):
+            report.update(
+                source="browser", last_failure="verification_required", verification="opening"
+            )
+
+            def announce(event: str) -> None:
+                if event == "verification_waiting":
+                    report["verification"] = "waiting"
+                progress(event, report["content_id"])
+                if args.apply and row["id"]:
+                    store.record(row, {**report, "error": "verification_required"})
+
+            announce("browser_opening")
+            try:
+                page = browser.read(request, args.verification_timeout, announce)
+            except KeyboardInterrupt as interrupt:
+                report["verification"] = "cancelled"
+                raise ValueError("verification_cancelled") from interrupt
+            except ValueError as failure:
+                report["verification"] = {
+                    "verification_timeout": "timed_out",
+                    "verification_cancelled": "cancelled",
+                }.get(str(failure), "failed")
+                raise
+            saved = None
+            report["browser_status"] = 200
+            report["verification"] = "returned" if report["verification"] == "waiting" else "direct"
+            progress("article_received", report["content_id"])
     with _phase(report, "identify"):
         if not row["id"]:
             article["title"] = page_title(page)
@@ -142,8 +191,16 @@ def _prepare(row: dict, args: argparse.Namespace, report: dict) -> dict:
         report["bytes"] = response["size"]
     try:
         with _phase(report, "parse"):
-            structured = structure_page(article, page, response)
+            structured = structure_page(
+                {**article, "public_text": row.get("body_text") or ""}, page, response
+            )
+            if structured.get("detail_error") == "article_preview_only":
+                report["coverage"] = "preview"
+                report["warning"] = "article_preview_only"
+                report["rules"] = structured["reading_layout"]["rules"]
             report["counts"] = structured["reading_layout"]["counts"]
+            if structured.get("css_sizes"):
+                report["decoration_candidates"] = len(structured["css_sizes"])
             _manifest_counts(structured["assets"], report)
         with _phase(report, "validate"):
             store.guard_edition(row, structured)
@@ -238,7 +295,7 @@ def process(row: dict, args: argparse.Namespace) -> dict:
         report["error"] = _code(error)
     finally:
         report["ms"]["total"] = round((time.perf_counter() - started) * 1000, 2)
-        if args.apply:
+        if args.apply and report.get("source") != "checkpoint":
             try:
                 store.record(row, report)
             except FAILURES as error:
@@ -259,6 +316,11 @@ def options(argv: list[str] | None = None) -> argparse.Namespace:
         "--failures",
         action="store_true",
         help="Only articles with recorded failures or pending objects",
+    )
+    parser.add_argument(
+        "--pending-verification",
+        action="store_true",
+        help="Select verification errors and interrupted waits only. With --inspect or --apply enable the visible browser",
     )
     parser.add_argument("--limit", type=int, default=10)
     parser.add_argument(
@@ -285,13 +347,41 @@ def options(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--workers", type=int, choices=range(1, 5), default=2)
     parser.add_argument("--attempts", type=int, choices=range(1, 5), default=2)
+    parser.add_argument(
+        "--verify-in-browser",
+        action="store_true",
+        help="On a verification page, pause in a fresh visible browser and resume after operator verification",
+    )
+    parser.add_argument(
+        "--verification-timeout",
+        type=int,
+        default=600,
+        help="Seconds to wait for the operator (15–3600)",
+    )
     action = parser.add_mutually_exclusive_group()
     action.add_argument(
         "--inspect", action="store_true", help="Read/parse and verify without writing"
     )
     action.add_argument("--apply", action="store_true", help="Write only the selected items")
     args = parser.parse_args(argv)
-    scope = any((args.content_id, args.account, args.from_date, args.to_date, args.failures))
+    if args.pending_verification and (args.inspect or args.apply):
+        args.verify_in_browser = True
+    if not 15 <= args.verification_timeout <= 3600:
+        parser.error("Choose a verification timeout of 15–3600 seconds")
+    if args.verify_in_browser and (
+        args.html_file or args.media_only or args.reparse or not (args.apply or args.inspect)
+    ):
+        parser.error("Browser verification requires --inspect or --apply with a possible HTTP read")
+    scope = any(
+        (
+            args.content_id,
+            args.account,
+            args.from_date,
+            args.to_date,
+            args.failures,
+            args.pending_verification,
+        )
+    )
     if not 1 <= args.limit <= 100 or len(args.content_id) > args.limit:
         parser.error("Choose a limit of 1–100 covering all requested IDs")
     if not (scope or args.url) or bool(args.url) != bool(args.source_id):
@@ -320,19 +410,39 @@ def main(argv: list[str] | None = None) -> int:
                 args.to_date,
                 args.limit,
                 str(args.after_id) if args.after_id else None,
-                args.failures,
+                args.failures and not args.pending_verification,
+                args.pending_verification and not ids,
             )
         )
-        if not rows or (ids and {str(r["id"]) for r in rows} != set(ids)):
+        if ids and {str(r["id"]) for r in rows} != set(ids):
+            raise ValueError("empty_or_ineligible_selection")
+        if args.pending_verification and ids:
+            # Validate the full request before filtering so an ineligible ID
+            # cannot be silently skipped, but a completed ID can be resumed past.
+            rows = [r for r in rows if r["verification_pending"]]
+        if not rows:
+            if args.pending_verification:
+                print(json.dumps(dict(phase="no_pending_verification", count=0)))
+                return 0
             raise ValueError("empty_or_ineligible_selection")
     except FAILURES as error:
         print(json.dumps(dict(phase="selection", error=_code(error))))
         return 2
     failed = False
-    for row in rows:
-        result = process(row, args)
-        print(json.dumps(result, ensure_ascii=True), flush=True)
-        failed |= bool(result.get("error"))
+    args.browser = ArticleBrowser() if args.verify_in_browser else None
+    try:
+        for index, row in enumerate(rows):
+            result = process(row, args)
+            paused = result.get("phase") == "verification" and result.get("error")
+            if paused:
+                result["remaining"] = len(rows) - index - 1
+            print(json.dumps(result, ensure_ascii=True), flush=True)
+            failed |= bool(result.get("error"))
+            if paused:
+                break
+    finally:
+        if args.browser:
+            args.browser.close()
     return int(failed)
 
 

@@ -108,21 +108,73 @@ class ReadingParser(HTMLParser):
         self.table = 0
         self.row = 0
         self.column = 0
+        self.chars = 0
+        self.textures = []
+        self.last_picture_line = 0
 
     def _emit(self, block):
         if len(self.blocks) >= MAX_BLOCKS:
             raise ValueError("article_too_many_blocks")
         self.blocks.append(block)
 
-    def _attachments(self, alt: str = "") -> None:
+    def _display(self, asset: dict, prior: dict, tag: str, style: str) -> None:
+        """Keep only constrained layout facts, without copying CSS or evaluating it."""
+        hints = {}
+        if tag == "img" and asset.get("purpose") != "background":
+            widths = re.findall(
+                r"(?:^|;)\s*width\s*:\s*([1-9]\d{1,3})px\s*(?:!important)?\s*(?=;|$)", style, re.I
+            )
+            if len(widths) == 1 and 32 <= int(widths[0]) <= 2048:
+                hints["display_width"] = int(widths[0])
+            # A square alone is insufficient. Require a nearby explicit scan
+            # instruction and no intervening illustration.
+            start = max(self.last_picture_line, len(self.lines) - 3)
+            context = "".join(line[-80:] for line in self.lines[start:])[-80:]
+            self.last_picture_line = len(self.lines)
+            if (
+                not asset.get("purpose")
+                and asset.get("source_ratio") == 1
+                and self.blocks
+                and "line" in self.blocks[-1]
+                and re.search(
+                    r"(?:扫码(?:报名|注册|参与|关注|加入)|扫描(?:下方)?二维码)[^。！？]{0,48}$",
+                    context,
+                )
+            ):
+                hints["purpose"] = "qr"
+        if (
+            asset.get("purpose") == "background"
+            and tag not in VOID
+            and re.search(r"(?:^|;)\s*background-repeat\s*:\s*repeat\s*(?=;|$)", style, re.I)
+        ):
+            hints["tile_chars"] = []
+        if asset is prior:
+            if hints:
+                prior["display_hint"] = hints
+        else:
+            previous = prior.get("display_hint", {})
+            for key in list(previous):
+                if key not in hints or (key != "tile_chars" and previous[key] != hints[key]):
+                    previous.pop(key)
+        if (tiles := prior.get("display_hint", {}).get("tile_chars")) is not None:
+            self.textures.append((len(self.stack), tiles, len(tiles), self.chars))
+            tiles.append(None)
+
+    def _attachments(self, alt: str = "", tag: str = "", style: str = "") -> None:
         # Drain events, not a deduplicated gallery. A file can have many positions.
         for asset in self.media.assets.values():
             role = asset["role"]
             ref = asset_reference(asset)
-            self.assets.setdefault(ref, asset)
+            prior = self.assets.setdefault(ref, asset)
+            # Never suppress a shared file if any occurrence is an illustration,
+            # has a different size, or lacks explicit CSS dimensions.
+            if prior.get("css_size") != asset.get("css_size"):
+                prior.pop("css_size", None)
             if role not in {"image", "video", "player"}:
                 continue
             self._flush()
+            if role == "image":
+                self._display(asset, prior, tag, style)
             self.counts["image_slots" if role == "image" else "video_slots"] += 1
             if asset.get("purpose") == "background":
                 self.counts["backgrounds"] += 1
@@ -153,6 +205,7 @@ class ReadingParser(HTMLParser):
     def handle_data(self, data):
         if self.stack and self.stack[-1][3]:
             return
+        self.chars += len("".join(data.split()))
         fmt = self.stack[-1][2] if self.stack else {}
         for i, part in enumerate(data.split("\n")):
             if i:
@@ -208,7 +261,7 @@ class ReadingParser(HTMLParser):
             for asset in self.media.assets.values()
         ):
             self.counts["missing_source"] += 1
-        self._attachments(a.get("alt", "").strip() if tag == "img" else "")
+        self._attachments(a.get("alt", "").strip() if tag == "img" else "", tag, a.get("style", ""))
         if tag not in VOID:
             self.stack.append((tag, style, {**fmt, **_marks(tag, a)}, False))
 
@@ -222,6 +275,9 @@ class ReadingParser(HTMLParser):
             self._attachments()
         for index in range(len(self.stack) - 1, -1, -1):
             if self.stack[index][0] == tag:
+                while self.textures and self.textures[-1][0] >= index:
+                    _, spans, pos, start = self.textures.pop()
+                    spans[pos] = self.chars - start
                 del self.stack[index:]
                 return
 

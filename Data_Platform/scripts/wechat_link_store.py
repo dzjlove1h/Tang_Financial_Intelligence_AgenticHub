@@ -71,6 +71,8 @@ def _checkpoint(
 def _quality(cur, job: dict, key: str, stored: bool) -> dict:
     cur.execute(
         """SELECT c.id,length(c.body_text) AS chars,v.snapshot->'wechat_media' AS media,
+                  v.snapshot#>>'{reading_layout,coverage}' AS coverage,
+                  count(*) FILTER (WHERE o.kind='image' AND o.presentation->>'role'='decoration') AS decorations,
                   count(*) FILTER (WHERE o.kind='image' AND o.presentation->>'role'='image'
                         AND o.status='ready') AS ready
            FROM data.contents c JOIN data.content_versions v ON v.content_id=c.id AND v.version=c.version
@@ -85,7 +87,9 @@ def _quality(cur, job: dict, key: str, stored: bool) -> dict:
         raise ValueError("result_content_mismatch")
     cur.execute("SELECT link FROM data.wechat_link_jobs WHERE job_id=%s", (job["id"],))
     link = cur.fetchone()["link"]
-    error = link.get("detail_error")
+    # A successful transfer can still have covered only the publicly visible prefix.
+    # Report this on both first ingestion and subsequent duplicate cache hits.
+    error = "article_preview_only" if row["coverage"] == "preview" else link.get("detail_error")
     assets = row["media"] or []
     return dict(
         external_content_id=key,
@@ -94,7 +98,7 @@ def _quality(cur, job: dict, key: str, stored: bool) -> dict:
         body_available=bool(row["chars"]),
         export_body_chars=link.get("export_body_chars", 0),
         media_references=len(assets),
-        image_references=sum(a["role"] == "image" for a in assets),
+        image_references=max(0, sum(a["role"] == "image" for a in assets) - row["decorations"]),
         images_ready=row["ready"],
         media_status="detail_unavailable" if error else "extracted",
         detail_error=error,
@@ -247,8 +251,15 @@ def precheck(job: dict, card: dict | None = None) -> dict:
         )
 
 
-def parse_page(job: dict, page: str) -> None:
-    """Verify the first-party page. Persist only normalized fields, never the HTML or cookies."""
+def parse_page(job: dict, page: str | dict[str, str]) -> None:
+    """Verify the document and stage the governed response. Reject invalid handoff or identity."""
+    transport = "http"
+    if isinstance(page, dict):
+        if set(page) != {"source", "html"} or page["source"] != "browser":
+            raise ValueError("article_page_invalid")
+        transport, page = "browser", page["html"]
+    if not isinstance(page, str):
+        raise ValueError("article_page_invalid")
     source = describe(job["source_id"])
     with database() as cur:
         row = _locked(cur, job)
@@ -262,7 +273,7 @@ def parse_page(job: dict, page: str) -> None:
             and article["collector_account_id"] != source["external_account_id"]
         ):
             raise ValueError("account_id_mismatch")
-        parsed = verified_detail(article, page)
+        parsed = verified_detail(article, page, source=transport)
         if (
             datetime.fromisoformat(parsed["published_at"])
             .astimezone(ZoneInfo("Asia/Shanghai"))

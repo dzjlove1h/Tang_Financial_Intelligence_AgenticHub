@@ -147,14 +147,19 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
 
   function imageFigure(item, block, ctx) {
     if (block.availability !== "ready" || !block.url) return pendingNote(item, block);
-    const at = ctx.gallery.push({ url: block.url, width: block.width, height: block.height, alt: block.alt }) - 1;
+    const texture = item.platform === "wechat" && block.purpose === "background" && block.backgroundChars != null;
+    const at = texture ? -1 : ctx.gallery.push({ url: block.url, width: block.width, height: block.height, alt: block.alt }) - 1;
     const figure = el("figure", "fig");
     if (item.platform === "wechat" && block.purpose === "background") figure.classList.add("source-background");
+    if (texture) {
+      figure.dataset.texture = String(block.backgroundChars);
+      figure.setAttribute("aria-hidden", "true");
+    }
     let retryOnce = item.platform === "wechat";
     const draw = () => {
-      const open = button("fig-btn", null, () => viewer(ctx.gallery, at), { "aria-label": `查看大图 ${at + 1}` });
+      const open = texture ? el("div", "fig-btn") : button("fig-btn", null, () => viewer(ctx.gallery, at), { "aria-label": `查看大图 ${at + 1}` });
       const image = el("img");
-      image.alt = block.alt && block.alt !== "图片" ? block.alt : `配图 ${at + 1}`;
+      image.alt = texture ? "" : block.alt && block.alt !== "图片" ? block.alt : `配图 ${at + 1}`;
       image.loading = ctx.eager-- > 0 ? "eager" : "lazy";
       image.decoding = "async";
       if (block.width && block.height) {
@@ -162,7 +167,8 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
         image.height = block.height;
         image.style.aspectRatio = `${block.width} / ${block.height}`;
         // 原图比版心窄时按原尺寸显示，不放大小图标和分隔线。
-        open.style.maxWidth = `${block.width}px`;
+        const width = item.platform === "wechat" && block.displayWidth ? Math.min(block.width, block.displayWidth) : block.width;
+        if (!texture) open.style.maxWidth = `${width}px`;
         if (block.height / block.width > 2.2) figure.classList.add("tall");
       }
       if (block.mediaType === "image/gif") figure.classList.add("gif");
@@ -241,6 +247,24 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
     return wrap;
   }
 
+  // 底纹只覆盖和原网页字数完全一致的相邻块。出现合并段落等歧义时保留窄分隔图。
+  function placeTextures(prose) {
+    for (const figure of [...prose.querySelectorAll(":scope > .fig[data-texture]")].reverse()) {
+      let remaining = Number(figure.dataset.texture);
+      if (!remaining) continue;
+      const content = [];
+      for (let node = figure.nextElementSibling; node && remaining > 0 && content.length < 200; node = node.nextElementSibling) {
+        if (node.matches(".vid,.media-note,.texture-panel")) break;
+        if (!node.matches(".fig")) remaining -= Array.from(node.textContent.replace(/\s/g, "")).length;
+        content.push(node);
+      }
+      if (remaining !== 0) continue;
+      const panel = el("section", "texture-panel");
+      figure.before(panel);
+      panel.append(figure, ...content);
+    }
+  }
+
   // 段落、表格、列表等按阅读计划排进 prose；非原文版式时去掉与标题重复的首段。
   function proseOf(item, article, blocks, heading, ctx) {
     const prose = el("div", "prose");
@@ -286,6 +310,7 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
       if (item.sourceUrl) empty.append(sourceLink(item, "btn small ghost", `去${where(item)}阅读原文`, icon("external")));
       prose.append(empty);
     }
+    if (item.platform === "wechat" && article.layout === "original") placeTextures(prose);
     return prose;
   }
 
@@ -327,7 +352,10 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
     addOriginal(meta, item);
     box.append(title, meta);
     const facts = mediaFacts(article);
-    if (article.contentStatus === "partial") facts.push("部分媒体暂不可读");
+    if (article.previewChars != null) {
+      const scope = article.previewChars ? `原文网页仅展示前 ${article.previewChars} 字` : "原文网页仅提供预览";
+      facts.push(article.continued ? `${scope}，后文沿用已保存的文字` : scope);
+    } else if (article.contentStatus === "partial") facts.push("部分媒体暂不可读");
     if (facts.length) box.append(el("div", "read-facts", ...facts.map((fact) => el("span", null, fact))));
     box.append(summaryEntry(item));
     box.append(proseOf(item, article, blocks, heading, ctx), ...ending(item, article));
