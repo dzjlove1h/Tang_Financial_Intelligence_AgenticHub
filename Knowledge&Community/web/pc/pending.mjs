@@ -7,8 +7,8 @@ const plan = "按 Data_Platform/docs/021-统一登录与知识社区方案.md �
 export function highlightsPage(view) {
   view.className = "view";
   view.innerHTML = `<section class="pane"><div class="hl-page">
-    <div class="head"><div><h1>观点池</h1><p class="sub">所有成员的划线和见解，汇总在一处。</p></div></div>
-    <div class="empty"><b>待开放</b>观点池读取知识社区后端里全部成员的划线和见解，运营台只在内网使用，不另设查看权限。${esc(plan)}<br>
+    <div class="head"><div><h1>观点池</h1><p class="sub">所有成员的划线和笔记，汇总在一处。</p></div></div>
+    <div class="empty"><b>待开放</b>观点池读取知识社区后端里全部成员的划线和笔记，运营台只在内网使用，不另设查看权限。${esc(plan)}<br>
       开放后：文章改版时按原文和前后文找新位置，找不到的单独列出，不会悄悄丢掉。</div>
     <p style="margin-top:16px"><a class="btn" href="#/reading">${icon("read")}先去阅读</a></p></div></section>`;
 }

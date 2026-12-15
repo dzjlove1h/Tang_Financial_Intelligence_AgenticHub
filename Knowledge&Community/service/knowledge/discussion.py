@@ -6,7 +6,7 @@ from fastapi import HTTPException
 
 from app.contents import VISIBILITY
 from app.db import database
-from app.knowledge_access import article
+from app.knowledge_access import Part, article, documents, match
 from app.references import AVAILABLE_SQL
 
 from .activity import feedback, flags
@@ -169,9 +169,37 @@ def cards(db, member, rows: list, kind: str) -> dict:
     return result
 
 
+def note_locations(member: dict, rows: list, target: dict | None = None) -> dict:
+    """Resolve coordinates for this reader only, on the requested or each comment's own version."""
+    notes = [r for r in rows if r["kind"] == "note" and r["status"] == "published"]
+    if not notes:
+        return {}
+    docs = {(target["content_id"], target["version"]): target} if target else {}
+    keys = {(r["content_id"], r["content_version"]) for r in notes if r["segments"]}
+    docs.update(documents(member, keys - docs.keys()))
+    locations = {}
+    for row in notes:
+        if row["segments"] is None:
+            locations[row["id"]] = dict(status="none", ranges=[])
+            continue
+        original = docs.get((row["content_id"], row["content_version"]))
+        dest = target or original
+        result = match(original, dest, [Part(**s) for s in row["segments"]])
+        location = dict(status=result["status"], ranges=result["ranges"])
+        if result["status"] == "resolved":
+            # A revision may split or join paragraphs. Never use match's original segments.
+            location["quote"] = "\n".join(
+                dest["paragraphs"][p["paragraph_id"]][p["start"] : p["end"]]
+                for p in result["ranges"]
+            )
+        locations[row["id"]] = location
+    return locations
+
+
 def render(db, member, rows: list, kind: str) -> list:
     """Translate records to the authorized, non-private wire representation."""
     refs = cards(db, member, rows, kind)
+    locations = note_locations(member, rows) if kind == "comments" else {}
     reactions = feedback(db, member, kind, [r["id"] for r in rows if r["status"] == "published"])
     result = []
     for row in rows:
@@ -203,6 +231,11 @@ def render(db, member, rows: list, kind: str) -> list:
                     post_id=row["post_id"],
                     content_id=row["content_id"],
                 )
+                if row["kind"] == "note":
+                    item["edited_at"] = row["edited_at"]
+                    location = locations[row["id"]]
+                    if "quote" in location:
+                        item["quote"] = location["quote"]
         result.append(item)
     return result
 

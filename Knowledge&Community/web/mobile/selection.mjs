@@ -70,13 +70,17 @@ function paintLeaf(node, base, segments) {
     else {
       const span = document.createElement("span");
       span.className = "k-ink";
-      span.dataset.marks = hits.map(r => r.id).join(" ");
-      span.dataset.color = hits[0].color;
-      if (hits.length > 1) span.dataset.overlap = hits[1].color;
+      const mine = hits.filter(r => !r.public);
+      const peers = hits.filter(r => r.public);
+      if (mine.length) span.dataset.marks = mine.map(r => r.id).join(" ");
+      if (peers.length) span.dataset.public = peers.map(r => r.id).join(" ");
+      span.dataset.color = mine.length ? mine[0].color : "public";
+      if (mine.length && peers.length) span.dataset.overlap = "public";
+      else if (mine.length > 1) span.dataset.overlap = mine[1].color;
       if (!node.parentElement.closest("a")) {
         span.tabIndex = 0;
         span.setAttribute("role","button");
-        span.setAttribute("aria-label", text+"，查看 "+hits.length+" 条私人划线");
+        span.setAttribute("aria-label", text+"，查看 "+mine.length+" 条私人划线，"+peers.length+" 条同事笔记");
       }
       span.textContent = text;
       fragment.append(span);
@@ -91,11 +95,11 @@ export function paint(prose, blocks, items) {
   if (!prose) return;
   const byId = new Map();
   for (const item of items) {
-    if (item.status !== "resolved") continue;
+    if (item.status !== "resolved" || (item.public && item.mine)) continue;
     for (const segment of item.ranges) {
       const id = segment.paragraph_id;
       if (!byId.has(id)) byId.set(id,[]);
-      byId.get(id).push({...segment, id:item.id, color:item.color});
+      byId.get(id).push({...segment, id:item.id, color:item.color, public:item.public});
     }
   }
   for (const p of prose.querySelectorAll("[data-pid]")) {
@@ -123,7 +127,7 @@ export function paint(prose, blocks, items) {
 
 export function jump(prose,id,signal) {
   if (!prose || !/^[a-f0-9-]{36}$/.test(id)) return false;
-  const pieces = [...prose.querySelectorAll('[data-marks~="'+id+'"]')];
+  const pieces = [...prose.querySelectorAll('[data-marks~="'+id+'"],[data-public~="'+id+'"]')];
   if (!pieces.length) return false;
   const first = pieces[0], target = first.closest("a") || first;
   let manual = false;

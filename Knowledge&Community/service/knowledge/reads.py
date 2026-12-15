@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Query
 from app.knowledge_access import MAX_INT, Part, article, documents, match
 from app.login import Account
 
+from .public_notes import visible_notes
 from .store import clean, one, transaction
 from .writes import Color
 
@@ -71,7 +72,7 @@ def state(
         latest=doc["latest"],
         can_select=bool(doc["paragraphs"]),
         highlights=rows,
-        notes=[clean(n) for n in result["notes"]],
+        notes=visible_notes(member, result["notes"]),
         bookmark=clean(result["bookmark"]) if result["bookmark"] else None,
     )
 
@@ -110,7 +111,7 @@ def highlight(highlight_id: UUID, member: Account) -> dict:
             "SELECT * FROM knowledge.notes WHERE highlight_id=%s ORDER BY created_at",
             (str(highlight_id),),
         )
-        return dict(**rows[0], notes=[clean(n) for n in db.fetchall()])
+        return dict(**rows[0], notes=visible_notes(member, db.fetchall()))
 
 
 @router.get("/notes/{note_id}")
@@ -119,7 +120,7 @@ def note(note_id: UUID, member: Account) -> dict:
     with transaction(member) as db:
         row = one(db, "notes", str(note_id))
         article(member, row["content_id"])
-        return clean(row)
+        return visible_notes(member, [row])[0]
 
 
 @router.get("/{kind}")
@@ -165,6 +166,8 @@ def library(
         items = _resolve(rows, member)
     else:
         docs = documents(member, {(r["content_id"], 0) for r in rows}, text=False)
+        if kind == "notes":
+            rows = visible_notes(member, rows)
         items = [
             dict(**clean(r), title=d["title"], author=d["author_name"], latest=d["version"])
             for r in rows

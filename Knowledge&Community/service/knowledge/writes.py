@@ -5,11 +5,13 @@ from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException
 from psycopg2.extras import Json
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from app.knowledge_access import MAX_INT, Part, article, canonical, positions
 from app.login import Account
 
+from .discussion import scope
+from .public_notes import edit_copy, linked_ids, move_copies, remove_copies, set_visibility
 from .store import check, clean, one, owner, reserve, transaction
 
 router = APIRouter(prefix="/v1/knowledge", tags=["personal knowledge"])
@@ -59,6 +61,10 @@ class Note(Body):
     operation_id: UUID
 
 
+class Visibility(Input):
+    public: StrictBool
+
+
 class Folder(Input):
     name: str = Field(min_length=1, max_length=48)
     sort_order: int = Field(default=0, ge=0, le=100000)
@@ -72,10 +78,13 @@ class Bookmark(Input):
     folder_id: UUID | None = None
 
 
-def _anchor(db, member, cid, uid, number, body):
+def _coordinates(member, cid, body):
     if any(segment.selected_text is None for segment in body.segments):
         raise HTTPException(422, "Original selection required")
-    parts = canonical(article(member, cid, body.version, text=True), body.segments)
+    return positions(canonical(article(member, cid, body.version, text=True), body.segments))
+
+
+def _anchor(db, member, cid, uid, number, body, parts):
     db.execute(
         """INSERT INTO knowledge.anchors
         (org_id,user_id,content_id,highlight_id,anchor_no,version,reason,segments)
@@ -87,7 +96,7 @@ def _anchor(db, member, cid, uid, number, body):
             number,
             body.version,
             getattr(body, "reason", "initial"),
-            Json(positions(parts)),
+            Json(parts),
         ),
     )
 
@@ -112,7 +121,7 @@ def create_highlight(content_id: UUID, body: Create, member: Account) -> dict:
                 VALUES(%s,%s,%s,%s,%s,%s)""",
                 (*owner(member), uid, cid, body.version, body.color),
             )
-            _anchor(db, member, cid, uid, 1, body)
+            _anchor(db, member, cid, uid, 1, body, _coordinates(member, cid, body))
             if body.note:
                 db.execute("SELECT gen_random_uuid() AS id")
                 _note(db, member, cid, body.version, db.fetchone()["id"], body.note, uid)
@@ -125,14 +134,16 @@ def create_highlight(content_id: UUID, body: Create, member: Account) -> dict:
 def relink(highlight_id: UUID, body: Relink, member: Account, tag: Tag = None) -> dict:
     """Append one anchor revision on the same article. Stale writes raise 412."""
     uid = str(highlight_id)
-    with transaction(member, write=True) as db:
+    with scope(member, write=True) as (community, db):
         row = one(db, "highlights", uid, lock=True)
         _, replay = reserve(db, member, body.operation_id, "relink/" + uid, body, uid)
         if replay:
             article(member, row["content_id"])
             return clean(row)
         check(row, tag)
-        _anchor(db, member, row["content_id"], uid, row["anchor_no"] + 1, body)
+        parts = _coordinates(member, row["content_id"], body)
+        move_copies(community, member, linked_ids(db, uid), body.version, parts)
+        _anchor(db, member, row["content_id"], uid, row["anchor_no"] + 1, body, parts)
         db.execute(
             """UPDATE knowledge.highlights SET revision=revision+1,anchor_no=anchor_no+1,
             updated_at=now() WHERE id=%s RETURNING *""",
@@ -165,11 +176,14 @@ def delete_highlight(
 ) -> None:
     """Detach notes by default. Only explicitly requested private notes can be deleted."""
     uid = str(highlight_id)
-    with transaction(member, write=True) as db:
+    with scope(member, write=True) as (community, db):
         check(one(db, "highlights", uid, lock=True), tag)
+        ids = linked_ids(db, uid)
         if notes == "delete":
+            remove_copies(community, member, ids)
             db.execute("DELETE FROM knowledge.notes WHERE highlight_id=%s", (uid,))
         else:
+            move_copies(community, member, ids)
             db.execute(
                 """UPDATE knowledge.notes SET highlight_id=NULL,revision=revision+1,updated_at=now()
                 WHERE highlight_id=%s""",
@@ -193,26 +207,37 @@ def write_note(body: Note, member: Account) -> dict:
         return clean(one(db, "notes", uid))
 
 
+@router.put("/notes/{note_id}/visibility")
+def visibility(note_id: UUID, body: Visibility, member: Account, tag: Tag = None) -> dict:
+    """Publish or withdraw a note. If-Match is mandatory, including on retries."""
+    with scope(member, write=True) as (db, private):
+        return set_visibility(db, private, member, str(note_id), body.public, tag)
+
+
 @router.patch("/notes/{note_id}")
 def edit_note(note_id: UUID, body: Body, member: Account, tag: Tag = None) -> dict:
     """Update a private note with optimistic locking, raising 412 for stale clients."""
-    with transaction(member, write=True) as db:
+    with scope(member, write=True) as (community, db):
         row = one(db, "notes", str(note_id), lock=True)
         check(row, tag)
         article(member, row["content_id"])
+        state = edit_copy(community, member, row, body.body)
         db.execute(
             """UPDATE knowledge.notes SET body=%s,revision=revision+1,updated_at=now()
              WHERE id=%s RETURNING *""",
             (body.body, str(note_id)),
         )
-        return clean(db.fetchone())
+        return dict(**clean(db.fetchone()), visibility=state)
 
 
 @router.delete("/notes/{note_id}", status_code=204)
 def delete_note(note_id: UUID, member: Account, tag: Tag = None) -> None:
     """Delete one private note. The highlighted passage remains."""
-    with transaction(member, write=True) as db:
-        check(one(db, "notes", str(note_id), lock=True), tag)
+    with scope(member, write=True) as (community, db):
+        note = one(db, "notes", str(note_id), lock=True)
+        check(note, tag)
+        if note["public_id"]:
+            remove_copies(community, member, [note["public_id"]])
         db.execute("DELETE FROM knowledge.notes WHERE id=%s", (str(note_id),))
 
 

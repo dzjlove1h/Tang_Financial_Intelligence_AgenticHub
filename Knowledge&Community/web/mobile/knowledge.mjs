@@ -10,7 +10,16 @@ const articleRoute = id => "#/a/"+id;
 const box = (...nodes) => el("div","k-row",...nodes);
 const copy = text => el("p","k-text",text);
 const meta = text => el("p","k-meta",text);
-const excerpt = text => el("blockquote","k-quote",text);
+const excerpt = (text,color) => {
+  const node=el("blockquote","k-quote",text);
+  if(color) node.dataset.color=color;
+  return node;
+};
+const labels = {private:"仅自己可见",public:"已公开",hidden:"已下架"};
+const personal = "本文只在你的个人来源里，同事读不到，公开后他们也看不到。";
+const organization = sources => sources?.some(s=>s.scope==="organization");
+const tag = value => el("span","k-tag"+(value==="public"?" on":""),labels[value] || labels.private);
+const peerDate = new Intl.DateTimeFormat("zh-CN",{month:"long",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false});
 const messages = {401:"会话已结束，请重新登录",403:"当前没有保存权限",404:"文章或记录已不可用",
   409:"收藏夹重名或记录已变化，请重新核对",412:"另一台设备已修改这条记录。请保留草稿，重新打开后再编辑",
   413:"内容过长，请缩短选区或笔记",422:"选区与原文不一致或输入不符合要求，请重新选择"};
@@ -18,8 +27,12 @@ async function api(path, method="GET", payload, revision) {
   const headers = {};
   if (payload) headers["Content-Type"]="application/json";
   if (revision != null) headers["If-Match"]='"'+revision+'"';
-  const res=await fetch("/v1/knowledge/"+path,{method,headers,priority:"high",body:payload ? JSON.stringify(payload) : undefined});
-  if (!res.ok) throw Object.assign(new Error(messages[res.status] || "暂时无法连接个人知识库，请重试"),{status:res.status});
+  const res=await fetch(path.startsWith("/")?path:"/v1/knowledge/"+path,{method,headers,priority:"high",body:payload ? JSON.stringify(payload) : undefined});
+  if (!res.ok) {
+    const detail=[403,422].includes(res.status) && (await res.json().catch(()=>null))?.detail;
+    const message=["公开笔记最多 5000 字","这条笔记已下架"].includes(detail) ? detail : messages[res.status];
+    throw Object.assign(new Error(message || "暂时无法连接个人知识库，请重试"),{status:res.status});
+  }
   return res.status === 204 ? null : res.json();
 }
 
@@ -32,7 +45,8 @@ export function createKnowledge() {
   picker.hidden=true;
   document.body.append(panel,picker);
   let reading=null, pending=null, serial=0, paletteChoice="yellow", reselect=null;
-  let saved, marks;
+  let saved, marks, refreshPanel=null, publicAvailable;
+  const fallbackPermissions=new WeakMap();
   const action=(label,fn,cls="") => button("k-action "+cls,label,async event=>{
     const b=event.currentTarget;
     if(b.disabled) return;
@@ -47,14 +61,15 @@ export function createKnowledge() {
       else toast(message);
     } finally { b.disabled=false; }
   });
-  const close=()=>{ if(panel.open) panel.close(); serial++; reselect=null; };
-  panel.addEventListener("cancel",()=>{serial++; clearSelection();});
+  const close=()=>{ if(panel.open) panel.close(); serial++; reselect=null; refreshPanel=null; };
+  panel.addEventListener("cancel",()=>{serial++; refreshPanel=null; clearSelection();});
   panel.addEventListener("click",event=>{
     if(event.target!==panel) return;
     const r=panel.getBoundingClientRect();
     if(event.clientY<r.top || event.clientX<r.left || event.clientX>r.right) close();
   });
   function show(title,...nodes) {
+    refreshPanel=null;
     const heading=el("h2",null,title);
     heading.id="k-title";
     const x=button("icon-btn",icon("close"),close,{"aria-label":"关闭"});
@@ -102,8 +117,21 @@ export function createKnowledge() {
     close();
     if (!jump(reading.prose,h.id,reading.signal)) toast("当前排版无法定位，请打开标准原文");
   }
+  function permissions(article) {
+    if(globalThis.community?.permissions) return community.permissions(article).then(data=>data.items).catch(()=>null);
+    if(!fallbackPermissions.has(article)) {
+      fallbackPermissions.set(article,api("/v1/community/articles/"+article.id+"/permissions")
+        .then(data=>data.items).catch(()=>{fallbackPermissions.delete(article);return null;}));
+    }
+    return fallbackPermissions.get(article);
+  }
   function prepare(article) {
-    const result=api("articles/"+article.id+"/state?version="+article.version);
+    const path="articles/"+article.id+"/";
+    const result=Promise.all([
+      api(path+"state?version="+article.version),
+      api("/v1/community/"+path+"notes?version="+article.version).then(data=>data.items).catch(()=>null),
+      permissions(article),
+    ]);
     result.catch(()=>{}); // 如果正文渲染已取消，不留下未处理的拒绝。
     return result;
   }
@@ -111,9 +139,12 @@ export function createKnowledge() {
     if (!ctx || ctx.signal.aborted) return;
     const seq=++ctx.sequence;
     try {
-      const data=await (initial || prepare(ctx.article));
+      const [data,publicNotes,sources]=await (initial || prepare(ctx.article));
       if (ctx!==reading || ctx.signal.aborted || seq!==ctx.sequence) return;
       ctx.state=data;
+      publicAvailable=ctx.publicEnabled=Array.isArray(publicNotes);
+      ctx.peers=ctx.publicEnabled ? publicNotes.filter(n=>!n.mine) : [];
+      ctx.sources=sources;
       ctx.failure=null;
       tools(ctx);
       const redraw=() => {
@@ -122,7 +153,12 @@ export function createKnowledge() {
           ctx.awaitPaint=redraw;
           return;
         }
-        paint(ctx.prose,ctx.blocks,data.highlights);
+        paint(ctx.prose,ctx.blocks,[...data.highlights,...ctx.peers.map(n=>({...n,public:true}))]);
+        if(panel.open && !ctx.saving && refreshPanel) {
+          const scroll=panel.scrollTop;
+          refreshPanel();
+          panel.scrollTop=scroll;
+        }
         if (pending?.content_id===ctx.article.id) {
           const target=pending;
           pending=null;
@@ -161,7 +197,7 @@ export function createKnowledge() {
     if (ctx!==reading) return;
     if(ctx?.failure) return toast("修改已提交，点击划线重新同步");
     toast(message);
-    if(after) after();
+    if(after) await after();
   }
   function open(root,article,signal,initial) {
     const prose=root.querySelector(".prose");
@@ -179,8 +215,11 @@ export function createKnowledge() {
     },{once:true});
     const choose=event=>{
       if (event.target.closest("a") || !window.getSelection()?.isCollapsed || !ctx.state) return;
-      const ids=event.target.closest("[data-marks]")?.dataset.marks.split(" ");
-      if(!ids) return;
+      const ink=event.target.closest(".k-ink");
+      if(!ink) return;
+      const ids=ink.dataset.marks?.split(" ") || [];
+      const peers=ink.dataset.public?.split(" ") || [];
+      if(peers.length) return peerPanel(ids,peers);
       const all=ctx.state.highlights.filter(h=>ids.includes(h.id));
       if (all.length===1) details(all[0]);
       else show("重叠划线", ...all.map(markRow));
@@ -195,7 +234,7 @@ export function createKnowledge() {
     void refresh(ctx,initial);
   }
   function sync() {
-    if (!document.hidden && reading && !panel.open && picker.hidden) void refresh(reading);
+    if (!document.hidden && reading && !reading.saving && picker.hidden) void refresh(reading);
   }
   window.addEventListener("focus",sync);
   document.addEventListener("visibilitychange",sync);
@@ -204,27 +243,76 @@ export function createKnowledge() {
     reselect=null;
     window.getSelection()?.removeAllRanges();
   }
+  async function changeVisibility(n,back) {
+    const ctx=reading, page=serial, publish=n.visibility!=="public";
+    await api("notes/"+n.id+"/visibility","PUT",{public:publish},n.revision);
+    if(ctx!==reading) return;
+    if(page!==serial) return sync();
+    await finish(ctx,publish?"笔记已公开":"已改为仅自己可见",back);
+  }
+  function visibilityAction(n,sources,back) {
+    if(n.visibility==="hidden") return null;
+    if(n.visibility==="public") return action("改为仅自己可见",()=>changeVisibility(n,back));
+    if(!sources) return meta("暂时无法读取来源权限，请稍后重试。");
+    if(!organization(sources)) return meta(personal);
+    return action("公开给同事",()=>changeVisibility(n,back));
+  }
+  async function savedNote(ctx,page,noteId,highlightId) {
+    if(ctx!==reading) return;
+    if(page===serial) clearSelection();
+    ctx.saving=true;
+    tools(ctx);
+    try { await refresh(ctx); }
+    finally { ctx.saving=false; tools(ctx); }
+    // 保存期间用户可能已经关掉弹层、切换文章或在另一台设备上修改笔记。
+    if(ctx!==reading || page!==serial || !panel.open) return;
+    const n=ctx.state?.notes.find(item=>noteId ? item.id===noteId : item.highlight_id===highlightId);
+    if(ctx.failure || !n || !ctx.publicEnabled || (n.visibility && n.visibility!=="private")) {
+      close();
+      return toast(ctx.failure?"笔记已保存，点击划线重新同步":"笔记已保存");
+    }
+    const h=ctx.state.highlights.find(item=>item.id===n.highlight_id);
+    const selection=h?.quote && excerpt(h.quote,h.color);
+    if(!organization(ctx.sources)) {
+      show("笔记已保存",selection,copy(n.body),visibilityAction(n,ctx.sources),action("仅自己可见",close,"selected"));
+      return;
+    }
+    show("笔记已保存",selection,copy(n.body),
+      el("div","k-ask",el("h3",null,"要公开这条笔记吗？"),
+        meta(h ? "公开后，企业内能阅读本文的同事会在这段文字下看到灰色下划线，点开能看到你的昵称、时间和笔记内容。"
+          : "公开后，企业内能阅读本文的同事会在文章评论里看到你的昵称、时间和笔记内容。"),
+        box(action("仅自己可见",close,"selected"),action("公开给同事",()=>changeVisibility(n),"primary"))),
+      meta("现在是仅自己可见。之后可以在笔记里随时修改。"));
+    refreshPanel=()=>{
+      const current=ctx.state.notes.find(item=>item.id===n.id);
+      if(!ctx.publicEnabled || current?.revision!==n.revision || current.visibility!==n.visibility) close();
+    };
+  }
   function confirmSelection(ctx,segments,withNote) {
     const old=reselect, token=uuid();
     const quote=segments.map(s=>s.selected_text).join("\n");
     const input=el("textarea","k-input");
-    input.placeholder="写下自己的思考，仅自己可见";
+    input.placeholder="写下你的想法";
     input.maxLength=10000;
     input.rows=5;
     const save=async()=>{
       if(ctx!==reading) return;
       if(withNote && !input.value.trim()) {input.focus(); return;}
+      const page=serial;
       const payload={operation_id:token,version:ctx.article.version,segments};
       if(old) await api("highlights/"+old.id+"/anchors","POST",{...payload,reason:old.status==="resolved"?"edit":"relink"},old.revision);
-      else await api("articles/"+ctx.article.id+"/highlights","POST",{...payload,color:paletteChoice,note:withNote ? input.value : null});
+      else {
+        const h=await api("articles/"+ctx.article.id+"/highlights","POST",{...payload,color:paletteChoice,note:withNote ? input.value : null});
+        if(withNote) return savedNote(ctx,page,null,h.id);
+      }
       await finish(ctx,old?"已重新关联，原笔记已保留":"已保存到我的划线");
     };
     if(!withNote && !old) return save();
     picker.hidden=true;
-    show(old?"确认重新关联":"写划线笔记",old && meta("原选文"),old && excerpt(old.quote || "原文已不可读"),
+    show(old?"确认重新关联":"写笔记",old && meta("原选文"),old && excerpt(old.quote || "原文已不可读"),
       old && meta("新选文 · 第 "+ctx.article.version+" 版"),excerpt(quote),
       !old && paletteSelect(paletteChoice,key=>{paletteChoice=key;}),withNote && input,
-      box(action("取消",()=>{close();clearSelection();}),action(old?"确认关联":"保存划线与笔记",save,"primary")));
+      box(action("取消",()=>{close();clearSelection();}),action(old?"确认关联":"保存笔记",save,"primary")));
     if(withNote) input.focus();
   }
   let timer;
@@ -246,11 +334,7 @@ export function createKnowledge() {
       action("预览关联",()=>confirmSelection(ctx,segments,false),"primary") : meta("请在本篇重新选中文字"),cancel);
     else picker.append(paletteSelect(paletteChoice,key=>{paletteChoice=key;}),
       action("划线",()=>confirmSelection(ctx,segments,false),"primary"),
-      action("写笔记",()=>confirmSelection(ctx,segments,true)),
-      ...(globalThis.community ? [action("写见解",()=>{
-        clearSelection();
-        community.selection(ctx.article,segments);
-      })] : []),cancel);
+      action("写笔记",()=>confirmSelection(ctx,segments,true)),cancel);
     picker.hidden=false;
     const rect=segments.length ? window.getSelection().getRangeAt(0).getBoundingClientRect():null;
     picker.classList.toggle("above",!!rect && rect.bottom>window.innerHeight-120 && rect.top>175);
@@ -270,6 +354,55 @@ export function createKnowledge() {
     row.append(jumpBtn,action(h.status==="resolved"?"编辑":"查看",()=>details(h)));
     return row;
   }
+  function peerRow(n,list=false,showQuote=list) {
+    const ctx=reading;
+    const byline=el("div","c-by",el("i","c-initial",Array.from(n.author)[0]),el("b",null,n.author),
+      el("time",null,peerDate.format(new Date(n.created_at))+(n.edited_at?" · 已编辑":"")));
+    const content=[byline,showQuote && n.quote && excerpt(n.quote,"public"),
+      list && n.status!=="resolved" && meta(n.status==="none"?"文章笔记":missing[n.status]),
+      el("p","c-text",n.body)].filter(Boolean);
+    const canJump=list && n.status==="resolved";
+    const locate=()=>goToMark(n);
+    return el("div","k-peer",...(canJump?[action(content,locate,"k-link")]:content),
+      box(canJump && action("定位原文",locate),globalThis.community?.reply && action("回复",()=>{
+        close();
+        return community.reply(ctx.article,n);
+      })));
+  }
+  function discussionLink(ctx) {
+    return globalThis.community?.article && action("在文章评论里查看讨论",()=>{
+      close();
+      return community.article(ctx.article);
+    });
+  }
+  function peerPanel(ids,peerIds) {
+    const ctx=reading;
+    const mine=ctx.state.highlights.filter(h=>ids.includes(h.id));
+    const peers=ctx.peers.filter(n=>peerIds.includes(n.id));
+    if(!peers.length) {
+      if(mine.length===1) return details(mine[0]);
+      if(mine.length) return show("重叠划线",...mine.map(markRow));
+      return close();
+    }
+    const title="同事的笔记 · "+peers.length;
+    const shared=peers.every(n=>n.quote===peers[0].quote);
+    const nodes=[];
+    if(shared) nodes.push(excerpt(peers[0].quote,mine[0]?.color || "public"));
+    const back=()=>peerPanel(ids,peerIds);
+    if(mine.length) {
+      nodes.push(el("h3",null,"我的笔记"));
+      for(const h of mine) {
+        const notes=ctx.state.notes.filter(n=>n.highlight_id===h.id);
+        nodes.push(box(meta(palette[h.color]+"划线 · "+notes.length+" 条笔记"),action("编辑划线",()=>details(h))));
+        if(!notes.length) nodes.push(action("＋ 添加笔记",()=>noteEditor(null,h)));
+        for(const n of notes) nodes.push(noteRow(n,back));
+      }
+      nodes.push(el("h3",null,title));
+    }
+    show(mine.length?"这段文字":title,...nodes,...peers.map(n=>peerRow(n,false,!shared)),
+      meta("只显示同事公开的笔记。"),discussionLink(ctx));
+    refreshPanel=back;
+  }
   function articlePanel(tab="highlights") {
     const ctx=reading;
     if (!ctx?.state || ctx.failure) {
@@ -278,8 +411,14 @@ export function createKnowledge() {
       return;
     }
     const data=ctx.state;
-    const tabs=box(...["highlights","notes"].map(key=>action((key==="highlights"?"划线 ":"笔记 ")+data[key].length,
-      ()=>articlePanel(key),key===tab?"selected":"")));
+    const sections=[["highlights","划线",data.highlights],["notes","笔记",data.notes]];
+    if(ctx.publicEnabled) sections.push(["peers","同事",ctx.peers]);
+    else if(tab==="peers") tab="notes";
+    const tabs=el("div","k-tabs",...sections.map(([key,title,items])=>{
+      const btn=action(title+" "+items.length,()=>articlePanel(key),key===tab?"selected":"");
+      btn.setAttribute("aria-pressed",String(key===tab));
+      return btn;
+    }));
     const nodes=[];
     if (data.latest!==data.version) nodes.push(action("正在阅读第 "+data.version+" 版 · 打开最新版本",()=>{
       close(); location.hash=articleRoute(ctx.article.id);
@@ -287,6 +426,10 @@ export function createKnowledge() {
     if(tab==="notes"){
       nodes.push(action("＋ 写文章笔记",()=>noteEditor(),"primary"));
       for(const note of data.notes) nodes.push(noteRow(note));
+    }else if(tab==="peers"){
+      if(!ctx.peers.length) nodes.push(meta("还没有同事公开笔记。"));
+      for(const n of ctx.peers) nodes.push(peerRow(n,true));
+      nodes.push(discussionLink(ctx));
     }else{
       const sorted=[...data.highlights].sort((a,b)=>{
         const pos=h=>h.ranges[0] || {paragraph_id:"p0",start:0};
@@ -298,6 +441,28 @@ export function createKnowledge() {
       nodes.push(...sorted.filter(h=>h.status==="resolved").map(markRow));
     }
     show("本篇记录",tabs,...nodes);
+    refreshPanel=()=>articlePanel(tab);
+  }
+  function shareOption(ctx,h,notes) {
+    if(!globalThis.community?.share || h.status!=="resolved") return null;
+    if(!ctx.sources) return meta("暂时无法读取来源权限，请稍后重试。");
+    if(!ctx.sources.some(s=>s.max_excerpt>0)) {
+      const message=ctx.publicEnabled && organization(ctx.sources)
+        ? "该来源尚未开放文字摘录，选文不能发到企业广场。笔记不受影响，可以照常保存，也可以公开给能阅读本文的同事。"
+        : "该来源尚未开放文字摘录，选文不能发到企业广场。笔记不受影响，可以照常保存。";
+      return el("div","k-hint",el("b",null,"暂不能分享到企业广场"),el("br"),message);
+    }
+    const share=body=>{
+      close();
+      panel.replaceChildren();
+      return community.share(ctx.article,h,body);
+    };
+    return action("分享到企业广场",()=>{
+      if(notes.length<=1) return share(notes[0]?.body || "");
+      show("选择要带入正文的笔记",excerpt(h.quote,h.color),
+        ...notes.map(n=>action(copy(n.body),()=>share(n.body),"k-link")),
+        box(action("取消",()=>details(h)),action("只分享选文",()=>share(""))));
+    },"selected");
   }
   function details(h) {
     const ctx=reading;
@@ -307,62 +472,76 @@ export function createKnowledge() {
       close(); window.getSelection()?.removeAllRanges();
       reselect=h; selecting();
     };
-    show(missing[h.status] || "私人划线",
+    const back=()=>{
+      const current=ctx.state.highlights.find(item=>item.id===h.id);
+      if(current) details(current);
+      else close();
+    };
+    show(missing[h.status] || "我的划线",
       meta(h.original_version===h.version ? "保存于文章第 "+h.version+" 版" :
         "首次保存于第 "+h.original_version+" 版 · 已关联第 "+h.version+" 版"),
-      excerpt(h.quote || "该版本选文已无法读取"),
+      excerpt(h.quote || "该版本选文已无法读取",h.color),
       box(h.status==="resolved" && action("回到原文",()=>goToMark(h)),
         h.version!==ctx.article.version && h.quote && action("对照旧版",()=>{
           close();location.hash=articleRoute(ctx.article.id)+"/v/"+h.version;
         }),
         ctx.state.can_select && action(h.status==="resolved"?"调整范围":"重新关联",start,"selected")),
-      globalThis.community && h.status==="resolved" && action("分享到企业广场",()=>{
-        close();
-        panel.replaceChildren();
-        community.share(ctx.article,{id:h.id,revision:h.revision,version:h.version});
-      },"selected"),
+      shareOption(ctx,h,notes),
       el("h3",null,"划线颜色"),
       box(paletteSelect(color,c=>{color=c;}),action("保存颜色",async()=>{
         await api("highlights/"+h.id,"PATCH",{color},h.revision);
         await finish(ctx,"已更新颜色");
       },"primary")),
-      box(el("h3",null,"私人笔记"),action("＋ 添加笔记",()=>noteEditor(null,h))),
-      ...notes.map(noteRow),
+      box(el("h3",null,"笔记"),action("＋ 添加笔记",()=>noteEditor(null,h))),
+      ...notes.map(n=>noteRow(n,back)),
       action("删除划线",()=>{
         const erase=async mode=>{
           await api("highlights/"+h.id+"?notes="+mode,"DELETE",null,h.revision);
           await finish(ctx,notes.length && mode==="detach"?"已保留为文章笔记":"已删除划线");
         };
-        show("删除这条划线？",excerpt(h.quote),meta(notes.length?"默认保留附带的 "+notes.length+" 条私人笔记。":"其他重叠划线不会受到影响。"),
+        show("删除这条划线？",excerpt(h.quote),meta(notes.length?"默认保留附带的 "+notes.length+" 条笔记。":"其他重叠划线不会受到影响。"),
+          notes.some(n=>n.visibility==="public") && meta("保留笔记后，已公开的笔记仍在文章评论中。一起删除后，同事也看不到。"),
           box(action("取消",()=>details(h)),action(notes.length?"删除并保留笔记":"确认删除",()=>erase("detach"),"primary")),
           notes.length>0 && action("同时删除这些笔记",()=>erase("delete"),"danger"));
       },"danger"));
+    refreshPanel=()=>{ if(color===h.color) back(); };
   }
-  function noteRow(n){
-    const h=reading.state.highlights.find(i=>i.id===n.highlight_id);
-    return el("div","k-note",meta(h?"划线笔记":"文章笔记"),copy(n.body),
-      box(h && action("定位划线",()=>goToMark(h)),action("编辑笔记",()=>noteEditor(n,h))));
+  function noteRow(n,back=()=>articlePanel("notes")){
+    const ctx=reading;
+    const h=ctx.state.highlights.find(i=>i.id===n.highlight_id);
+    return el("div","k-note",el("p","k-meta",h?"划线笔记":"文章笔记",ctx.publicEnabled && tag(n.visibility)),copy(n.body),
+      box(h && action("定位划线",()=>goToMark(h)),
+        ctx.publicEnabled && visibilityAction(n,ctx.sources,back),
+        action("编辑笔记",()=>noteEditor(n,h,back))));
   }
   function noteEditor(n=null,h=null,back=null) {
     const ctx=reading,token=uuid();
     const input=el("textarea","k-input");
     input.rows=7; input.maxLength=10000; input.value=n?.body || "";
-    input.placeholder="写下自己的思考，仅自己可见";
+    input.placeholder="写下你的想法";
+    const published=n?.visibility==="public";
     const save=action("保存笔记",async()=>{
       const body=input.value.trim();
       if(!body){ input.focus();return; }
-      if(n) await api("notes/"+n.id,"PATCH",{body},n.revision);
-      else await api("notes","POST",{content_id:ctx.article.id,content_version:ctx.article.version,
-        highlight_id:h?.id || null,body,operation_id:token});
-      await finish(ctx,"已保存私人笔记",back || (()=>articlePanel("notes")));
+      const page=serial;
+      if(!n) {
+        const created=await api("notes","POST",{content_id:ctx.article.id,content_version:ctx.article.version,
+          highlight_id:h?.id || null,body,operation_id:token});
+        return savedNote(ctx,page,created.id);
+      }
+      await api("notes/"+n.id,"PATCH",{body},n.revision);
+      if(page===serial) await finish(ctx,"已保存笔记",back || (()=>articlePanel("notes")));
+      else sync();
     },"primary");
-    show(n?"编辑笔记":h?"添加划线笔记":"写文章笔记",h?.quote && excerpt(h.quote),input,
-      box(save,n && action("删除笔记",()=>{
-        show("确认删除笔记？",copy(n.body),box(action("取消",()=>noteEditor(n,h,back)),action("确认删除",async()=>{
+    show(n?"编辑笔记":"写笔记",h?.quote && excerpt(h.quote,h.color),
+      published && meta("已公开 · 修改后同事看到的内容会同步更新"),input,
+      box(action("取消",back || close),save),n && action("删除笔记",()=>{
+        show("确认删除笔记？",copy(n.body),published && meta("这条笔记已公开，删除后同事也看不到。"),
+          box(action("取消",()=>noteEditor(n,h,back)),action("确认删除",async()=>{
           await api("notes/"+n.id,"DELETE",null,n.revision);
           await finish(ctx,"已删除笔记",back || (()=>articlePanel("notes")));
         },"danger")));
-      },"danger")));
+      },"danger"));
     input.focus();
   }
   function folderEditor(folder,back) {
@@ -453,16 +632,32 @@ export function createKnowledge() {
       const hint=meta("正在读取…");
       body.append(filter,hint,results);
       let records=[];
+      const sources=new Map();
+      function libraryNote(r,title,info) {
+        // 旧服务的列表没有 visibility。来源许可按文章去重，搜索时不重复请求。
+        const enabled=!!r.visibility && publicAvailable!==false;
+        const controls=box(action("编辑笔记",()=>noteEditor(r,null,back)));
+        if(enabled && r.visibility==="public") controls.prepend(visibilityAction(r,null,back));
+        if(enabled && r.visibility==="private") {
+          if(!sources.has(r.content_id)) sources.set(r.content_id,permissions({id:r.content_id}));
+          sources.get(r.content_id).then(items=>{
+            if(page===serial && controls.isConnected) controls.prepend(visibilityAction(r,items,back));
+          });
+        }
+        return el("div","k-note",action([title,copy(r.body),
+          el("p","k-meta",info || (r.highlight_id?"划线笔记":"文章笔记"),enabled && tag(r.visibility))],
+          ()=>openItem(r),"k-link"),controls);
+      }
       function render(){
         const query=filter.value.trim().toLowerCase();
         const list=records.filter(r=>[r.title,r.quote,r.body,r.author].some(value=>value?.toLowerCase().includes(query)));
-        hint.textContent=list.length?list.length+" 条 · 仅自己可见":query?"没有找到匹配内容":"还没有记录";
+        hint.textContent=list.length?list.length+" 条"+(kind==="notes"?"":" · 仅自己可见"):query?"没有找到匹配内容":"还没有记录";
         results.replaceChildren(...list.map(r=>{
           const title=el("strong",null,r.title || r.author || "未命名文章");
           const info=missing[r.status] || (kind==="bookmarks" ? folders.find(f=>f.id===r.folder_id)?.name || "未分类" : r.author);
+          if(kind==="notes") return libraryNote(r,title,info);
           const record=el("div","k-record",
             action([title,r.quote && excerpt(r.quote),r.body && copy(r.body),info && meta(info)].filter(Boolean),()=>openItem(r),"k-link"),
-            kind==="notes" && action("编辑",()=>noteEditor(r,null,back)),
             kind==="bookmarks" && action("管理",()=>bookmarkEditor(r.content_id,r,back)));
           if(r.color) record.dataset.color=r.color;
           return record;
@@ -484,5 +679,5 @@ export function createKnowledge() {
       if(page===serial) body.replaceChildren(meta(messages[error.status] || "个人知识库暂时无法读取"),action("重试",back));
     }
   }
-  return {toolbar,open,prepare,libraryEntry};
+  return {toolbar,open,prepare,libraryEntry,sync};
 }

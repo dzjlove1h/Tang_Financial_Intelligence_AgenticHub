@@ -1295,7 +1295,7 @@ export function statsPage(view, rerender) {
           <div class="stat-col"><div class="panel"><h2>内容可读性</h2><p class="note">按当前版本统计</p>
             <div class="legend" style="margin-bottom:10px">${READABILITY.map(([, l], i) => `<span class="k"><span class="sw s${i + 1}"></span>${l}</span>`).join("")}</div>${stack}</div>
             <div class="panel"><h2>采集成功率</h2><p class="note">近 ${n} 天已结束的任务里成功的比例${jobs.complete ? "" : "（任务太多，只统计了最近一部分）"}</p>${rate}</div></div>
-          <div class="panel" style="grid-column:1 / -1"><h2>阅读与社区</h2><p class="note">划线、见解、转发和评论的统计</p>
+          <div class="panel" style="grid-column:1 / -1"><h2>阅读与社区</h2><p class="note">划线、笔记、转发和评论的统计</p>
             <div class="empty"><b>待开放</b>划线和广场需要知识社区后端，按 021 方案接入后这里才有数据。</div></div>
         </div></section>`;
       view.querySelectorAll("[data-range]").forEach((b) => (b.onclick = () => { ui.statsRange = Number(b.dataset.range); rerender(); }));

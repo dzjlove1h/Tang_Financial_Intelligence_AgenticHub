@@ -67,7 +67,7 @@ const privateRoutes = [
   ["POST", /^\/v1\/community\/(?:reports(?:\/[a-f\d-]{36}\/resolve)?|notifications\/read-through|search)$/],
   ["PUT", /^\/v1\/community\/notifications\/[1-9]\d{0,18}\/read$/],
   ...["PUT","DELETE"].map(method=>[method,/^\/v1\/community\/(?:(?:posts|comments)\/[a-f\d-]{36}\/(?:like|save)|articles\/[a-f\d-]{36}\/like)$/]),
-  ["GET", /^\/v1\/community\/(?:articles\/[a-f\d-]{36}\/(?:permissions|comments|related-posts)|posts(?:\/[a-f\d-]{36}(?:\/(?:comments|image))?)?|comments(?:\/[a-f\d-]{36}(?:\/replies)?)?)$/],
+  ["GET", /^\/v1\/community\/(?:articles\/[a-f\d-]{36}\/(?:permissions|comments|related-posts|notes)|posts(?:\/[a-f\d-]{36}(?:\/(?:comments|image))?)?|comments(?:\/[a-f\d-]{36}(?:\/replies)?)?)$/],
   ["POST", /^\/v1\/community\/(?:publication-previews|posts|(?:articles|posts)\/[a-f\d-]{36}\/comments|comments\/[a-f\d-]{36}\/replies|(?:posts|comments)\/[a-f\d-]{36}\/(?:withdraw|hide))$/],
   ["DELETE", /^\/v1\/community\/(?:posts|comments)\/[a-f\d-]{36}(?:\/citation)?$/],
   ["GET", /^\/v1\/knowledge\/(?:articles\/[a-f\d-]{36}\/state|folders|bookmarks|notes(?:\/[a-f\d-]{36})?|highlights(?:\/[a-f\d-]{36}(?:\/anchors)?)?)$/],
@@ -76,6 +76,7 @@ const privateRoutes = [
   ["PATCH", /^\/v1\/knowledge\/(?:highlights|notes|folders)\/[a-f\d-]{36}$/],
   ["DELETE", /^\/v1\/knowledge\/(?:highlights|notes|folders|bookmarks)\/[a-f\d-]{36}$/],
   ["PUT", /^\/v1\/knowledge\/bookmarks\/[a-f\d-]{36}$/],
+  ["PUT", /^\/v1\/knowledge\/notes\/[a-f\d-]{36}\/visibility$/],
 ];
 
 function reject(res, status, code) {

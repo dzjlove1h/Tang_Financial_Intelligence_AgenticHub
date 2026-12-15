@@ -1,5 +1,5 @@
 // 阅读：文章列表（真实内容）与阅读器（中台 /v2 正文块，复用手机端的解析）。
-// 划线、见解和转发需要知识社区后端，按 021 方案接入前只展示说明，不在本地保存。
+// 划线、笔记和转发需要知识社区后端，按 021 方案接入前只展示说明，不在本地保存。
 import { api } from "./api.mjs";
 import { readArticle } from "/mobile/data.mjs";
 import { planBlocks, markSegments, headImage } from "/mobile/reader-model.mjs";
@@ -155,9 +155,9 @@ export async function reader(view, id, { showOfficial } = {}) {
       ${cover ? `<figure class="fig cover"><img src="${esc(cover.url)}" alt="" ${cover.width ? `width="${cover.width}" height="${cover.height}"` : ""}></figure>` : ""}
       <div class="prose" id="prose">${plan.length ? proseHtml(plan) : '<div class="empty"><b>这篇没有可显示的正文</b>去原文查看</div>'}</div>
     </article></section>
-    <aside class="margin" aria-label="${showOfficial ? "摘要与出处" : "划线与见解"}">
+    <aside class="margin" aria-label="${showOfficial ? "摘要与出处" : "划线与笔记"}">
       ${showOfficial ? "" : `<h3>我的划线 <small>待开放</small></h3>
-      <div class="callout off"><b>划线、见解和转发还没开放</b>这些记录要存在知识社区后端，并和手机端用同一个登录身份。按 021 方案接入后，在正文里选中文字就能划线、写见解、转发到广场，重新打开会自动复现。</div>`}
+      <div class="callout off"><b>划线、笔记和转发还没开放</b>这些记录要存在知识社区后端，并和手机端用同一个登录身份。按 021 方案接入后，在正文里选中文字就能划线、写笔记、转发到广场，重新打开会自动复现。</div>`}
       <dl class="facts"><dt>平台</dt><dd class="pf-line">${pfIcon(article.platform, { size: "xs" })}${esc(p.name)}</dd><dt>作者</dt><dd>${esc(article.author || "—")}</dd>
         <dt>版本</dt><dd>${article.version ? `第 ${article.version} 版` : "—"}</dd><dt>正文</dt><dd>${status ? esc(status[0]) : "—"}</dd>
         <dt>段落</dt><dd>${article.blocks.filter((b) => b.type === "paragraph").length} 段</dd></dl>

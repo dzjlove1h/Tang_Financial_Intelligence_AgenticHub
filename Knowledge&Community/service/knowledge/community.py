@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Query, Response
 from app.knowledge_access import MAX_INT, article
 from app.login import Account
 
-from .discussion import comment, first, listing, post, root, scope, sources, view
+from .discussion import comment, first, listing, note_locations, post, root, scope, sources, view
 from .publication import Draft, Publish, Reply, prepare, publish, remove
 
 router = APIRouter(prefix="/v1/community", tags=["community"])
@@ -91,6 +91,29 @@ def image(post_id: UUID, member: Account) -> Response:
         )
 
 
+@router.get("/articles/{content_id}/notes")
+def article_notes(
+    content_id: UUID, member: Account, version: Annotated[int, Query(ge=1, le=MAX_INT)]
+) -> dict:
+    """Read up to 300 public notes in this member's version, or raise 404 for an unreadable article."""
+    cid = str(content_id)
+    target = article(member, cid, version, text=True)
+    with scope(member) as (db, _):
+        db.execute(
+            """SELECT r.id,r.nickname AS author,r.author_id=%s AS mine,r.created_at,r.edited_at,
+                      r.body,r.content_version,r.kind,r.status,r.segments,t.content_id
+               FROM community.threads t JOIN community.comments r
+                 ON (r.org_id,r.thread_id)=(t.org_id,t.id)
+               WHERE t.content_id=%s AND r.kind='note' AND r.status='published'
+               ORDER BY r.created_at DESC,r.id DESC LIMIT 300""",
+            (member["user_id"], cid),
+        )
+        rows = db.fetchall()
+    locations = note_locations(member, rows, target)
+    fields = ("id", "author", "mine", "created_at", "edited_at", "body", "content_version")
+    return {"items": [{**{f: r[f] for f in fields}, **locations[r["id"]]} for r in rows]}
+
+
 @router.get("/articles/{content_id}/comments")
 def article_comments(
     content_id: UUID,
@@ -108,7 +131,11 @@ def article_comments(
             db,
             member,
             "comments",
-            "r.thread_id=%s AND (%s::int IS NULL OR r.content_version=%s)",
+            """r.thread_id=%s AND (%s::int IS NULL OR r.content_version=%s)
+               AND (r.kind<>'note' OR r.status='published' OR EXISTS (
+                   SELECT 1 FROM community.comments reply
+                   WHERE (reply.org_id,reply.thread_id,reply.parent_id)=(r.org_id,r.thread_id,r.id)
+                     AND reply.status='published'))""",
             [thread["id"], version, version],
             cursor and str(cursor),
             limit,
@@ -210,18 +237,35 @@ def detach(target: Target, item_id: UUID, member: Account) -> None:
         remove(db, member, target, str(item_id), "detached")
 
 
+def _remove_own(member, target, item_id, action):
+    with scope(member, write=True) as (db, private):
+        remove(db, member, target, str(item_id), action)
+        if target == "comments":
+            # The author may withdraw a note from the discussion rather than the notebook.
+            # Never sever a moderation link, even when a stale UI sends another withdrawal.
+            db.execute(
+                """SELECT 1 FROM community.comments WHERE id=%s AND author_id=%s
+                   AND kind='note' AND status IN ('withdrawn','deleted')""",
+                (str(item_id), member["user_id"]),
+            )
+            if db.fetchone():
+                private.execute(
+                    """UPDATE knowledge.notes SET public_id=NULL,revision=revision+1,updated_at=now()
+                       WHERE public_id=%s""",
+                    (str(item_id),),
+                )
+
+
 @router.delete("/{target}/{item_id}", status_code=204)
 def delete(target: Target, item_id: UUID, member: Account) -> None:
     """Erase the caller's publication, preserving only a structural tombstone."""
-    with scope(member, write=True) as (db, _):
-        remove(db, member, target, str(item_id), "deleted")
+    _remove_own(member, target, item_id, "deleted")
 
 
 @router.post("/{target}/{item_id}/withdraw", status_code=204)
 def withdraw(target: Target, item_id: UUID, member: Account) -> None:
     """Withdraw public text and references. A repeated request has no further effect."""
-    with scope(member, write=True) as (db, _):
-        remove(db, member, target, str(item_id), "withdrawn")
+    _remove_own(member, target, item_id, "withdrawn")
 
 
 @router.post("/{target}/{item_id}/hide", status_code=204)

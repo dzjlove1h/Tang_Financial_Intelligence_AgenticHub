@@ -377,8 +377,9 @@ def remove(db, member, kind: str, uid: str, action: str) -> None:
         if not ref:
             return
     else:
+        clear = ",segments=NULL" if kind == "comments" else ""
         db.execute(
-            f"""UPDATE community.{kind} SET body=NULL,status=%s,removed_at=now() WHERE id=%s""",
+            f"""UPDATE community.{kind} SET body=NULL,status=%s,removed_at=now(){clear} WHERE id=%s""",
             (action, uid),
         )
         if kind == "posts":
