@@ -3,31 +3,6 @@ import { liveEnabled, summaryRun } from "./summary-live.mjs";
 import { failedView, materialLine, renderSections, waitingView } from "./summary-view.mjs";
 import { button, displayTitle, el, icon, platformBadge, platforms, sheet } from "./ui.mjs";
 
-// During the local rollout keep member and operator identities on separate sites.
-// Navigation passes only a content/version fragment. Never forward a session or a grant.
-function readerLink(origin, item) {
-  if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(item.id) ||
-      !Number.isSafeInteger(item.version) || item.version < 1) return null;
-  const url = new Map([
-    ["http://127.0.0.1:4173", "http://127.0.0.1:4186"],
-    ["http://127.0.0.1:4183", "http://127.0.0.1:4186"],
-    ["http://127.0.0.1:4184", "http://127.0.0.1:4186"],
-    ["http://localhost:4180", "http://localhost:4187"],
-    ["http://localhost:4185", "http://localhost:4187"],
-  ]).get(origin);
-  return url ? `${url}/#/a/${item.id}/v/${item.version}` : null;
-}
-
-export function alternateXReader(origin, run) {
-  if (!run.live || run.item.platform !== "x" || run.errorCode !== "retention_not_allowed") return null;
-  return readerLink(origin, run.item);
-}
-
-export function alternateVideoReader(origin, item) {
-  if (!item.blocks?.some(block => block.type === "video") && !(item.videoCount > 0)) return null;
-  return readerLink(origin, item);
-}
-
 export function createSummary(dialog, { onListenSummary, onReadOriginal }) {
   const status = el("small", "sum-status");
   const head = el("div", "sheet-head", el("h2", null, el("span", "ai-badge", icon("spark")), "AI 摘要", status));
@@ -87,16 +62,6 @@ export function createSummary(dialog, { onListenSummary, onReadOriginal }) {
       return;
     }
     if (run.status === "failed" && !run.text) {
-      const target = alternateXReader(location.origin, run);
-      if (target) {
-        const link = el("a", "btn ai", "打开新版阅读页");
-        link.href = target;
-        link.rel = "noreferrer";
-        body.replaceChildren(reference(item), el("div", "gen", el("strong", null, "此入口没有本帖的摘要权限"),
-          el("p", null, "可在新版阅读页点「AI 摘要」核对单篇授权。打开原文不会调用模型。")));
-        foot.replaceChildren(link, read);
-        return;
-      }
       const denied = ["summary_export_denied", "retention_not_allowed", "content_unavailable", "platform_auth_required"].includes(run.errorCode);
       body.replaceChildren(reference(item), failedView(run.error, denied ? null :
         () => start(item, { live: run.live, explicit: true, renew: true }), run));
@@ -147,19 +112,6 @@ export function createSummary(dialog, { onListenSummary, onReadOriginal }) {
   return {
     open(item) {
       drawer.open();
-      const target = liveEnabled() && alternateVideoReader(location.origin, item);
-      if (target) {
-        unsubscribe?.();
-        current = item;
-        status.textContent = "";
-        const link = el("a", "btn ai", "打开新版阅读页");
-        link.href = target;
-        link.rel = "noreferrer";
-        body.replaceChildren(reference(item), el("div", "gen", el("strong", null, "完整视频摘要已在新版开放"),
-          el("p", null, "打开同一版本后点「AI 摘要」。如需向 GLM 发送完整原视频，页面会先请你确认。")));
-        foot.replaceChildren(link, button("btn ghost", "读原文", () => { drawer.close(); onReadOriginal(item); }));
-        return;
-      }
       if (liveEnabled() && item.version) start(item, { explicit: true });
       else if (enabled() && item.version) preview(item);
       else start(item);

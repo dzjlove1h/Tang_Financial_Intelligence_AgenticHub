@@ -1,4 +1,6 @@
 // 仅由登录站点加载。先校验成员，再初始化列表、文章与播放器。
+import { unifiedReader } from "./reader-route.mjs";
+import { liveEnabled } from "./summary-live.mjs";
 const request = window.fetch.bind(window);
 const login = "/ui/account.html?reader=1";
 const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("tang-auth") : null;
@@ -69,7 +71,9 @@ async function start() {
   await import("./app.mjs");
 }
 
-start().catch(() => {
+const destination = unifiedReader(location.origin, location.hash, liveEnabled());
+if (destination) location.replace(destination);
+else start().catch(() => {
   const retry = document.createElement("button");
   retry.textContent = "暂时无法连接服务，点击重试";
   retry.onclick = () => location.reload();

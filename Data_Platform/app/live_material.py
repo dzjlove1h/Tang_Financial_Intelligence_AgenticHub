@@ -155,7 +155,11 @@ def _safe(data) -> str:
 
 
 def prepare(
-    article: Snapshot, material: Material, *, has_audio: bool | None = None
+    article: Snapshot,
+    material: Material,
+    *,
+    has_audio: bool | None = None,
+    invalid_video_reply: bool = False,
 ) -> tuple[str | list[dict], dict]:
     """Use exact original pictures once per hash and expose skipped material as a coverage gap."""
     images = {}
@@ -235,7 +239,7 @@ def prepare(
         if original_kinds:
             gaps.append("全片仅提取关键内容")
     elif article.video:
-        gaps.append("原视频未能解析")
+        gaps.append("视频结果格式无效" if invalid_video_reply else "原视频未能解析")
     if any(
         v["ordinal"] in included and v.get("coverage", {}).get("origin") != live_video.MODE
         for v in videos

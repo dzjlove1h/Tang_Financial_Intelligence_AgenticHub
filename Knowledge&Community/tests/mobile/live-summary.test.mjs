@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { after, before, test } from "node:test";
 import { createMobileServer } from "../../scripts/serve-mobile.mjs";
-import { alternateXReader, alternateVideoReader } from "../../web/mobile/summary.mjs";
+import { unifiedReader } from "../../web/mobile/reader-route.mjs";
 
 const {chromium}=createRequire(import.meta.url)(process.env.MOBILE_PLAYWRIGHT || "playwright");
 const id=randomUUID(), other=randomUUID(), key="a".repeat(64);
@@ -121,33 +121,25 @@ test("one explicit live click streams before completion, reopens after verificat
   assert.equal(f.generated,2);
 });
 
-test("X local upgrade link keeps reader type and original version, without credentials",()=>{
-  const run={item:{id,platform:"x",version:2},live:true,errorCode:"retention_not_allowed"};
+test("old live pages open the same version on the canonical site before reading",()=>{
+  const route="#/a/"+id+"/v/2";
   for (const port of [4173,4183,4184]) {
-    assert.equal(alternateXReader("http://127.0.0.1:"+port,run),"http://127.0.0.1:4186/#/a/"+id+"/v/2");
+    assert.equal(unifiedReader("http://127.0.0.1:"+port,route,true),"http://127.0.0.1:4186/"+route);
   }
-  assert.equal(alternateXReader("http://localhost:4180",run),"http://localhost:4187/#/a/"+id+"/v/2");
-  for(const origin of ["http://localhost:4187","https://example.invalid","http://127.0.0.1:4186"]){
-    assert.equal(alternateXReader(origin,run),null);
-  }
-  for(const override of [{live:false},{errorCode:"summary_export_denied"},{item:{...run.item,platform:"wechat"}},
-    {item:{...run.item,id:"../"}}]){
-    assert.equal(alternateXReader("http://127.0.0.1:4173",{...run,...override}),null);
+  for (const port of [4180,4185]) {
+    assert.equal(unifiedReader("http://localhost:"+port,route,true),"http://localhost:4187/"+route);
+    assert.equal(unifiedReader("http://localhost:"+port,"#/plaza",true),"http://localhost:4187/#/plaza");
   }
 });
 
-test("old video readers open only the same article and preserve the original identity mode",()=>{
-  const item={id,platform:"douyin",version:1,blocks:[{type:"video"}]};
-  for (const port of [4173,4183,4184]){
-    assert.equal(alternateVideoReader("http://127.0.0.1:"+port,item),"http://127.0.0.1:4186/#/a/"+id+"/v/1");
+test("no cross-role redirects, loops, grants, external sites or published mode",()=>{
+  const old="http://127.0.0.1:4173";
+  assert.equal(unifiedReader(old,"#/",false),null);
+  for (const origin of ["http://localhost:4187","https://example.invalid","http://127.0.0.1:4186",
+    "http://localhost:4173","http://127.0.0.1:4180"]) assert.equal(unifiedReader(origin,"#/",true),null);
+  for (const route of ["#/a/"+id+"/v/0","#/a/"+id+"?key=no","#//example.org","#/a/../","#/grant"]) {
+    assert.equal(unifiedReader(old,route,true),"http://127.0.0.1:4186/");
   }
-  for (const port of [4180,4185]){
-    assert.equal(alternateVideoReader("http://localhost:"+port,item),"http://localhost:4187/#/a/"+id+"/v/1");
-  }
-  assert.equal(alternateVideoReader("http://127.0.0.1:4184",{...item,blocks:[]}),null);
-  assert.equal(alternateVideoReader("http://127.0.0.1:4184",{...item,id:"../"}),null);
-  assert.equal(alternateVideoReader("http://127.0.0.1:4186",item),null);
-  assert.equal(alternateVideoReader("http://localhost:4187",item),null);
 });
 
 test("X approval is explicit, per request, and never repeated on reopen",async t=>{

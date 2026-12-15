@@ -1,13 +1,35 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1474" viewBox="0 0 1200 1474" role="img" aria-labelledby="title desc" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1658" viewBox="0 0 1200 1658" role="img" aria-labelledby="title desc" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
 <title id="title">移动端实时摘要与本地朗读</title>
-<desc id="desc">用户点击后核验身份、文章版本和用途。按授权收集正文、图片和既有视频证据，需要新分析时确认发送一份完整原片给 GLM，保留音轨。DeepSeek 实时输出。同页重开或使用 Qwen 朗读均须核验，不保存摘要或音频。</desc>
+<desc id="desc">登录后恢复本机 4186 和成员 4187，旧书签转入原版本。用户点击后由 18771 核验身份、文章版本和用途。按授权收集正文、图片和既有视频证据，需要新分析时确认发送一份完整原片给 GLM，保留音轨。DeepSeek 实时输出。同页重开或使用 Qwen 朗读均须核验，不保存摘要或音频。</desc>
 <defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#577e8b"/></marker></defs>
-<rect x="0" y="0" width="1200" height="1474" rx="0" fill="#f4f8f9" stroke="none" stroke-width="1.5"/>
+<rect x="0" y="0" width="1200" height="1658" rx="0" fill="#f4f8f9" stroke="none" stroke-width="1.5"/>
 <rect x="0" y="0" width="1200" height="142" rx="0" fill="#132f48" stroke="none" stroke-width="1.5"/>
 <text x="52" y="43" fill="#8de1c8" font-size="20" font-weight="600" text-anchor="start">020   /   移动阅读</text>
-<text x="52" y="104" fill="#ffffff" font-size="43" font-weight="700" text-anchor="start">点按生成的 AI 摘要 · GLM 原片模式</text>
+<text x="52" y="104" fill="#ffffff" font-size="43" font-weight="700" text-anchor="start">实时 AI 摘要 · 恢复与阅读</text>
 <text x="1148" y="57" fill="#fff" font-size="23" font-weight="600" text-anchor="end">只处理当前版本</text>
 <text x="1148" y="96" fill="#ccdae6" font-size="20" font-weight="400" text-anchor="end">不自动调用模型，也不保存摘要和音频</text>
+<g transform="translate(52 170)">
+<rect width="340" height="135" rx="16" fill="#fff" stroke="#c5d8df" stroke-width="1.5"/>
+<text x="22" y="39" font-size="23" font-weight="700" fill="#16334b">Windows 用户登录</text>
+<text x="22" y="78" font-size="19" fill="#086856" font-weight="600">任务守护两个阅读进程</text>
+<text x="22" y="110" font-size="19" fill="#405a6e">进程退出后在原端口恢复</text>
+</g>
+<g transform="translate(430 170)">
+<rect width="340" height="135" rx="16" fill="#fff" stroke="#c5d8df" stroke-width="1.5"/>
+<text x="22" y="39" font-size="23" font-weight="700" fill="#16334b">阅读入口按身份分开</text>
+<text x="22" y="78" font-size="19" fill="#086856" font-weight="600">旧书签 4173、4183 → 4186</text>
+<text x="22" y="110" font-size="19" fill="#405a6e">成员登录继续使用 4187</text>
+</g>
+<g transform="translate(808 170)">
+<rect width="340" height="135" rx="16" fill="#fff" stroke="#c5d8df" stroke-width="1.5"/>
+<text x="22" y="39" font-size="23" font-weight="700" fill="#16334b">共用实时服务 18771</text>
+<text x="22" y="78" font-size="19" fill="#086856" font-weight="600">手动模式 · 健康检查不推理</text>
+<text x="22" y="110" font-size="19" fill="#405a6e">Docker 恢复原有服务</text>
+</g>
+<g fill="none" stroke="#577e8b" stroke-width="2.8" stroke-linejoin="round" marker-end="url(#arrow)">
+<path d="M392 237 H423"/><path d="M770 237 H801"/><path d="M978 305 V331 H417 V352"/>
+</g>
+<g transform="translate(0 184)">
 <rect x="52" y="175" width="730" height="121" rx="18" fill="#e2f1fb" stroke="none" stroke-width="1.5"/>
 <rect x="79" y="197" width="38" height="34" rx="9" fill="#d9f3eb" stroke="none" stroke-width="1.5"/><text x="98" y="221" fill="#086856" font-size="18" font-weight="700" text-anchor="middle">01</text><text x="131" y="223" fill="#16334b" font-size="26" font-weight="700" text-anchor="start">点按「AI 摘要」</text>
 <text x="80" y="266" fill="#16334b" font-size="22" font-weight="400" text-anchor="start">核对身份、版本和来源权限。发送原片前单次确认。</text>
@@ -30,7 +52,7 @@
 <path d="M600 614 V642" fill="none" stroke="#577e8b" stroke-width="2.8" stroke-linejoin="round" marker-end="url(#arrow)"/>
 <rect x="52" y="648" width="1096" height="108" rx="18" fill="#e2f3ed" stroke="none" stroke-width="1.5"/>
 <rect x="79" y="664" width="38" height="34" rx="9" fill="#d9f3eb" stroke="none" stroke-width="1.5"/><text x="98" y="688" fill="#086856" font-size="18" font-weight="700" text-anchor="middle">02</text><text x="131" y="690" fill="#16334b" font-size="26" font-weight="700" text-anchor="start">按原顺序合并正文、原图和视频分析材料</text>
-<text x="80" y="733" fill="#086856" font-size="21" font-weight="400" text-anchor="start">去重，跳过疑读或冲突数据，标明实际覆盖范围。没有可用材料时停止。</text>
+<text x="80" y="733" fill="#086856" font-size="21" font-weight="400" text-anchor="start">逐条校验并去重，跳过疑读、冲突或无效事件。标明缺口，无材料时停止。</text>
 <path d="M600 756 V790" fill="none" stroke="#577e8b" stroke-width="2.8" stroke-linejoin="round" marker-end="url(#arrow)"/>
 <rect x="52" y="796" width="1096" height="119" rx="18" fill="#fff" stroke="#cfdee4" stroke-width="1.5"/>
 <rect x="79" y="818" width="38" height="34" rx="9" fill="#d9f3eb" stroke="none" stroke-width="1.5"/><text x="98" y="842" fill="#086856" font-size="18" font-weight="700" text-anchor="middle">03</text><text x="131" y="844" fill="#16334b" font-size="26" font-weight="700" text-anchor="start">DeepSeek Flash 流式生成</text>
@@ -46,14 +68,15 @@
 <text x="642" y="1018" fill="#086856" font-size="25" font-weight="700" text-anchor="start">点按「听摘要」</text>
 <text x="642" y="1059" fill="#405a6e" font-size="20" font-weight="400" text-anchor="start">核验文本与朗读权限，交给本机 Qwen。</text><text x="642" y="1092" fill="#405a6e" font-size="20" font-weight="400" text-anchor="start">内存播放，不创建任务或音频文件。</text>
 <rect x="52" y="1149" width="1096" height="289" rx="16" fill="#132f48" stroke="none" stroke-width="1.5"/>
-<text x="80" y="1196" fill="#fff" font-size="23" font-weight="700" text-anchor="start">旧版单篇实测</text>
-<text x="1120" y="1196" fill="#d4e3ea" font-size="18" font-weight="400" text-anchor="end">2026.12.14   /   历史耗时，不代表新原片模式</text>
+<text x="80" y="1196" fill="#fff" font-size="23" font-weight="700" text-anchor="start">四平台生产验收</text>
+<text x="1120" y="1196" fill="#d4e3ea" font-size="18" font-weight="400" text-anchor="end">2026.12.15   /   各取一次通过记录 · X 从单次确认起计</text>
 <text x="80" y="1237" fill="#8de1c8" font-size="18" font-weight="600" text-anchor="start">平台及输入</text>
 <text x="680" y="1237" fill="#8de1c8" font-size="18" font-weight="600" text-anchor="end">首次显示</text>
 <text x="910" y="1237" fill="#8de1c8" font-size="18" font-weight="600" text-anchor="end">完成</text>
 <text x="1120" y="1237" fill="#8de1c8" font-size="18" font-weight="600" text-anchor="end">云端请求</text>
-<text x="80" y="1281" fill="#eef6f8" font-size="20" font-weight="400" text-anchor="start">公众号        正文 202 段</text><text x="680" y="1281" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">0.85 秒</text><text x="910" y="1281" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">2.70 秒</text><text x="1120" y="1281" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">1 次</text>
-<text x="80" y="1321" fill="#eef6f8" font-size="20" font-weight="400" text-anchor="start">小红书        20 页纯图片</text><text x="680" y="1321" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">2.90 秒</text><text x="910" y="1321" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">4.73 秒</text><text x="1120" y="1321" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">1 次</text>
-<text x="80" y="1361" fill="#eef6f8" font-size="20" font-weight="400" text-anchor="start">抖音            复用 1 份视频转写及画面文字</text><text x="680" y="1361" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">0.90 秒</text><text x="910" y="1361" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">2.81 秒</text><text x="1120" y="1361" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">1 次</text>
-<text x="80" y="1401" fill="#eef6f8" font-size="20" font-weight="400" text-anchor="start">X                 旧版 4 张原图及静音片段</text><text x="680" y="1401" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">51.69 秒</text><text x="910" y="1401" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">53.53 秒</text><text x="1120" y="1401" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">2 次</text>
+<text x="80" y="1281" fill="#eef6f8" font-size="20" font-weight="400" text-anchor="start">公众号        正文 202 段</text><text x="680" y="1281" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">0.75 秒</text><text x="910" y="1281" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">2.99 秒</text><text x="1120" y="1281" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">1 次</text>
+<text x="80" y="1321" fill="#eef6f8" font-size="20" font-weight="400" text-anchor="start">小红书        20 页纯图片</text><text x="680" y="1321" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">2.95 秒</text><text x="910" y="1321" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">6.54 秒</text><text x="1120" y="1321" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">1 次</text>
+<text x="80" y="1361" fill="#eef6f8" font-size="20" font-weight="400" text-anchor="start">抖音            复用 1 份视频转写及画面文字</text><text x="680" y="1361" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">0.64 秒</text><text x="910" y="1361" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">3.49 秒</text><text x="1120" y="1361" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">1 次</text>
+<text x="80" y="1401" fill="#eef6f8" font-size="20" font-weight="400" text-anchor="start">X                 4 张原图及原片画面，语音与字幕缺失</text><text x="680" y="1401" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">82.22 秒</text><text x="910" y="1401" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">85.57 秒</text><text x="1120" y="1401" fill="#eef6f8" font-size="20" font-weight="500" text-anchor="end">2 次</text>
+</g>
 </svg>

@@ -16,9 +16,9 @@ Push-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 try {
     $env:READER_SUMMARY='published'
     $env:DP_LIVE_READER_KEY=$null
-    if ($ParallelReader -and $OriginalReader) {throw 'Select one reader instance'}
-    $readerPort=if($OriginalReader){'18771'}elseif($ParallelReader){'18770'}else{'18769'}
-    $readerName=if($OriginalReader){'tang-020-live-reader-3'}elseif($ParallelReader){'tang-020-live-reader-2'}else{'tang-020-live-reader-1'}
+    if ($ParallelReader) {Write-Warning 'Legacy reader flags now select the shared 18771 endpoint.'}
+    $readerPort='18771'
+    $readerName='tang-020-live-reader-3'
     $url="http://127.0.0.1:$readerPort"
     $health=$null
     if ($Mode -ne 'Published') {

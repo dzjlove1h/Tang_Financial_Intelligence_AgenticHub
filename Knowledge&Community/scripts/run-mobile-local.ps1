@@ -1,6 +1,6 @@
-﻿# 本机信息广场（4173）：复用已运行的 mobile-feed / mobile-listen 本机服务，不启动或重建容器。
+﻿# 本机信息广场（4186）：复用已运行的 mobile-feed / mobile-listen 本机服务，不启动或重建容器。
 # 当 020 实时服务已启动时启用点按生成。Published 模式只读已发布摘要。
-param([string]$DeepSeekUrl = '', [ValidateRange(1,65535)][int]$Port = 4173,
+param([string]$DeepSeekUrl = '', [ValidateRange(1,65535)][int]$Port = 4186,
       [ValidateSet('Detect','Live','Published')][string]$SummaryMode = 'Detect', [switch]$NoReload, [switch]$ParallelReader, [switch]$OriginalReader)
 
 $ErrorActionPreference = 'Stop'

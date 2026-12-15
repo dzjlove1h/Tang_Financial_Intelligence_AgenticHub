@@ -8,8 +8,9 @@ import { pipeline } from "node:stream/promises";
 import { createBridges } from "./mobile-bridges.mjs";
 import { createLiveBridge, liveConfig, markLive } from "./live-summary-bridge.mjs";
 
-const port = Number(process.env.MEMBER_PORT || 4180);
+if (process.channel) process.once("disconnect", () => process.exit(0));
 const local = process.env.MEMBER_LOCAL === "1";
+const port = Number(process.env.MEMBER_PORT || (local && process.env.READER_SUMMARY === "live" ? 4187 : 4180));
 const origin = local ? "http://localhost:" + port : process.env.DP_PUBLIC_ORIGIN;
 const upstream = new URL(process.env.MEMBER_UPSTREAM || "http://127.0.0.1:18761");
 const knowledge = new URL(process.env.KNOWLEDGE_UPSTREAM || "http://127.0.0.1:18765");

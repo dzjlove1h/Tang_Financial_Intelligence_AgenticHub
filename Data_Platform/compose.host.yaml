@@ -7,5 +7,6 @@ services:
     ports:
       - "127.0.0.1:${DP_HOST_DB_PORT:-18767}:5432"
   objects:
+    restart: unless-stopped
     ports:
       - "127.0.0.1:${DP_HOST_OBJECT_PORT:-18768}:9000"

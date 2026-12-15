@@ -1,5 +1,5 @@
 #requires -Version 7.4
-param([ValidateRange(1, 65535)][int]$Port = 4173,
+param([ValidateRange(1, 65535)][int]$Port = 4186,
       [ValidateSet('Detect','Live','Published')][string]$SummaryMode = 'Detect')
 
 $ErrorActionPreference = 'Stop'

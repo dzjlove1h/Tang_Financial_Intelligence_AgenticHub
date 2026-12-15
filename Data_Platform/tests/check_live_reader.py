@@ -674,6 +674,47 @@ class LiveHTTP(TestCase):
         for forbidden in ("越界内容", "video_url", "静音画面"):
             self.assertNotIn(forbidden, text)
 
+    def test_bad_event_does_not_discard_good_video_evidence(self):
+        self.video()
+        scene = dict(kind="scene", start_ms=40, end_ms=900, text="可用画面", quality="candidate")
+        reply = response(
+            json.dumps(
+                {
+                    "audio_access": "uncertain",
+                    "events": [
+                        {**scene, "quality": "maybe", "text": "错误字段"},
+                        {**scene, "kind": "speech", "text": "听不到的语音"},
+                        {**scene, "start_ms": "0", "text": "字符串时间"},
+                        {**scene, "extra": True, "text": "其他字段"},
+                        scene,
+                    ],
+                }
+            )
+        )
+        with patch("app.ai_media.request_json", return_value=reply) as glm:
+            events = self.invoke(self.confirm_original())
+        glm.assert_called_once()
+        info = next(e for e in events if e["type"] == "material")
+        self.assertTrue(info["video_input"]["visual"])
+        self.assertFalse(info["video_input"]["speech"])
+        self.assertEqual(info["videos"], 1)
+        text = json.loads(self.send.call_args.args[0].data)["messages"][-1]["content"]
+        self.assertIn("可用画面", text)
+        for forbidden in ("错误字段", "听不到的语音", "字符串时间", "其他字段"):
+            self.assertNotIn(forbidden, text)
+
+    def test_invalid_glm_envelope_is_disclosed_without_retry_or_raw_output(self):
+        self.video()
+        reply = response('{"events":[],"events":[{"text":"上游私有内容"}]}')
+        with patch("app.ai_media.request_json", return_value=reply) as glm:
+            events = self.invoke(self.confirm_original())
+        glm.assert_called_once()
+        info = next(e for e in events if e["type"] == "material")
+        self.assertIn("视频结果格式无效", info["coverage"])
+        self.assertEqual(info["videos"], 0)
+        self.assertNotIn("上游私有内容", json.dumps(events, ensure_ascii=False))
+        self.assertEqual(events[-1]["type"], "done")
+
     def test_no_audio_track_never_promotes_model_speech(self):
         self.video(audio=None)
         reply = response(

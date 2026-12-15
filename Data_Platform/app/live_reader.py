@@ -195,6 +195,7 @@ def _events(request: Request, actor: Actor, article: live_material.Snapshot) -> 
     yield {"type": "stage", "stage": "collecting"}
     material = article.material
     has_audio = None
+    invalid_video_reply = False
     if article.video is not None:
         yield {"type": "stage", "stage": "visual"}
         try:
@@ -202,9 +203,13 @@ def _events(request: Request, actor: Actor, article: live_material.Snapshot) -> 
         except HTTPException as exc:
             if exc.status_code in (401, 403, 409, 429):
                 raise
+        except live_video.InvalidVideoReply:
+            invalid_video_reply = True
         except live_material.MEDIA_UNAVAILABLE:
             pass
-    content, stats = live_material.prepare(article, material, has_audio=has_audio)
+    content, stats = live_material.prepare(
+        article, material, has_audio=has_audio, invalid_video_reply=invalid_video_reply
+    )
     stats["visual_model"] = GLM_ALIAS if used else None
     yield stats
     yield {"type": "stage", "stage": "writing"}

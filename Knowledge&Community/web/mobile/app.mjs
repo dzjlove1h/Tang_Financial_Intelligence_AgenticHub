@@ -7,6 +7,8 @@ import { createPlayer } from "./player.mjs";
 import { createMe } from "./me.mjs";
 import { createPlaza } from "./plaza.mjs";
 import { createSummary } from "./summary.mjs";
+import { liveEnabled } from "./summary-live.mjs";
+import { unifiedReader } from "./reader-route.mjs";
 import { icon } from "./ui.mjs";
 import { createViewer } from "./viewer.mjs";
 
@@ -164,7 +166,10 @@ function start(state) {
   }
 }
 
-if (document.documentElement.hasAttribute("data-mobile-live-reload")) {
+const destination = unifiedReader(location.origin, location.hash, liveEnabled());
+if (destination) {
+  location.replace(destination);
+} else if (document.documentElement.hasAttribute("data-mobile-live-reload")) {
   import("./live-reload.mjs").then(({ connectLiveReload }) => start(connectLiveReload(captureState)), () => start());
 } else {
   start();

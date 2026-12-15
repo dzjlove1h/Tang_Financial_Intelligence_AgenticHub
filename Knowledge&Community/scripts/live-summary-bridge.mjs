@@ -26,7 +26,7 @@ function localEndpoint(url) {
 
 export function liveConfig() {
   if (process.env.READER_SUMMARY !== "live") return null;
-  return { url: process.env.DP_LIVE_READER_URL || "http://127.0.0.1:18769",
+  return { url: process.env.DP_LIVE_READER_URL || "http://127.0.0.1:18771",
     key: process.env.DP_LIVE_READER_KEY, ttsUrl: process.env.MOBILE_TTS_URL || "http://127.0.0.1:8008" };
 }
 
