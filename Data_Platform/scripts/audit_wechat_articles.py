@@ -26,6 +26,7 @@ AUDIT_SQL = """
            to_char(c.collected_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') AS collected,
            v.snapshot ? 'reading_layout' AS layout, length(c.body_text) AS chars,
            v.snapshot#>>'{reading_layout,coverage}' AS coverage,
+           v.snapshot#>'{reading_layout,counts}' AS picture_counts,
            CASE WHEN c.status='active' AND v.body_erased_at IS NULL
                      AND data.body_visible(c.source_id,c.id,c.version)
                 THEN v.snapshot->'wechat_media' END AS manifest,
@@ -147,6 +148,7 @@ def scan(*, inspect_raw: bool, verify_files: bool, workers: int) -> list[dict]:
         )
         cover = api["cover"]
         hint = row["hint"] or {}
+        counts = (row["picture_counts"] or {}) if row["visible"] else {}
         url = row["source_url"] or ""
         try:
             fetchable = bool(public_link(url))
@@ -174,6 +176,13 @@ def scan(*, inspect_raw: bool, verify_files: bool, workers: int) -> list[dict]:
                 visible=bool(row["visible"]),
                 layout=bool(row["layout"]),
                 preview=row["coverage"] == "preview",
+                manifest_slots=counts.get("manifest_slots"),
+                dom_image_slots=counts.get("dom_image_slots", counts.get("image_slots")),
+                reconstructed_slots=counts.get("reconstructed_slots", 0),
+                unplaced_slots=counts.get("unplaced_slots"),
+                picture_list_conflict=bool(
+                    counts.get("picture_list_invalid") or counts.get("picture_prefix_mismatch")
+                ),
                 verification_pending=pending_verification,
                 cover=cover.source if cover else "-",
                 images=api["image_count"],
@@ -239,7 +248,10 @@ def metrics(rows: list[dict]) -> dict:
         "下载或文件异常": lambda r: r["retry"] or r["file_errors"],
         "媒体待处理": lambda r: r["pending"] > 0,
         "含仅引用对象": lambda r: r["ref_only"] > 0,
-        "原文排版": lambda r: r["layout"],
+        "原文排版": lambda r: r["layout"] and not r["reconstructed_slots"],
+        "按清单还原位置": lambda r: r["reconstructed_slots"] > 0,
+        "有未定位图片": lambda r: bool(r["unplaced_slots"]),
+        "图片清单待核实": lambda r: r["picture_list_conflict"],
         "验证页": lambda r: r["verification_pending"],
         "文件待核实": lambda r: r["unknown_files"] > 0,
         "正文图全部仅引用": lambda r: r["image_refs"] > 0 and r["image_refs"] == r["images"],

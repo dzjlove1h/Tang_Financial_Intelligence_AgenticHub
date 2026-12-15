@@ -286,6 +286,25 @@ test("WeChat labels the preview boundary without dropping the saved continuation
   assert.match(await prose(page).innerText(), /已有文字。/);
 });
 
+test("WeChat keeps reconstructed positions, labels inferences and does not repeat the cover", async (t) => {
+  const { page } = await open(t, {
+    v2: () => ({ json: detail({
+      layout_source: "reconstructed", content_status: "partial",
+      source_preview: { visible_chars: 2, retained_chars: 9, manifest_slots: 4, reconstructed_slots: 3, unplaced_slots: 0 },
+      cover: { ...image(1), source: "original", repeated_in_body: true },
+      content_blocks: [image(1), para("p1", "前文"), image(2), para("p2", "图源：摄影者", {style:"caption"}),
+        image(3), para("p3", "后文"), image(2)],
+    }) }),
+  });
+  await page.goto(`${base}/#/a/${ARTICLE}`);
+  await prose(page).locator(".fig.loaded img").nth(3).waitFor();
+  const facts = await page.locator("#page-article .read-facts").innerText();
+  assert.match(facts, /3 处配图位置根据图注和版式推定/);
+  assert.doesNotMatch(facts, /尚未定位/);
+  assert.equal(await page.locator("#page-article .article .fig").count(), 4);
+  assert.deepEqual(await shape(page), ["FIGURE.fig", "P", "FIGURE.fig", "P.caption", "FIGURE.fig", "P", "FIGURE.fig"]);
+});
+
 test("WeChat keeps a repeated texture behind its own paragraphs and respects image display widths", async (t) => {
   const blocks = [
     image(1, { purpose: "background", background_chars: 3 }),

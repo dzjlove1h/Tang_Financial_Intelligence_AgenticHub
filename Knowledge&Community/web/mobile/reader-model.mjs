@@ -9,7 +9,7 @@ const PLACEHOLDER = "http://reader.invalid";
 export const STYLES = new Set(["body", "heading", "quote", "caption", "list_item", "table_cell", "divider"]);
 export const AVAILABILITY = new Set(["ready", "reference_only", "pending", "unavailable"]);
 export const COVER_SOURCES = new Set(["original", "share", "video_poster", "gallery", "inline", "archive"]);
-export const LAYOUTS = new Set(["original", "grouped", "text", "empty"]);
+export const LAYOUTS = new Set(["original", "reconstructed", "grouped", "text", "empty"]);
 export const CONTENT_STATUS = new Set(["ready", "partial", "unavailable", "missing"]);
 
 const positive = (value) => (Number.isSafeInteger(value) && value > 0 ? value : null);

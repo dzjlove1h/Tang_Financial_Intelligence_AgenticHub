@@ -68,6 +68,11 @@ class SourcePreview(BaseModel):
 
     visible_chars: int = Field(ge=0)
     retained_chars: int = Field(ge=0)
+    manifest_slots: int | None = Field(default=None, ge=0, exclude_if=lambda value: value is None)
+    reconstructed_slots: int | None = Field(
+        default=None, ge=0, exclude_if=lambda value: value is None
+    )
+    unplaced_slots: int | None = Field(default=None, ge=0, exclude_if=lambda value: value is None)
 
 
 class ArticleDetail(BaseModel):
@@ -88,7 +93,7 @@ class ArticleDetail(BaseModel):
     video_count: int
     ready_media_count: int
     content_status: Literal["ready", "partial", "unavailable", "missing"]
-    layout_source: Literal["original", "grouped", "text", "empty"]
+    layout_source: Literal["original", "reconstructed", "grouped", "text", "empty"]
     source_preview: SourcePreview | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -135,6 +140,13 @@ def _blocks(body, layout, assets):
                     ordered.append(ParagraphBlock(id=f"d{pos}", text="", style="divider"))
                 elif slot.get("ref") and (medium := refs.get(slot["ref"])):
                     update = {"alt": slot.get("alt")}
+                    if (
+                        layout.get("coverage") == "preview"
+                        and medium.type == "image"
+                        and slot.get("placement_basis")
+                        in ("caption", "boundary", "section", "template")
+                    ):
+                        update["placement_basis"] = slot["placement_basis"]
                     if slot["ref"] in textures:
                         span = next(textures[slot["ref"]], None)
                         if type(span) is int and 0 <= span <= 2000000:
@@ -179,7 +191,12 @@ def article_detail(content_id: UUID, actor: CurrentActor, version: int | None) -
         preview = SourcePreview(
             visible_chars=counts.get("preview_chars", 0),
             retained_chars=counts.get("retained_chars", 0),
+            manifest_slots=counts.get("manifest_slots"),
+            reconstructed_slots=counts.get("reconstructed_slots"),
+            unplaced_slots=counts.get("unplaced_slots"),
         )
+        if layout == "original" and preview.reconstructed_slots:
+            layout = "reconstructed"
     return ArticleDetail(
         **article,
         display_time=article["published_at"] or article["collected_at"].isoformat(),

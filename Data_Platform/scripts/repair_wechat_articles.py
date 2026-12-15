@@ -100,7 +100,14 @@ def _archive(jobs: list[ArticleObject], args: argparse.Namespace, report: dict) 
             break
         ready = Counter()
         try:
-            failed = archive_objects(remaining, ready, workers=args.workers, compare_cover=False)
+            failed = archive_objects(
+                remaining,
+                ready,
+                workers=args.workers,
+                compare_cover=False,
+                reuse_previous=report.get("source") in {"saved", "manifest"}
+                and report.get("version", 0) > 1,
+            )
         except (OSError, BotoCoreError, ClientError, psycopg2.OperationalError) as error:
             failed = [{"object_id": job.object_id, "error": _code(error)} for job in remaining]
         report["transfers"] += len(remaining)

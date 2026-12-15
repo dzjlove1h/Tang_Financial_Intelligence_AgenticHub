@@ -398,7 +398,59 @@ def media_presentation(asset: dict, positions: dict[str, int]) -> dict:
     return display
 
 
-def _transfer(job, folder):
+def _previous_image(cur, store, job, folder):
+    """Seed the archive's temporary file cache only for the same article and retained HTML.
+
+    The versions still need independent keys and retention clocks. Never reuse a
+    URL across articles, a refresh of different HTML, or a withdrawn object.
+    """
+    cur.execute(
+        """SELECT old.version,old.object_key,old.sha256,c.source_id,c.id
+             FROM data.content_objects dst
+             JOIN data.contents c ON c.id=dst.content_id AND c.version=dst.version
+             JOIN data.content_objects old ON old.content_id=dst.content_id
+               AND old.version=dst.version-1 AND old.kind='image' AND old.status='ready'
+               AND old.source_url=dst.source_url
+               AND old.presentation->>'ref'=dst.presentation->>'ref'
+             JOIN data.content_objects a ON (a.content_id,a.version)=(old.content_id,old.version)
+             JOIN data.content_objects b ON (b.content_id,b.version)=(dst.content_id,dst.version)
+             WHERE dst.id=%s AND dst.kind='image' AND c.platform='wechat'
+               AND a.kind='raw' AND b.kind='raw' AND a.status='ready' AND b.status='ready'
+               AND b.object_key=c.raw_object_key
+               AND a.presentation->>'html_sha256'=b.presentation->>'html_sha256'
+               AND (a.expires_at IS NULL OR a.expires_at>now())
+               AND (b.expires_at IS NULL OR b.expires_at>now())
+               AND (old.expires_at IS NULL OR old.expires_at>now())
+               AND NOT old.presentation ? 'file_missing'
+               AND data.body_visible(c.source_id,c.id,old.version)
+             LIMIT 1 FOR SHARE OF old,a,b""",
+        (job.object_id,),
+    )
+    previous = cur.fetchone()
+    if not previous:
+        return None
+    prefix = f"wechat/{previous['source_id']}/{previous['id']}/v{previous['version']}"
+    _, key = media_target(prefix, job.asset)
+    if not key or previous["object_key"] != key or not previous["sha256"]:
+        return None
+    path = folder / "files" / job.key
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with path.open("wb") as stream:
+            store.download_fileobj(object_store.BUCKET, key, stream)
+    except ClientError as error:
+        if error.response["ResponseMetadata"]["HTTPStatusCode"] != 404:
+            raise
+        path.unlink(missing_ok=True)
+        return None
+    with path.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != previous["sha256"]:
+            raise ValueError("archived_media_digest_changed")
+    path.with_suffix(path.suffix + ".sha256").write_text(previous["sha256"], encoding="ascii")
+    return previous
+
+
+def _transfer(job, folder, reuse_previous=False):
     oid, key, prefix, asset, raw = job
     store = object_store.client()
     # Commit the intent before putting any bytes so retention cleanup can find an interrupted upload.
@@ -440,6 +492,7 @@ def _transfer(job, folder):
                 if exc.response["ResponseMetadata"]["HTTPStatusCode"] != 404:
                     raise
         geometry = {}
+        previous = None
         size = asset.get("css_size") or row.get("css_size")
         if raw is not None:
             digest = hashlib.sha256(raw).hexdigest()
@@ -469,13 +522,21 @@ def _transfer(job, folder):
                 "classification": "wechat-css-vector.1",
             }
         else:
+            if reuse_previous and asset["kind"] == "image" and row["status"] != "ready":
+                previous = _previous_image(cur, store, job, folder)
             result = archive_asset(
                 folder,
                 asset,
                 prefix,
                 object_store.BUCKET,
                 downloadable,
-                expected_sha256=row["sha256"] if row["status"] == "ready" else None,
+                expected_sha256=(
+                    previous["sha256"]
+                    if previous
+                    else row["sha256"]
+                    if row["status"] == "ready"
+                    else None
+                ),
             )
             if result["status"] != "ready":
                 raise ValueError(result.get("reason", result["status"]))
@@ -486,6 +547,8 @@ def _transfer(job, folder):
                 store.get_object(Bucket=object_store.BUCKET, Key=key, Range="bytes=0-65535")["Body"]
             ) as content:
                 geometry = inspect_image(content.read())
+            if previous:
+                geometry["reused_from_version"] = previous["version"]
         cur.execute(
             """UPDATE data.content_objects SET object_key=%s,status='ready',sha256=%s,media_type=%s,
                    presentation=(coalesce(presentation,'{}'::jsonb) - 'archive_error' - 'file_missing') || %s::jsonb WHERE id=%s""",
@@ -676,6 +739,7 @@ def archive_objects(
     *,
     workers: int = 12,
     compare_cover: bool = True,
+    reuse_previous: bool = False,
 ) -> list[dict]:
     """Transfer only the supplied objects and report individual failures."""
     with measure_stage("archive"):
@@ -687,7 +751,7 @@ def archive_objects(
         ThreadPoolExecutor(max_workers=workers) as pool,
     ):
         tasks = [
-            (job, pool.submit(_transfer, job, Path(tmp)))
+            (job, pool.submit(_transfer, job, Path(tmp), reuse_previous))
             for job in jobs
             if job.snapshot is not None or not references_only
         ]

@@ -1,5 +1,5 @@
 // 文章详情：整页长文阅读，严格按 /v2 的 content_blocks 顺序排版段落、图片、视频。
-// layout_source=original 时不重排、不分组、不按 media_id 去重；grouped 时正文在前，配图与视频放在文末。
+// original 和 reconstructed 均保留块顺序与重复位置。grouped 时正文在前，配图与视频放在文末。
 // 小红书笔记单独排版：图集贴顶、页内左右翻，标题与描述在图下（见 renderNote）。
 // 署名区、文末来源和右下角「原」共用当前文章的原文地址。
 import { readArticle } from "./data.mjs";
@@ -267,6 +267,7 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
 
   // 段落、表格、列表等按阅读计划排进 prose；非原文版式时去掉与标题重复的首段。
   function proseOf(item, article, blocks, heading, ctx) {
+    const ordered = article.layout === "original" || article.layout === "reconstructed";
     const prose = el("div", "prose");
     let sawText = false;
     for (const entry of planBlocks(blocks, article.layout)) {
@@ -287,7 +288,7 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
       else {
         // 抖音、X 等的标题常就是正文首段，非原文版式时避免重复展示。
         const raw = entry.block.text.trim();
-        const repeated = article.layout !== "original" && !sawText && heading.length >= 12 && raw.startsWith(heading.trim());
+        const repeated = !ordered && !sawText && heading.length >= 12 && raw.startsWith(heading.trim());
         const value = repeated ? continuation(raw.slice(heading.trim().length)) : null;
         if (repeated && !value) {
           if (globalThis.privateReader) {
@@ -298,7 +299,7 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
           continue;
         }
         // 旧版正文有时用普通段落写明图源。只给图片后紧邻的短署名加图注样式。
-        const credit = item.platform === "wechat" && article.layout === "original"
+        const credit = item.platform === "wechat" && ordered
           && prose.lastElementChild?.classList.contains("fig") && raw.length <= 140
           && /^(?:图片来源|图源|图片版权|摄影|供图|图注|Photo credit)\s*[：:]/i.test(raw);
         prose.append(rich(el("p", credit ? "caption" : null), entry.block, value));
@@ -310,7 +311,7 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
       if (item.sourceUrl) empty.append(sourceLink(item, "btn small ghost", `去${where(item)}阅读原文`, icon("external")));
       prose.append(empty);
     }
-    if (item.platform === "wechat" && article.layout === "original") placeTextures(prose);
+    if (item.platform === "wechat" && ordered) placeTextures(prose);
     return prose;
   }
 
@@ -355,6 +356,8 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
     if (article.previewChars != null) {
       const scope = article.previewChars ? `原文网页仅展示前 ${article.previewChars} 字` : "原文网页仅提供预览";
       facts.push(article.continued ? `${scope}，后文沿用已保存的文字` : scope);
+      if (article.reconstructedSlots) facts.push(`${article.reconstructedSlots} 处配图位置根据图注和版式推定`);
+      if (article.unplacedSlots) facts.push(`${article.unplacedSlots} 处配图尚未定位`);
     } else if (article.contentStatus === "partial") facts.push("部分媒体暂不可读");
     if (facts.length) box.append(el("div", "read-facts", ...facts.map((fact) => el("span", null, fact))));
     box.append(summaryEntry(item));

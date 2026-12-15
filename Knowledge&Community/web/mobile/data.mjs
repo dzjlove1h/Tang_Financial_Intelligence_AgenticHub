@@ -74,7 +74,11 @@ function fromV2(raw) {
     via: "v2", id: raw.id, version: raw.version, platform: text(raw.platform), title: text(raw.title),
     author: text(raw.author_name), sourceUrl: originalUrl(raw.source_url) || "", bodyText: text(raw.body_text),
     layout: fallback ? "text" : layout, ...timeOf(raw), ...factsOf(raw), blocks,
-    ...(preview ? { previewChars: preview.visible_chars, continued: count(preview.retained_chars) > 0 } : {}),
+    ...(preview ? {
+      previewChars: preview.visible_chars, continued: count(preview.retained_chars) > 0,
+      reconstructedSlots: layout === "reconstructed" && !fallback ? count(preview.reconstructed_slots) : 0,
+      unplacedSlots: count(preview.unplaced_slots),
+    } : {}),
   };
 }
 

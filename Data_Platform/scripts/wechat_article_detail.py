@@ -11,6 +11,7 @@ from xml.sax.saxutils import escape
 from scripts.wechat_articles import article_id
 from scripts.wechat_layout import ReadingParser, asset_reference
 from scripts.wechat_media import ArticleMedia, public_url, video_metadata
+from scripts.wechat_picture_layout import complete_pictures
 from scripts.wechat_preview import align_preview
 from scripts.wechat_response import pack_response, public_link, validate_page
 from scripts.x_public_io import PublicIndex
@@ -31,6 +32,8 @@ class PublicArticle(HTMLParser):
         self.publisher = ""
         self.publisher_tag = None
         self.cover = ""
+        self.inline_script = False
+        self.picture_scripts = []
 
     def handle_starttag(self, tag, attrs):
         props = dict(attrs)
@@ -44,6 +47,8 @@ class PublicArticle(HTMLParser):
         elif self.depth:
             self.depth += tag == "div"
             self.body.append(self.get_starttag_text())
+        elif tag == "script":
+            self.inline_script = "src" not in props
         elif (
             self.complete
             and tag == "a"
@@ -62,6 +67,8 @@ class PublicArticle(HTMLParser):
                 self.publisher = props.get("content") or ""
 
     def handle_endtag(self, tag):
+        if tag == "script":
+            self.inline_script = False
         if self.depth:
             self.depth -= tag == "div"
             if self.depth:
@@ -74,6 +81,10 @@ class PublicArticle(HTMLParser):
     def handle_data(self, data):
         if self.depth:
             self.body.append(escape(data))
+        elif (
+            self.inline_script and "window.cgiDataNew" in data and "picture_page_info_list" in data
+        ):
+            self.picture_scripts.append(data)
         elif self.publisher_tag:
             self.publisher += data
 
@@ -85,7 +96,7 @@ def parse_article(html: str, account: str) -> tuple[str, list[dict]]:
 
 
 def _parts(
-    html: str, account: str, *, require_publisher: bool = False
+    html: str, account: str, *, require_publisher: bool = False, picture_scripts: list | None = None
 ) -> tuple[str, list[dict], dict]:
     page = PublicArticle()
     page.feed(html)
@@ -100,8 +111,8 @@ def _parts(
     parser.feed("".join(page.body))
     parser.close()
     text, layout = parser.result()
-    # Only the scoped body drives placements. Independent page metadata may supply
-    # an authentic cover even when there is no img element anywhere in the article.
+    # The scoped body is authoritative. A signed preview can also supply
+    # a separate picture list for reconciliation after the text is aligned.
     covers = ArticleMedia()
     original = public_url(_variable(html, "msg_cdn_url"))
     share = public_url(page.cover)
@@ -113,6 +124,8 @@ def _parts(
     layout["counts"].update(original_cover=bool(original), share_cover=bool(share))
     if page.preview:
         layout["coverage"] = "preview"
+        if picture_scripts is not None:
+            picture_scripts.extend(page.picture_scripts)
     if not text and not assets:
         raise ValueError("article_body_missing")
     if len(text) > 2_000_000:
@@ -201,7 +214,10 @@ def identify_page(article: dict, page: str) -> dict:
 
 def structure_page(article: dict, page: str, response: dict) -> dict:
     """Parse an identified first-party document. Invalid or unresolved bodies raise ValueError."""
-    text, assets, layout = _parts(page, article["account"], require_publisher=True)
+    scripts = []
+    text, assets, layout = _parts(
+        page, article["account"], require_publisher=True, picture_scripts=scripts
+    )
     if layout["counts"]["missing_source"] and not layout["counts"]["image_slots"]:
         raise ValueError("article_media_unresolved")
     if not text and not any(a["role"] in {"image", "video", "player"} for a in assets):
@@ -209,6 +225,8 @@ def structure_page(article: dict, page: str, response: dict) -> dict:
     preview = layout.get("coverage") == "preview"
     if preview:
         text, layout = align_preview(text, layout, article.get("public_text") or "")
+        if scripts:
+            complete_pictures(scripts, article, text, assets, layout)
     # Display size hints belong to the media object. They must not change the
     # edition identity or detach existing inline references during media repair.
     sizes = {asset_reference(a): a.pop("css_size") for a in assets if "css_size" in a}

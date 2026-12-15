@@ -45,6 +45,9 @@ class MediaBlock(BaseModel):
     purpose: Literal["background", "decoration", "qr", "promotion"] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    placement_basis: Literal["caption", "boundary", "section", "template"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     source_width: int | None = Field(default=None, exclude_if=lambda value: value is None)
     source_ratio: float | None = Field(default=None, exclude_if=lambda value: value is None)
     display_width: int | None = Field(
