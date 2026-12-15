@@ -96,7 +96,7 @@ test("01 the feed shows the wordmark without a page title, groups by day and pag
   assert.equal(await card(page, previousDay.title).locator("p").count(), 0, "no preview row without a body preview");
   await page.locator("#feed .more", { hasText: "已经到底了" }).waitFor();
   assert.deepEqual(await page.locator("#dock [data-go]").allInnerTexts().then((labels) => labels.map((label) => label.trim())),
-    ["信息广场", "企业广场", "我的"]);
+    ["信息广场", "财经电报", "企业广场", "我的"]);
 });
 
 test("02 channels filter by platform and a slow stale reply never replaces the newer channel", async (t) => {

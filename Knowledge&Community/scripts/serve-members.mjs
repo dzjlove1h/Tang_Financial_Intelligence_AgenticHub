@@ -46,6 +46,12 @@ const routes = [
   ["GET", /^\/v1\/contents(?:\/[a-f\d-]{36}(?:\/versions\/[1-9]\d*(?:\/processing|\/speech\/(?:[a-f\d-]{36}|jobs\/[a-f\d-]{36}(?:\/stream)?))?)?)?$/],
   ["GET", /^\/v1\/speech\/(?:models\/qwen3-tts|prompts\/media-summary\/(?:Vivian|Serena|Uncle_Fu|Dylan))$/],
   ["POST", /^\/v1\/contents\/[a-f\d-]{36}\/versions\/[1-9]\d*\/speech$/],
+  // 我的关注：查找、核对、订阅和本人来源的手动采集。暂停、恢复沿用上面的来源动作；企业来源的写操作由中台限定管理员。
+  ["GET", /^\/v2\/(?:account-capabilities|follows(?:\/[a-f\d-]{36}\/(?:status|contents))?)$/],
+  ["POST", /^\/v2\/(?:accounts\/(?:search|resolve)|account-candidates\/[a-f\d-]{36}\/validate|follows(?:\/[a-f\d-]{36}\/(?:subscribe|unsubscribe|works))?)$/],
+  ["GET", /^\/v1\/sources\/[a-f\d-]{36}\/(?:collection-schedule|collection-jobs(?:\/[a-f\d-]{36})?)$/],
+  ["PUT", /^\/v1\/sources\/[a-f\d-]{36}\/collection-schedule$/],
+  ["POST", /^\/v1\/sources\/[a-f\d-]{36}\/collection-jobs(?:\/[a-f\d-]{36}\/retry)?$/],
 ];
 
 const privateRoutes = [
@@ -211,7 +217,7 @@ async function handle(req,res) {
   if (!asset) return reject(res,404,"not_found");
   let content = await readFile(asset,"utf8");
   if (path === "/" && !desktop) content = content.replace('src="/mobile/app.mjs"', 'src="/mobile/member-session.mjs"')
-    .replaceAll("企业广场","观点广场").replace('class="demo-tag">演示数据','class="demo-tag">企业内部');
+    .replace('class="demo-tag">演示数据','class="demo-tag">企业内部');
   if (path === "/" && (fusion || manual)) content = markAnalysis(content,manual);
   if (path === "/" && realtime) content = markLive(content);
   const types = {html:"text/html",mjs:"text/javascript",css:"text/css",svg:"image/svg+xml"};

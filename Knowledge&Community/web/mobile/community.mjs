@@ -116,7 +116,8 @@ export function createCommunity(member) {
       if(post) box.append(act("查看原观点",()=>detail(card.post_id)));
       else if(card.can_read && card.content_id) box.append(row(
         act("查看发布时原文",()=>openArticle(card.content_id,card.version)),
-        act("读最新版",()=>openArticle(card.content_id))));
+        act("读最新版",()=>openArticle(card.content_id)),
+        globalThis.follows && act("关注作者",()=>globalThis.follows.fromContent(card.content_id))));
       else box.append(hint("仅可查看获准引文"));
     }
     return box;
@@ -296,7 +297,7 @@ export function createCommunity(member) {
     const isSelection=kind==="selection_comment";
     const needsArticle=!!base.content_id;
     const audience=isSelection ? "可阅读本文的同事" : "本企业全体成员";
-    const title=kind==="quote_highlight"?"分享到观点广场":kinds[kind];
+    const title=kind==="quote_highlight"?"分享到企业广场":kinds[kind];
     const stamp=show(title,hint("核对可见范围…"));
     let destination;
     try {

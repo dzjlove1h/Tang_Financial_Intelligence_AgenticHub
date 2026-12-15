@@ -1,0 +1,188 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-15T00:00:00Z",
+  "title": "Design System: 领宽科技 · 信息广场（移动端）",
+  "status": "第一阶段设计预览，等待用户确认；web/mobile/ 正式页面尚未改动。U-01 为提议的正式版改动，尚未上线。.demo-tag 与 .gap-tag 仅限预览。",
+  "sources": [
+    "design-preview/mobile-community/base.css",
+    "design-preview/mobile-community/design.css",
+    "design-preview/mobile-community/app.html",
+    "design-preview/mobile-community/js/"
+  ],
+  "extensions": {
+    "colorMeta": {
+      "paper": { "role": "neutral", "displayName": "暖纸 Paper", "canonical": "--paper", "dark": "#191b1c", "tonalRamp": ["#2a2620", "#4a443c", "#6e665b", "#948b7e", "#b9b0a2", "#d9d1c4", "#efe9df", "#fbf9f5"] },
+      "raised": { "role": "neutral", "displayName": "浮起 Raised", "canonical": "--raised", "dark": "#222526" },
+      "sunk": { "role": "neutral", "displayName": "下沉 Sunk", "canonical": "--sunk", "dark": "#232627" },
+      "ink": { "role": "neutral", "displayName": "墨 Ink", "canonical": "--ink", "dark": "#eceeea" },
+      "body": { "role": "neutral", "displayName": "正文 Body", "canonical": "--body", "dark": "#d4d7d3" },
+      "muted": { "role": "neutral", "displayName": "辅助 Muted", "canonical": "--muted", "dark": "#9da2a1", "shipped": "#7a736b", "proposal": "U-01：浅色调到 #726b63（纸面 4.99:1，下沉纸 4.55:1），时间与计数文字由 --faint 改用 --muted；尚未上线" },
+      "faint": { "role": "neutral", "displayName": "淡 Faint", "canonical": "--faint", "dark": "#757b7b" },
+      "line": { "role": "neutral", "displayName": "细线 Line", "canonical": "--line", "dark": "#2f3334" },
+      "line-strong": { "role": "neutral", "displayName": "粗线 Line Strong", "canonical": "--line-strong", "dark": "#3d4243" },
+      "brick": { "role": "primary", "displayName": "砖红 Brick", "canonical": "--accent", "dark": "#e7d3c9", "tonalRamp": ["#2e140d", "#4f2216", "#6e3021", "#873c29", "#a8604c", "#c78e7d", "#e3c2b7", "#f6ebe6"] },
+      "brick-ink": { "role": "primary", "displayName": "砖红上的字", "canonical": "--accent-ink", "dark": "#231d1b" },
+      "brick-soft": { "role": "primary", "displayName": "砖红浅底", "canonical": "--accent-soft", "dark": "#33302f" },
+      "seal-red": { "role": "primary", "displayName": "印章红 Seal Red（未读与品牌标识）", "canonical": "--mark", "dark": "#e1e5e6", "tonalRamp": ["#32100f", "#57191b", "#7d2427", "#a73538", "#c35b5c", "#d98a89", "#ecbcbb", "#f9e9e9"] },
+      "ai-violet": { "role": "secondary", "displayName": "AI 紫", "canonical": "--ai", "dark": "#c6b4ec", "tonalRamp": ["#1f1631", "#352654", "#4f3a7c", "#6b4fa0", "#8b74ba", "#ad9dd1", "#d0c6e6", "#f1eef8"] },
+      "ai-violet-soft": { "role": "secondary", "displayName": "AI 紫浅底", "canonical": "--ai-soft", "dark": "#2c2836" },
+      "ok-green": { "role": "status", "displayName": "成功", "canonical": "--ok", "dark": "#8cc59d" },
+      "warn-amber": { "role": "status", "displayName": "警示", "canonical": "--warn", "dark": "#e0ad6c" },
+      "danger": { "role": "status", "displayName": "危险", "canonical": "--danger", "dark": "#f08f84" },
+      "danger-soft": { "role": "status", "displayName": "危险浅底", "canonical": "--danger-soft", "dark": "#3a2725" },
+      "player": { "role": "neutral", "displayName": "播放器底", "canonical": "--player", "dark": "#2c3032" },
+      "player-ink": { "role": "neutral", "displayName": "播放器字", "canonical": "--player-ink", "dark": "#eef0ef" },
+      "player-muted": { "role": "neutral", "displayName": "播放器辅助", "canonical": "--player-muted", "dark": "#a9b0b1" },
+      "desk": { "role": "neutral", "displayName": "桌面（版心外）", "canonical": "html background", "dark": "#0f1112" },
+      "hl-yellow": { "role": "tertiary", "displayName": "划线黄", "canonical": "--hl-yellow", "dark": "#e0b04a" },
+      "hl-green": { "role": "tertiary", "displayName": "划线绿", "canonical": "--hl-green", "dark": "#5cc293" },
+      "hl-blue": { "role": "tertiary", "displayName": "划线蓝", "canonical": "--hl-blue", "dark": "#7fb0e8" },
+      "hl-pink": { "role": "tertiary", "displayName": "划线粉", "canonical": "--hl-pink", "dark": "#e58aa6" }
+    },
+    "typographyMeta": {
+      "article-title": { "displayName": "文章标题", "purpose": "阅读页文章标题；深色主题改用黑体 650。超长标题 19px / 1.55。" },
+      "item-title": { "displayName": "条目标题", "purpose": "信息流与继续阅读标题，三行截断；深色 600。" },
+      "cite-title": { "displayName": "引用标题", "purpose": "引用块里的文章标题；热门短句同族 15.5px。" },
+      "quote": { "displayName": "引文", "purpose": "引用原文片段，固定宋体常规，加中文引号。" },
+      "reading": { "displayName": "长文正文", "purpose": "文章正文与观点详情正文，读者可切 15.5 / 17 / 19px。" },
+      "body": { "displayName": "正文", "purpose": "观点、评论、列表行。" },
+      "ui-title": { "displayName": "界面标题", "purpose": "子页顶栏、范围按钮、抽屉标题。" },
+      "label": { "displayName": "作者行", "purpose": "作者、类型、群组与时间所在的一行。" },
+      "meta": { "displayName": "元信息", "purpose": "时间、计数、副注，等宽数字。" }
+    },
+    "themes": {
+      "switch": ":root[data-theme=\"dark\"]",
+      "titleFace": { "light": "var(--serif)", "dark": "var(--sans)" },
+      "readingSize": { "0": "15.5px", "1": "17px", "2": "19px", "attribute": ":root[data-reading-size]" }
+    },
+    "shadows": [
+      { "name": "shadow", "value": "0 6px 24px #2a1f1a1f, 0 1px 3px #2a1f1a14", "dark": "0 6px 24px #0008, 0 0 0 1px #ffffff10", "purpose": "只给浮层：浮动操作条、写观点、新观点胶囊、选中菜单、弹层、迷你播放条、底部抽屉。" },
+      { "name": "seg-selected", "value": "0 1px 3px #0000001a", "purpose": "分段控件选中段。" },
+      { "name": "frame-edge", "value": "0 0 0 1px var(--line)", "purpose": "版心外缘。" },
+      { "name": "count-cutout", "value": "0 0 0 2px var(--paper)", "purpose": "未读数徽标的纸色描边。" },
+      { "name": "input-focus", "value": "0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent)", "purpose": "输入框聚焦光圈。" },
+      { "name": "focus-ring", "value": "outline: 2px solid var(--accent); outline-offset: 2px", "purpose": "全局 :focus-visible。" }
+    ],
+    "materials": [
+      { "name": "frosted-bar", "value": "background: color-mix(in srgb, var(--paper) 92%, transparent); backdrop-filter: saturate(1.4) blur(14px)", "purpose": "吸顶频道栏、范围栏、子页签；底栏与输入条为 94–95% 加 blur(14px)。" }
+    ],
+    "motion": [
+      { "name": "ease-sheet", "value": "cubic-bezier(.2,.8,.2,1)", "purpose": "抽屉上滑 .26s、选中菜单 .22s、写观点收起 .22s、下拉刷新 .2s。" },
+      { "name": "ease-gallery", "value": "cubic-bezier(.22,.8,.24,1)", "purpose": "图集翻页 .38s。" },
+      { "name": "fab-tuck", "value": "transform .25s, opacity .25s", "purpose": "向下滚动时收起浮动操作条。" },
+      { "name": "flash", "value": "1.8s ease-out", "purpose": "新观点、定位到的评论或划线闪一次。" },
+      { "name": "reduced-motion", "value": "prefers-reduced-motion: reduce → 动画与过渡 .01ms", "purpose": "全局降级。" }
+    ],
+    "breakpoints": [
+      { "name": "narrow", "value": "max-width: 359px" },
+      { "name": "wide", "value": "min-width: 900px", "note": "--frame 720px，--gutter 40px" },
+      { "name": "short", "value": "max-height: 700px" }
+    ],
+    "previewOnly": [
+      { "selector": ".demo-tag", "purpose": "「示例数据」标签，正式页面不得上线。" },
+      { "selector": ".gap-tag", "purpose": "接口缺口标注，正式页面不得上线。" }
+    ]
+  },
+  "components": [
+    {
+      "name": "主按钮",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "砖红胶囊，用于确认、发布等主操作。",
+      "html": "<button class=\"ds-btn ds-btn-primary\">发布</button>",
+      "css": ".ds-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0 18px; border: 0; border-radius: 22px; font: 600 15px/1 -apple-system, BlinkMacSystemFont, \"PingFang SC\", \"Microsoft YaHei\", sans-serif; cursor: pointer; } .ds-btn-primary { background: var(--accent, #873c29); color: var(--accent-ink, #fff); } .ds-btn-primary:hover { background: color-mix(in srgb, var(--accent, #873c29) 90%, #000); } .ds-btn-primary:focus-visible { outline: 2px solid var(--accent, #873c29); outline-offset: 2px; } .ds-btn-primary:active { opacity: .85; } .ds-btn-primary:disabled { opacity: .4; cursor: default; }"
+    },
+    {
+      "name": "次按钮",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "下沉纸胶囊，用于取消、次要操作。",
+      "html": "<button class=\"ds-btn2\">取消</button>",
+      "css": ".ds-btn2 { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 18px; border: 0; border-radius: 22px; background: var(--sunk, #f3eee6); color: var(--ink, #26221e); font: 600 15px/1 -apple-system, BlinkMacSystemFont, \"PingFang SC\", \"Microsoft YaHei\", sans-serif; cursor: pointer; } .ds-btn2:hover { background: color-mix(in srgb, var(--sunk, #f3eee6) 80%, var(--line-strong, #d6cec2)); } .ds-btn2:focus-visible { outline: 2px solid var(--accent, #873c29); outline-offset: 2px; } .ds-btn2:active { background: var(--line, #e6e0d6); }"
+    },
+    {
+      "name": "写观点悬浮钮",
+      "kind": "button",
+      "refersTo": "fab-write",
+      "description": "右下悬浮在底栏之上的砖红胶囊，带阴影，滚动时收起。",
+      "html": "<button class=\"ds-fab\"><svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 20h4L19 9l-4-4L4 16v4z\"/></svg>写观点</button>",
+      "css": ".ds-fab { display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 18px 0 14px; border: 0; border-radius: 22px; background: var(--accent, #873c29); color: var(--accent-ink, #fff); font: 650 15px/1 -apple-system, BlinkMacSystemFont, \"PingFang SC\", \"Microsoft YaHei\", sans-serif; box-shadow: 0 6px 24px #2a1f1a1f, 0 1px 3px #2a1f1a14; cursor: pointer; } .ds-fab:hover { background: color-mix(in srgb, var(--accent, #873c29) 90%, #000); } .ds-fab:focus-visible { outline: 2px solid var(--accent, #873c29); outline-offset: 2px; } .ds-fab:active { transform: scale(.97); }"
+    },
+    {
+      "name": "筛选 chip",
+      "kind": "chip",
+      "refersTo": "chip",
+      "description": "细描边小胶囊，选中变砖红浅底。",
+      "html": "<div class=\"ds-chips\"><button class=\"ds-chip\" aria-pressed=\"true\">全部</button><button class=\"ds-chip\" aria-pressed=\"false\">原创</button><button class=\"ds-chip\" aria-pressed=\"false\">分享划线</button></div>",
+      "css": ".ds-chips { display: flex; gap: 8px; } .ds-chip { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border-radius: 16px; border: 1px solid var(--line-strong, #d6cec2); background: var(--paper, #fbf9f5); color: var(--body, #3f3a34); font: 13px/1 -apple-system, BlinkMacSystemFont, \"PingFang SC\", \"Microsoft YaHei\", sans-serif; cursor: pointer; } .ds-chip:hover { background: var(--sunk, #f3eee6); } .ds-chip:focus-visible { outline: 2px solid var(--accent, #873c29); outline-offset: 2px; } .ds-chip:active { background: var(--sunk, #f3eee6); } .ds-chip[aria-pressed=\"true\"] { border-color: transparent; background: var(--accent-soft, #f4e6df); color: var(--accent, #873c29); font-weight: 600; }"
+    },
+    {
+      "name": "引用块",
+      "kind": "card",
+      "refersTo": "cite-block",
+      "description": "整块下沉纸托起被引文章或划线，无边框无竖条。",
+      "html": "<button class=\"ds-cite\"><span class=\"ds-cite-src\">华创宏观 · 公众号 · 第 2 版</span><span class=\"ds-cite-title\">11 月 PMI 点评：需求端边际改善，价格仍待企稳</span><span class=\"ds-cite-quote\">本次降准后，金融机构加权平均存款准备金率约为 6.2%。</span></button>",
+      "css": ".ds-cite { display: block; width: 100%; padding: 9px 12px 10px; border: 0; border-radius: 10px; background: var(--sunk, #f3eee6); color: var(--ink, #26221e); text-align: left; cursor: pointer; } .ds-cite:hover, .ds-cite:active { background: color-mix(in srgb, var(--sunk, #f3eee6) 80%, var(--line-strong, #d6cec2)); } .ds-cite:focus-visible { outline: 2px solid var(--accent, #873c29); outline-offset: 2px; } .ds-cite-src { display: block; font: 12px/18px -apple-system, BlinkMacSystemFont, \"PingFang SC\", sans-serif; color: var(--muted, #726b63); } .ds-cite-title { display: block; margin-top: 2px; font: 650 14.5px/1.45 \"Songti SC\", \"Noto Serif CJK SC\", \"Source Han Serif SC\", SimSun, serif; } .ds-cite-quote { display: block; margin-top: 4px; font: 400 14px/1.72 \"Songti SC\", \"Noto Serif CJK SC\", SimSun, serif; color: var(--body, #3f3a34); } .ds-cite-quote::before { content: \"\\201C\"; } .ds-cite-quote::after { content: \"\\201D\"; }"
+    },
+    {
+      "name": "输入框",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "46px 浮起纸底输入框，聚焦砖红边加光圈。",
+      "html": "<label class=\"ds-field\"><span>工号或邮箱</span><input class=\"ds-input\" placeholder=\"请输入\"></label>",
+      "css": ".ds-field { display: grid; gap: 6px; font: 550 13px/1.4 -apple-system, BlinkMacSystemFont, \"PingFang SC\", sans-serif; color: var(--muted, #726b63); } .ds-input { width: 100%; box-sizing: border-box; min-height: 46px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--line-strong, #d6cec2); background: var(--raised, #fffdf9); color: var(--ink, #26221e); font: 16px/1.4 -apple-system, BlinkMacSystemFont, \"PingFang SC\", sans-serif; outline: none; caret-color: var(--accent, #873c29); } .ds-input::placeholder { color: var(--muted, #726b63); } .ds-input:hover { border-color: var(--muted, #726b63); } .ds-input:focus, .ds-input:focus-visible { border-color: var(--accent, #873c29); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #873c29) 18%, transparent); } .ds-input[aria-invalid=\"true\"] { border-color: var(--danger, #b2372e); }"
+    },
+    {
+      "name": "底栏",
+      "kind": "nav",
+      "refersTo": "dock",
+      "description": "四项底部导航，毛玻璃纸色，当前项砖红，未读印章红圆点。",
+      "html": "<nav class=\"ds-dock\"><button>信息广场</button><button>财经电报</button><button aria-current=\"page\">企业广场</button><button class=\"ds-dot\">我的</button></nav>",
+      "css": ".ds-dock { display: flex; height: 54px; background: color-mix(in srgb, var(--paper, #fbf9f5) 94%, transparent); backdrop-filter: blur(14px); border-top: 1px solid var(--line, #e6e0d6); } .ds-dock button { position: relative; flex: 1; border: 0; background: none; font: 11px/1 -apple-system, BlinkMacSystemFont, \"PingFang SC\", sans-serif; color: var(--muted, #726b63); cursor: pointer; } .ds-dock button:hover { color: var(--ink, #26221e); } .ds-dock button:focus-visible { outline: 2px solid var(--accent, #873c29); outline-offset: -4px; border-radius: 6px; } .ds-dock button:active { background: var(--sunk, #f3eee6); } .ds-dock [aria-current=\"page\"] { color: var(--accent, #873c29); font-weight: 650; } .ds-dot::after { content: \"\"; position: absolute; top: 12px; left: calc(50% + 14px); width: 9px; height: 9px; border-radius: 50%; background: var(--mark, #a73538); box-shadow: 0 0 0 2px var(--paper, #fbf9f5); }"
+    },
+    {
+      "name": "观点条目",
+      "kind": "custom",
+      "refersTo": "cite-block",
+      "description": "头像列加内容列，细线分隔，作者行带砖红群组标签，正文三行截断，互动行 muted。",
+      "html": "<article class=\"ds-op\"><span class=\"ds-av\">陈</span><div><div class=\"ds-by\"><b>陈予安</b><span class=\"ds-grp\">宏观策略组</span><time>52 分钟前</time></div><p class=\"ds-text\">降准落地后，银行间资金宽松还能维持多久？我的判断是到一季度末。</p><div class=\"ds-acts\"><button class=\"ds-act\" aria-pressed=\"true\">赞 14</button><button class=\"ds-act\">讨论 18</button><button class=\"ds-act\">收藏</button></div></div></article>",
+      "css": ".ds-op { display: grid; grid-template-columns: 36px 1fr; column-gap: 10px; padding: 12px 18px 6px; border-top: 1px solid var(--line, #e6e0d6); font-family: -apple-system, BlinkMacSystemFont, \"PingFang SC\", sans-serif; } .ds-av { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: #f0dfd4; color: #773d2b; font: 700 16px/1 \"Songti SC\", SimSun, serif; } .ds-by { display: flex; align-items: center; gap: 6px; font-size: 13px; line-height: 20px; color: var(--muted, #726b63); } .ds-by b { font-weight: 600; color: var(--ink, #26221e); } .ds-by time { margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; } .ds-grp { font-size: 11.5px; line-height: 19px; padding: 0 6px; border-radius: 5px; color: var(--accent, #873c29); background: var(--accent-soft, #f4e6df); } .ds-text { margin: 3px 0 0; font-size: 15px; line-height: 1.66; color: var(--body, #3f3a34); } .ds-acts { display: flex; gap: 2px; margin-left: -8px; } .ds-act { min-height: 40px; padding: 0 8px; border: 0; border-radius: 20px; background: none; font-size: 13px; color: var(--muted, #726b63); cursor: pointer; } .ds-act:hover, .ds-act:active { background: var(--sunk, #f3eee6); } .ds-act:focus-visible { outline: 2px solid var(--accent, #873c29); outline-offset: 2px; } .ds-act[aria-pressed=\"true\"] { color: var(--accent, #873c29); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "同一张研究纸",
+    "overview": "企业广场、阅读页和「我的」不是三个产品，而是信息广场那张暖纸的延续：同事的观点、被引的原文、自己的划线和笔记都排在同一张纸上，用细线分段，用下沉纸托起引用，用砖红标出此刻该看、该按的那一处。它首先是研究阅读流，其次才是讨论区：热门以三行宋体短句做成索引，最新观点按日排开，讨论数和作者在旁边，而不是让头像和点赞数占主角。\n\n深色是石墨，不是反色的暖纸：同名令牌换成一组冷灰，砖红退为浅肉色 `#e7d3c9`，标题字体从宋体换回系统黑体，保证屏幕发光时笔画不发虚。两套主题共用一份组件代码，组件只引用令牌。\n\n明确拒绝：卡片墙、无意义渐变、巨型标题、大面积留白、后台模板感，以及朋友圈 / 微博 / 小红书式的社交流（大头像卡片、点赞优先、无限嵌套评论）。",
+    "keyCharacteristics": [
+      "暖纸三层：纸面 / 浮起 / 下沉，靠底色深浅分层，几乎不用阴影。",
+      "细线分隔代替卡片；列表分隔线从左边距起画，不通栏。",
+      "宋体只给内容标题与引文，界面一律系统黑体。",
+      "砖红稀缺：选中、主操作、热门序号、链接；印章红只给未读。",
+      "单手优先：触控区不小于 44px，主操作悬浮在底栏之上。"
+    ],
+    "rules": [
+      { "name": "The 砖红稀缺 Rule", "body": "一屏之内砖红只落在「选中、主操作、序号、链接」上；未读一律用印章红 `--mark`，两种红不互换。", "section": "colors" },
+      { "name": "The 淡色不载字 Rule", "body": "`--faint` 只给分隔点、箭头、禁用态；任何需要读的时间、计数、说明都用 `--muted`（U-01）。", "section": "colors" },
+      { "name": "The 同名换值 Rule", "body": "深色主题只换令牌值、不换组件；新组件不得写只在浅色成立的字面色，确需字面色时同时给出 `[data-theme=\"dark\"]` 值。", "section": "colors" },
+      { "name": "The 宋体只给内容 Rule", "body": "宋体只出现在「别人写的内容」的标题与引文上；按钮、导航、表单、标签永远用黑体。", "section": "typography" },
+      { "name": "The 只有浮层才有影 Rule", "body": "列表、引用块、提示条、表单一律无阴影；出现阴影即表示它浮在内容之上且可被收起。", "section": "elevation" }
+    ],
+    "dos": [
+      "Do 只引用令牌：颜色、字体、版心、边距都从 `:root` 取，深色只换值。",
+      "Do 用细线（1px `--line`，从 `var(--left)` 起画）分隔条目，用 8px 下沉色粗线分隔大段。",
+      "Do 引用文章、划线、观点时用整块下沉纸 `.cite`（10px 圆角），不加边框和竖条。",
+      "Do 把宋体留给内容标题和引文，界面文字一律黑体。",
+      "Do 时间、计数、序号用等宽数字，辅助文字用 `--muted`（#726b63，U-01 提议）。",
+      "Do 保证触控区不小于 44px，视觉小的控件用 `::after` 扩命中区。",
+      "Do 让状态同时有文字或图标，不只靠颜色（已启用 / 待激活 / 已停用写成字）。"
+    ],
+    "donts": [
+      "Don't 做卡片墙：列表条目不加圆角底框和阴影。",
+      "Don't 用砖红表示未读，也不用印章红 #a73538 做主操作。",
+      "Don't 用 `--faint`（#a39b91）承载需要阅读的文字。",
+      "Don't 把点赞数、头像放大成条目主角，也不做无限嵌套评论；回复只展开一层。",
+      "Don't 用渐变、巨型标题或大面积留白装饰页面。",
+      "Don't 在正式页面上线 `.demo-tag` 或 `.gap-tag`。",
+      "Don't 为后端尚不支持的能力做假入口。"
+    ]
+  }
+}

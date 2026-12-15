@@ -1,0 +1,211 @@
+/* 我的关注：只新增组件，颜色、字号、圆角引用 app.css 的 token；面板自带样式，不依赖知识库和广场样式。 */
+.f-panel [hidden], .f-group [hidden] { display: none !important; }
+
+/* ── 我的 · 我的关注分组 ─────────────────────────────── */
+.f-group .f-sum { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 0 16px 10px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.f-group .f-sum b { color: var(--ink); font-weight: 650; }
+.me-row .f-count { font-style: normal; font-size: 13px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.me-row .f-count.warn { color: #fff; background: var(--warn); border-radius: 10px; padding: 0 7px; line-height: 20px; font-size: 12px; font-weight: 650; }
+[data-theme="dark"] .me-row .f-count.warn { color: #1d1a17; }
+.f-group .me-row svg { flex: none; width: 18px; height: 18px; color: var(--muted); }
+.me-row.f-add { color: var(--accent); font-weight: 600; }
+.f-group .me-row.f-add svg { color: var(--accent); stroke-width: 2; }
+
+/* ── 面板：手机底部抽屉，宽屏右侧栏；顶栏与底部操作吸附 ───────── */
+.f-panel {
+  position: fixed; inset: auto 0 0; width: min(100%, var(--frame)); max-width: 100vw; max-height: 90dvh;
+  margin: 0 auto; padding: 0; border: 0; border-radius: 20px 20px 0 0; overflow: auto; overscroll-behavior: contain;
+  color: var(--ink); font: 15px/1.55 var(--sans); overflow-wrap: anywhere; background: var(--raised); box-shadow: var(--shadow);
+}
+.f-panel[open] { display: flex; flex-direction: column; }
+.f-panel.tall { height: 90dvh; }
+.f-panel.short { max-height: 72dvh; }
+.f-panel::backdrop { background: rgba(20,19,17,.3); }
+.f-head { position: sticky; top: 0; z-index: 2; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 58px; padding: 5px 6px 5px 16px; background: var(--raised); border-bottom: 1px solid var(--line); }
+.f-head h2 { margin: 0; font: 700 19px/1.4 var(--title-face); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.f-head-l { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.f-head-l > .icon-btn { margin-left: -10px; }
+.f-head-r { display: flex; align-items: center; flex: none; }
+.f-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.f-head .f-face { width: 34px; height: 34px; font-size: 15px; }
+.f-head .f-face .pf { width: 14px; height: 14px; border-radius: 4px; box-shadow: 0 0 0 2px var(--raised); }
+.f-head .f-face .pf svg { width: 9px; height: 9px; }
+.f-body { flex: 1 0 auto; display: grid; align-content: start; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 14px 18px calc(22px + env(safe-area-inset-bottom)); }
+.f-body h3 { margin: 0; }
+.f-dock { position: sticky; bottom: 0; z-index: 2; flex: none; }
+.f-error { padding: 10px 18px; font-size: 14px; line-height: 1.55; color: var(--danger); background: var(--danger-soft); }
+.f-error:empty { display: none; }
+.f-foot { display: flex; gap: 10px; padding: 10px 18px calc(12px + env(safe-area-inset-bottom)); background: var(--raised); border-top: 1px solid var(--line); }
+.f-foot .btn { flex: 1; min-width: 0; padding: 0 12px; }
+.f-panel .seg button { font-variant-numeric: tabular-nums; }
+/* 深色下 sunk 与面板底色几乎相同：面板内把 sunk 提亮一档；分段控件用更深的底，选中项更亮 */
+[data-theme="dark"] .f-panel { --sunk: #2b2f30; }
+[data-theme="dark"] .f-panel .seg { background: var(--paper); }
+[data-theme="dark"] .f-panel .seg button[aria-pressed="true"] { background: var(--line-strong); }
+.f-notice { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 10px; font-size: 14px; color: var(--ok); background: color-mix(in srgb, var(--ok) 11%, var(--raised)); }
+.f-notice svg { flex: none; width: 16px; height: 16px; stroke-width: 2.4; }
+.f-panel .btn:disabled, .f-link:disabled { opacity: .55; }
+.btn.danger { color: var(--danger); background: var(--danger-soft); }
+
+/* 文字按钮：顶栏“新增”、分组“全部”、结果行操作 */
+.f-link { flex: none; min-height: 36px; padding: 6px 10px; border-radius: 9px; color: var(--accent); font: 600 14px/1.35 var(--sans); white-space: nowrap; }
+.f-link.solid { min-height: 34px; padding: 7px 14px; background: var(--accent); color: var(--accent-ink); }
+.f-link.done { min-height: 34px; padding: 7px 14px; background: var(--sunk); color: var(--muted); }
+.f-sec .f-link { min-height: 0; padding: 0; font-size: 13px; }
+@media (hover: hover) { .f-link:not(.solid):not(.done):hover { text-decoration: underline; text-underline-offset: 4px; } }
+
+/* ── 平台与筛选 ─────────────────────────────────────── */
+.f-chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 -18px; padding: 0 18px; }
+.f-chips:empty { display: none; }
+.f-chips::-webkit-scrollbar { display: none; }
+.f-chip { flex: none; display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 0 12px; border-radius: 16px; font-size: 13px; color: var(--body); background: var(--sunk); font-variant-numeric: tabular-nums; }
+.f-chip[aria-pressed="true"] { background: var(--ink); color: var(--paper); font-weight: 600; }
+.f-chip.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); }
+.f-chip.warn[aria-pressed="true"] { color: #fff; background: var(--warn); }
+.f-chip .pf { width: 14px; height: 14px; border-radius: 4px; }
+.f-chip .pf svg { width: 9px; height: 9px; }
+.f-pfseg button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 0; padding: 0 4px; white-space: nowrap; }
+.f-pfseg .pf { width: 15px; height: 15px; }
+.f-pfseg .pf svg { width: 10px; height: 10px; }
+
+/* ── 关注行 / 候选账号 ─────────────────────────────── */
+.f-list { display: grid; }
+.f-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 66px; padding: 10px 0; text-align: left; border-bottom: 1px solid var(--line); }
+.f-row:last-of-type { border-bottom: 0; }
+.f-row > svg { flex: none; width: 18px; height: 18px; color: var(--faint); }
+.f-face { position: relative; flex: none; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; font: 700 17px/1 var(--title-face); background: var(--accent-soft); color: var(--accent); }
+.f-face.b { background: #e0e7eb; color: #425b69; }
+.f-face.c { background: #e3eadc; color: #4d6040; }
+.f-face.d { background: #efe3ea; color: #7a4560; }
+.f-face.e { background: #ece6d8; color: #6d5a2f; }
+[data-theme="dark"] .f-face { background: #3a302c; color: #e7d3c9; }
+[data-theme="dark"] .f-face.b { background: #2b3439; color: #a9c0cc; }
+[data-theme="dark"] .f-face.c { background: #2e352a; color: #b5c9a6; }
+[data-theme="dark"] .f-face.d { background: #382c33; color: #d9b3c6; }
+[data-theme="dark"] .f-face.e { background: #37322a; color: #d6c59c; }
+.f-face .pf { position: absolute; right: -3px; bottom: -3px; box-shadow: 0 0 0 2px var(--raised); }
+.f-main { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.f-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.f-name b { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.f-main small { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.f-main small.warn { color: var(--warn); white-space: normal; }
+.f-main small.wrap { white-space: normal; line-height: 1.5; }
+.f-tag { flex: none; font-size: 11px; line-height: 17px; padding: 0 5px; border-radius: 5px; background: var(--sunk); color: var(--muted); font-weight: 500; }
+.f-tag.mine { background: var(--accent-soft); color: var(--accent); }
+.f-pill { flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; line-height: 20px; padding: 0 8px; border-radius: 10px; white-space: nowrap; }
+.f-pill.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+.f-pill.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 13%, transparent); }
+.f-pill.run { color: var(--accent); background: var(--accent-soft); }
+.f-pill.mute { color: var(--muted); background: var(--sunk); }
+.f-spin { flex: none; display: inline-block; width: 11px; height: 11px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+.f-more-btn { justify-self: center; margin-top: 10px; }
+
+.f-label { font-size: 12px; color: var(--muted); margin-bottom: -6px; }
+.f-results { display: grid; gap: 14px; }
+.f-results:empty { display: none; }
+.f-cands { display: grid; gap: 8px; }
+.f-cand { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 12px; background: var(--paper); box-shadow: 0 0 0 1px var(--line); }
+.f-cand .f-face .pf { box-shadow: 0 0 0 2px var(--paper); }
+.f-cand.big { align-items: flex-start; padding: 14px; }
+.f-cand.big .f-face { width: 48px; height: 48px; font-size: 19px; }
+.f-evid { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 6px; }
+.f-evid span { font-size: 12px; line-height: 20px; padding: 0 7px; border-radius: 6px; background: var(--sunk); color: var(--body); }
+.f-evid span.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 10%, transparent); }
+
+/* 查找框：与广场搜索框同一形态 */
+.f-search { display: flex; align-items: center; gap: 12px; padding: 0 14px; border-radius: 12px; background: var(--sunk); border: 1px solid transparent; }
+.f-search:focus-within { border-color: var(--accent); }
+.f-search input { flex: 1; min-width: 0; padding: 11px 0; border: 0; outline: none; background: none; color: var(--ink); font: 400 16px/1.3 var(--sans); }
+.f-search button { flex: none; padding: 4px 0 4px 12px; border-left: 1px solid var(--line-strong); color: var(--accent); font-size: 14px; font-weight: 650; }
+.f-search input:disabled + button { color: var(--faint); }
+.f-extra { display: flex; flex-wrap: wrap; gap: 8px; }
+.f-extra:empty { display: none; }
+.f-progress { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 1.55; color: var(--muted); }
+.f-progress:empty { display: none; }
+.f-progress .f-spin { color: var(--accent); }
+.f-progress.warn { color: var(--warn); }
+.f-hint { font-size: 13px; line-height: 1.6; color: var(--muted); }
+.f-hint:empty { display: none; }
+
+/* ── 确认关注 ─────────────────────────────────────── */
+.f-options { display: grid; gap: 8px; }
+.f-option { display: grid; grid-template-columns: 20px 1fr; gap: 1px 10px; padding: 12px 14px; border-radius: 12px; box-shadow: 0 0 0 1px var(--line); background: var(--paper); cursor: pointer; }
+.f-option input { grid-row: span 2; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--accent); }
+.f-option b { font-size: 15px; font-weight: 600; }
+.f-option small { font-size: 13px; color: var(--muted); line-height: 1.55; }
+.f-option:has(:checked) { box-shadow: 0 0 0 1.5px var(--accent); background: var(--accent-soft); }
+.f-option:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.f-card { padding: 2px 14px; border-radius: 12px; background: var(--paper); box-shadow: 0 0 0 1px var(--line); }
+.f-field { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 50px; padding: 10px 0; font-size: 15px; }
+.f-field > span:first-child { flex: 1; min-width: 0; }
+.f-field + .f-field { border-top: 1px solid var(--line); }
+.f-field small { display: block; font-size: 12px; color: var(--muted); line-height: 1.5; }
+.f-num { flex: none; display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 14px; }
+.f-num input { width: 70px; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--line-strong); background: var(--paper); color: var(--ink); font: 15px var(--sans); text-align: right; font-variant-numeric: tabular-nums; }
+.f-select { appearance: none; -webkit-appearance: none; flex: none; min-height: 36px; padding: 0 30px 0 12px; border-radius: 9px; border: 1px solid var(--line-strong); color: var(--ink); font: 15px var(--sans);
+  background: var(--paper) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237a736b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 9px center / 14px; }
+.f-select:disabled { opacity: .6; }
+.f-fine { display: flex; gap: 8px; font-size: 12px; line-height: 1.65; color: var(--muted); }
+.f-fine svg { flex: none; width: 15px; height: 15px; margin-top: 2px; color: var(--faint); }
+.f-sec { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.f-sec h3 { font-size: 15px; font-weight: 650; }
+
+/* ── 首次获取进度 ─────────────────────────────────── */
+.f-steps { list-style: none; display: grid; margin: 0; padding: 4px 0 0; }
+.f-steps li { position: relative; display: grid; grid-template-columns: 24px 1fr; gap: 12px; padding: 0 0 18px; }
+.f-steps li::before { content: ""; position: absolute; left: 11px; top: 26px; bottom: 2px; width: 2px; border-radius: 1px; background: var(--line); }
+.f-steps li.done::before { background: color-mix(in srgb, var(--ok) 45%, transparent); }
+.f-steps li:last-child { padding-bottom: 0; }
+.f-steps li:last-child::before { display: none; }
+.f-dot { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--sunk); color: var(--faint); }
+.f-dot svg { width: 14px; height: 14px; stroke-width: 2.4; }
+.f-steps .done .f-dot { background: var(--ok); color: #fff; }
+[data-theme="dark"] .f-steps .done .f-dot { color: #17201a; }
+.f-steps .on .f-dot { background: var(--accent-soft); color: var(--accent); }
+.f-steps .fail .f-dot { background: var(--danger-soft); color: var(--danger); }
+.f-steps b { display: block; font-size: 15px; font-weight: 600; }
+.f-steps small { display: block; font-size: 13px; color: var(--muted); line-height: 1.55; }
+.f-steps .fail small { color: var(--danger); }
+.f-article { display: grid; gap: 4px; padding: 13px 15px; border-radius: 12px; background: var(--sunk); }
+.f-article .byline { font-size: 12px; }
+.f-article strong { font: 650 16px/1.5 var(--title-face); }
+.f-article p { font-size: 13px; color: var(--muted); line-height: 1.6; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* ── 关注详情 ─────────────────────────────────────── */
+.f-state { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; font-size: 13px; color: var(--muted); }
+.f-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; margin: 0; padding: 14px; border-radius: 12px; background: var(--sunk); }
+.f-facts div { display: grid; gap: 1px; min-width: 0; }
+.f-facts dt { font-size: 12px; color: var(--muted); }
+.f-facts dd { margin: 0; font-size: 14px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+.f-callout { display: flex; gap: 10px; padding: 12px 14px; border-radius: 12px; font-size: 14px; line-height: 1.62; background: color-mix(in srgb, var(--warn) 10%, var(--raised)); color: var(--body); }
+.f-callout > svg, .f-callout > .f-spin { flex: none; width: 18px; height: 18px; margin-top: 2px; color: var(--warn); }
+.f-callout > .f-spin { width: 14px; height: 14px; margin: 4px 2px 0; color: var(--accent); }
+.f-callout.info { background: var(--sunk); }
+.f-callout.info > svg { color: var(--muted); }
+.f-callout b { color: var(--ink); }
+.f-articles { display: grid; }
+.f-sec + .f-articles { margin-top: -8px; }
+.f-articles .item { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.f-articles .item:last-of-type { border-bottom: 0; }
+.f-articles .item::before { display: none; }
+.f-articles .item h3 { margin-top: 3px; font-size: 15px; -webkit-line-clamp: 2; }
+.f-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.f-acts .btn { width: 100%; padding: 0 10px; }
+.f-acts .btn:only-child, .f-panel .btn.wide { grid-column: 1 / -1; width: 100%; }
+.f-work { display: flex; gap: 8px; }
+.f-input { flex: 1; min-width: 0; height: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--paper); color: var(--ink); font: 15px/1.4 var(--sans); }
+.f-input:focus { outline: none; border-color: var(--accent); }
+.f-work .btn { flex: none; }
+.f-jobs { display: grid; }
+.f-job { display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.f-job:last-child { border-bottom: 0; }
+.f-job .f-main b { font-size: 15px; font-weight: 600; }
+
+@media (min-width: 880px) {
+  .f-panel, .f-panel.tall, .f-panel.short { inset: 0 0 0 auto; width: min(440px, 46vw); height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; }
+  .f-body { padding: 18px 24px 24px; }
+  .f-head { padding-left: 22px; }
+  .f-chips { margin: 0 -24px; padding: 0 24px; }
+  .f-foot { padding-inline: 24px; }
+}

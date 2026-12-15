@@ -66,7 +66,18 @@ async function start() {
     document.head.append(style);
     globalThis.community = createCommunity(globalThis.tangMember);
   } catch {
-    console.warn("观点广场暂时无法加载");
+    console.warn("企业广场暂时无法加载");
+  }
+  try {
+    const { createFollows } = await import("./follows.mjs");
+    const style = document.createElement("link");
+    style.rel = "stylesheet";
+    style.href = "/mobile/follows.css";
+    document.head.append(style);
+    globalThis.follows = createFollows();
+  } catch {
+    // 关注模块故障时不影响阅读、广场与其他“我的”功能。
+    console.warn("我的关注暂时无法加载");
   }
   await import("./app.mjs");
 }

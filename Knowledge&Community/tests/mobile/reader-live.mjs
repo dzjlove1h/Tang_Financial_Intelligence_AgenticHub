@@ -1,11 +1,13 @@
 // 真实接口逐篇核对图文阅读：只读，不触发摘要、语音等计费任务。
 // 用法（先运行 scripts/run-mobile-local.ps1 启动 4173）：
 //   node tests/mobile/reader-live.mjs --report ../Data_Platform/.local/reader-20261213/report.html --out .local/reader-check
+//   node tests/mobile/reader-live.mjs --base http://127.0.0.1:4186 --out .local/feed-check --feed-only
 // 需要 MOBILE_PLAYWRIGHT 指向 playwright 包。截图含真实文章内容，只写到 Git 忽略或本机目录，不要提交。
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
+import { publicationAge } from "../../web/mobile/ui.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium, devices } = require(process.env.MOBILE_PLAYWRIGHT || "playwright");
@@ -104,7 +106,7 @@ async function main() {
   const phone = { ...devices["iPhone 13"] };
   const desktop = { viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 };
 
-  // ── 1. 信息流：一次列表请求，不逐条读详情；封面、阅读时长、图数 ──
+  // ── 1. 信息流：一次列表请求，不逐条读详情；封面、距发布时间、图数 ──
   const context = await browser.newContext(phone);
   const page = await context.newPage();
   const errors = [];
@@ -119,17 +121,26 @@ async function main() {
   record("信息流只请求列表 JSON，不逐条读取详情", detailReads.length === 0 && listReads.length >= 1, { note: `列表请求 ${listReads.length} 次，详情请求 ${detailReads.length} 次，缩略图 ${requests.filter((path) => path.includes("variant=thumbnail")).length} 张` });
   const list = (await getJson("/v1/contents?limit=50")).items;
   const rows = await page.locator("#feed .item").evaluateAll((items) => items.map((item) => ({ id: item.dataset.id, cover: item.classList.contains("has-cover"),
+    now: Date.now(), age: item.querySelector(".item-age")?.textContent || "", published: item.querySelector(".item-age")?.dateTime || "",
     meta: item.querySelector(".item-meta")?.innerText.replace(/\s+/g, " ") || "", thumb: item.querySelector(".thumb img")?.getAttribute("src") || null })));
   const mismatched = rows.filter((row) => {
     const raw = list.find((entry) => entry.id === row.id);
-    if (!raw) return false;
+    if (!raw) return true;
     const coverOk = Boolean(raw.cover) === row.cover && (!raw.cover || row.thumb === raw.cover.thumbnail_url);
-    const minutes = raw.reading_minutes > 0 ? row.meta.includes(`${raw.reading_minutes} 分钟`) : !row.meta.includes("分钟");
+    const precise = raw.published_at && !["year", "month", "day"].includes(raw.published_precision)
+      && !(raw.platform === "wechat" && !raw.published_precision && new Date(raw.published_at).toISOString().endsWith("T16:00:00.000Z"));
+    const ageOk = (precise ? Date.parse(raw.published_at) === Date.parse(row.published)
+      && row.age === publicationAge(raw.published_at, row.now).label : !row.published && !row.age)
+      && !/分钟(?!前)/.test(row.meta);
     const images = raw.image_count > 0 ? row.meta.includes(`${raw.image_count} 图`) : !/\d+ 图/.test(row.meta);
-    return !(coverOk && minutes && images);
+    return !(coverOk && ageOk && images);
   });
-  record("信息流卡片的封面缩略图、阅读分钟和图数与接口一致", mismatched.length === 0, { note: `核对 ${rows.length} 行，不一致 ${mismatched.length} 行`, mismatched });
+  record("信息流卡片的封面缩略图、距发布时间和图数与接口一致", mismatched.length === 0, { note: `核对 ${rows.length} 行，不一致 ${mismatched.length} 行`, mismatched });
   await page.screenshot({ path: join(out, "feed-mobile-light.png") });
+  if (process.argv.includes("--feed-only")) {
+    await context.close();
+    return finish(browser, errors);
+  }
 
   // ── 2. 逐篇核对：报告中的 8 篇 + 小红书图集、grouped、缺正文、纯文本 ──
   const pick = (predicate) => list.find(predicate);
@@ -245,6 +256,10 @@ async function main() {
       await shotContext.close();
     }
   }
+  await finish(browser, errors);
+}
+
+async function finish(browser, errors) {
   record("页面没有未捕获的脚本错误", errors.length === 0, { note: errors.slice(0, 3).join(" | ") });
   await browser.close();
   await writeFile(join(out, "results.json"), JSON.stringify(results, null, 2));

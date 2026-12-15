@@ -4,7 +4,7 @@
 // 署名区、文末来源和右下角「原」共用当前文章的原文地址。
 import { readArticle } from "./data.mjs";
 import { createGallery, recall, remember } from "./gallery.mjs";
-import { headImage, markSegments, mediaFacts, planBlocks, readable } from "./reader-model.mjs";
+import { headImage, markSegments, mediaFacts, planBlocks, readable, readingEstimate } from "./reader-model.mjs";
 import { button, byline, displayTitle, el, errorText, fullTime, icon, platformBadge, platforms, sourceLink, stateBlock, toast } from "./ui.mjs";
 
 // 标题在句中被截断时，余下的正文以省略号衔接。
@@ -355,6 +355,8 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
     addOriginal(meta, item);
     box.append(title, meta);
     const facts = mediaFacts(article);
+    const estimate = readingEstimate(article);
+    if (estimate) facts.unshift(estimate);
     if (article.previewChars != null) {
       const scope = article.previewChars ? `原文网页仅展示前 ${article.previewChars} 字` : "原文网页仅提供预览";
       facts.push(article.continued ? `${scope}，后文沿用已保存的文字` : scope);
@@ -408,6 +410,8 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
       if (item.displayTime) stamp.dateTime = item.displayTime;
       meta.append(stamp);
     }
+    const estimate = readingEstimate(article);
+    if (estimate) meta.append(el("span", null, estimate));
     if (article.contentStatus === "partial") meta.append(el("span", "warn", "部分图片暂不可读"));
     addOriginal(meta, item);
     if (meta.childElementCount) info.append(meta);

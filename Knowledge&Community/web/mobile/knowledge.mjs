@@ -316,7 +316,7 @@ export function createKnowledge() {
           close();location.hash=articleRoute(ctx.article.id)+"/v/"+h.version;
         }),
         ctx.state.can_select && action(h.status==="resolved"?"调整范围":"重新关联",start,"selected")),
-      globalThis.community && h.status==="resolved" && action("分享到观点广场",()=>{
+      globalThis.community && h.status==="resolved" && action("分享到企业广场",()=>{
         close();
         panel.replaceChildren();
         community.share(ctx.article,{id:h.id,revision:h.revision,version:h.version});

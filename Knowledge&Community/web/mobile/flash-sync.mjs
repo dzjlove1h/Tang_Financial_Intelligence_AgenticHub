@@ -1,6 +1,8 @@
 // 财经电报的同步控制：首屏 → 订阅 → 断线补发 → 续流。
-// 筛选是一级频道 × 分类（见 flash-model.mjs 的 filterOf），四个请求共用同一组参数，每个筛选独立保存仓库与事件游标。
+// 筛选是一级频道 × 二级选项（见 flash-model.mjs 的 filterOf），首屏、翻页、补发、订阅四个请求共用同一组参数，
+// 每个筛选（含加密货币的 platform=eqn 与异动类型）按账号独立保存仓库与事件游标。
 // 活动页面只保留一个订阅；切换筛选或离开页面时关闭连接、取消请求和定时器，晚到结果一律忽略。
+// 方程式新闻发布稀疏，长时间没有事件属于正常静默：连接由服务端心跳维持，这里不设无消息超时，也不清空列表。
 // 依赖通过参数注入（request、openStream、定时器），不直接访问 DOM，便于在 Node 中单测。
 import { createFlashStore, filterOf, flashQuery } from "./flash-model.mjs";
 
@@ -10,7 +12,7 @@ const CHANGES_PAGE = 50;
 // 补发超过这么多页仍未追平，说明离开太久，直接重取首屏更快。
 const MAX_CATCHUP_PAGES = 20;
 const BACKOFF = [1000, 2000, 4000, 8000, 15000, 30000];
-// 4 个频道 × 7 个分类最多 28 个筛选；只保留最近用过的这么多份进度，更早的再进入时重取首屏。
+// 4 个原频道 × 7 个分类 + 加密货币 4 个视图，最多 32 个筛选；只保留最近用过的这么多份进度，更早的再进入时重取首屏。
 const MAX_STORES = 12;
 
 /**
@@ -196,7 +198,7 @@ export function createFlashSync({ request, openStream, onChange = () => {}, onSt
   }
 
   return {
-    // 打开筛选（如 "all"、"important/美股"）：首次进入取首屏；返回已有进度的筛选时先补齐缺口再续流。
+    // 打开筛选（如 "all"、"important/美股"、"crypto/OI异动"）：首次进入取首屏；返回已有进度的筛选时先补齐缺口再续流。
     open(name) {
       halt();
       channel = filterOf(name).key;

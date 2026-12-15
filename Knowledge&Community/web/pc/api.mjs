@@ -21,6 +21,29 @@ export const invalidate = (...prefixes) => {
 const get = (path, signal) => client.request(path, { endpoint: path.split("?")[0], signal });
 const send = (method, path, body) => client.request(path, { method, body, endpoint: path });
 const qs = (params) => new URLSearchParams(Object.entries(params).filter(([, v]) => v != null && v !== "")).toString();
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// 批次写接口单独发：中台 409 的 detail 可能是对象（batch_in_progress 带 batch_id），共用客户端只保留字符串。
+async function batchWrite(path, body) {
+  let response;
+  try {
+    response = await fetch(path, { method: "POST", cache: "no-store", signal: AbortSignal.timeout(45000),
+      headers: { Accept: "application/json", "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  } catch (error) {
+    throw Object.assign(new Error("batch request failed"), { status: 0, kind: error?.name === "TimeoutError" ? "timeout" : "network" });
+  }
+  const data = /json/i.test(response.headers.get("content-type") || "") ? await response.json().catch(() => null) : null;
+  if (!response.ok) {
+    const detail = data?.detail;
+    throw Object.assign(new Error(`batch request ${response.status}`), {
+      status: response.status, requestId: response.headers.get("x-request-id") || undefined,
+      code: typeof detail === "string" ? detail : typeof detail?.reason === "string" ? detail.reason : data?.code,
+      batchId: typeof detail?.batch_id === "string" ? detail.batch_id : null,
+    });
+  }
+  return data;
+}
+const afterBatch = () => invalidate("jobs:", "failures:", "sources", "monitoring", "sjobs:", "batches:");
 
 export const api = {
   monitoring: () => cached("monitoring", () => get("/v1/monitoring")),
@@ -126,5 +149,25 @@ export const api = {
     const result = await send("POST", `/v1/sources/${sourceId}/collection-jobs/${jobId}/retry`, {});
     invalidate(`sjobs:${sourceId}`, `job:${jobId}`, "jobs:", "failures:");
     return result;
+  },
+
+  // ── 全关注采集批次（Data_Platform/docs/008「全关注采集批次」）：一次一个文章平台 ──
+  // 每个平台最近一批，用来在刷新后恢复进度。只缓存几秒，轮询用不缓存的 batch()。
+  latestBatch: (platform) => cached(`batches:${platform}`, async () => (await get(`/v1/collection-batches?${qs({ platform, limit: 1 })}`)).items?.[0] ?? null, 3000),
+  batch: (id) => get(`/v1/collection-batches/${id}`),
+  // 当前失败的账号（带来源显示名与尝试次数）和未解决的历次失败原因，都按批次 ID 查。
+  batchJobs: (id, { status, cursor, limit = 200 } = {}) => get(`/v1/collection-jobs?${qs({ batch_id: id, status, cursor, limit })}`),
+  batchFailures: (id, { limit = 200, offset = 0 } = {}) => get(`/v1/collection-failures?${qs({ batch_id: id, unresolved_only: true, limit, offset })}`),
+  // 每次点击一个新的 operation_id；超时、连不上或代理 502 时沿用原值重发，中台按操作号返回同一批次，不会重复建批。
+  async startBatch(platform, operationId) {
+    try {
+      for (let attempt = 0; ; attempt++) {
+        try { return await batchWrite(`/v1/collectors/${platform}/batches`, { operation_id: operationId }); }
+        catch (error) {
+          if (attempt >= 2 || ![0, 502, 504].includes(error.status)) throw error;
+          await sleep(1500 * (attempt + 1));
+        }
+      }
+    } finally { afterBatch(); }
   },
 };

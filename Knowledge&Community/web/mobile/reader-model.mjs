@@ -184,10 +184,13 @@ export function headImage(article) {
   return cover && cover.source === "original" && !cover.repeated && cover.availability === "ready" ? cover : null;
 }
 
-// 字数、阅读分钟、图数：只展示非零项。
+// 预计阅读时长只在详情页展示，和信息流中的发布时间分开。
+export function readingEstimate(item) {
+  return item.readingMinutes > 0 ? `预计阅读 ${item.readingMinutes} 分钟` : "";
+}
+
 export function mediaFacts(item) {
   const facts = [];
-  if (item.readingMinutes > 0) facts.push(`${item.readingMinutes} 分钟`);
   if (item.imageCount > 0) facts.push(`${item.imageCount} 图`);
   if (item.videoCount > 0) facts.push(item.videoCount > 1 ? `${item.videoCount} 个视频` : "视频");
   return facts;

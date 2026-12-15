@@ -105,8 +105,8 @@ test("R1 the feed reads one list page, retries a failed thumbnail once with the 
   await page.waitForFunction((id) => !document.querySelector(`#feed .item[data-id="${id}"] .thumb`), uuid(2));
   assert.equal(await card(2).evaluate((node) => node.classList.contains("has-cover")), false, "both failed: the row falls back to the text layout");
   assert.equal(await card(3).locator(".thumb").count(), 0, "no cover, no placeholder");
-  assert.deepEqual(await card(1).locator(".item-meta span").allInnerTexts(), ["5 分钟", "5 图"]);
-  assert.deepEqual(await card(3).locator(".item-meta span").allInnerTexts(), ["24 分钟"]);
+  assert.deepEqual(await card(1).locator(".item-meta span").allInnerTexts(), ["5 图"]);
+  assert.deepEqual(await card(3).locator(".item-meta span").allInnerTexts(), []);
   assert.equal(await card(4).locator(".thumb .badge").innerText(), "20 图");
   assert.equal(await card(4).locator(".thumb img").getAttribute("alt"), "图集");
   assert.equal(await card(5).locator(".thumb .badge.play").count(), 1);
@@ -117,6 +117,55 @@ test("R1 the feed reads one list page, retries a failed thumbnail once with the 
   assert.deepEqual(await card(1).locator(".thumb").evaluate((node) => [Math.round(node.getBoundingClientRect().width), Math.round(node.getBoundingClientRect().height)]), [112, 75], "the thumbnail space is reserved");
   assert.deepEqual(requests.filter((path) => /^\/v[12]\/contents\/[^/?]+(?:\/versions\/\d+)?$/.test(path)), [], "no per-row detail requests");
   assert.equal(requests.filter((path) => path.startsWith("/v1/contents?")).length, 1);
+});
+
+test("R1a the feed shows time since publication, keeps the reading estimate in details and catches up on return", async (t) => {
+  const article = detail({ author_name: "福布斯", published_at: "2026-12-14T09:35:00Z", display_time: "2026-12-14T09:35:00Z",
+    collected_at: "2026-12-14T09:41:34Z", reading_minutes: 20, body_chars: 8814, content_blocks: [para("p1", "正文")] });
+  const { page, requests } = await open(t, { list: () => ({ items: [article] }), v2: () => ({ json: article }) });
+  await page.clock.install({ time: new Date("2026-12-15T08:21:00+08:00") });
+  await page.clock.pauseAt(new Date("2026-12-15T08:22:00+08:00"));
+  await page.goto(base);
+  const card = page.locator("#feed .item");
+  assert.equal(await card.locator(".byline time").innerText(), "17:35");
+  assert.equal(await card.locator(".item-meta").innerText(), "14 小时前");
+  await page.clock.fastForward("13:00");
+  assert.equal(await card.locator(".item-age").innerText(), "15 小时前");
+  assert.deepEqual(requests, ["/v1/contents?limit=20"]);
+  await card.click();
+  assert.equal(await page.locator("#page-article .read-facts").innerText(), "预计阅读 20 分钟");
+  await page.clock.fastForward("09:00:00");
+  await page.goBack();
+  await card.waitFor();
+  assert.equal(await card.locator(".item-age").innerText(), "1 天前");
+  assert.equal(requests.filter((path) => path.startsWith("/v1/contents?")).length, 1);
+});
+
+test("R1b the Shanghai day heading rolls over while the age uses elapsed minutes and skips imprecise data", async (t) => {
+  const row = (n, time, fields = {}) => detail({ id: uuid(n), published_at: time, display_time: time, ...fields });
+  const items = [
+    row(1, "2026-12-14T15:59:35Z", { published_precision: "second", reading_minutes: 8 }),
+    row(2, "2026-12-14T15:42:00Z", { published_at: null, collected_at: "2026-12-14T15:42:00Z", video_count: 1 }),
+    row(3, "2026-12-14T00:00:00+08:00", { published_precision: "day" }),
+    row(4, "2026-12-13T16:00:00.000Z", { published_precision: null }),
+    row(5, "invalid"),
+  ];
+  const { page, requests } = await open(t, { list: () => ({ items }) }, { ...devices["Pixel 7"], timezoneId: "America/New_York" });
+  await page.clock.install({ time: new Date("2026-12-14T23:57:00+08:00") });
+  await page.clock.pauseAt(new Date("2026-12-14T23:59:50+08:00"));
+  await page.goto(base);
+  const heading = page.locator("#feed .day").first();
+  const card = page.locator("#feed .item");
+  assert.match(await heading.innerText(), /^今天/);
+  assert.equal(await card.first().locator(".byline time").innerText(), "23:59");
+  assert.deepEqual(await card.locator(".item-age").allInnerTexts(), ["刚刚"]);
+  assert.equal(await card.nth(1).locator(".item-meta").innerText(), "视频");
+  await page.clock.fastForward(10_000);
+  assert.match(await heading.innerText(), /^昨天/);
+  assert.equal(await card.first().locator(".item-age").innerText(), "刚刚");
+  await page.clock.fastForward(35_000);
+  assert.equal(await card.first().locator(".item-age").innerText(), "1 分钟前");
+  assert.deepEqual(requests, ["/v1/contents?limit=20"]);
 });
 
 test("R2 the original layout keeps block order, formatting, tables, repeated pictures and paragraph IDs", async (t) => {
@@ -165,7 +214,7 @@ test("R2 the original layout keeps block order, formatting, tables, repeated pic
   assert.equal(await note.locator('[data-pid="p15b"] strong').innerText(), "一段");
   const table = await prose(page).locator(".table-wrap").evaluate((node) => ({ scroll: node.scrollWidth > node.clientWidth, doc: document.documentElement.scrollWidth <= innerWidth }));
   assert.deepEqual(table, { scroll: true, doc: true }, "a wide table scrolls inside its own area, the page does not");
-  assert.deepEqual(await page.locator("#page-article .read-facts span").allInnerTexts(), ["2 分钟", "3 图"]);
+  assert.deepEqual(await page.locator("#page-article .read-facts span").allInnerTexts(), ["预计阅读 2 分钟", "3 图"]);
   assert.equal(await page.locator("#page-article .byline time").innerText(), "2026年12月12日 17:37");
 });
 
@@ -398,7 +447,7 @@ test("R8 original links open the exact platform post and clear when another vers
   for (const [platform, source_url] of cases) {
     await t.test(platform, async (t) => {
       const target = source_url.replace(/^http:/, "https:");
-      const item = detail({ platform, source_url, version: 3,
+      const item = detail({ platform, source_url, version: 3, reading_minutes: 2,
         content_blocks: platform === "xiaohongshu" ? [image(1, { url: media(1, 3) })] : [para("p1", "阅读正文")] });
       const { page, requests } = await open(t, {
         list: () => ({ items: [item], next_cursor: null }),
@@ -426,6 +475,7 @@ test("R8 original links open the exact platform post and clear when another vers
       await page.locator("#feed .item").click();
       const top = page.locator("#page-article .byline a, #page-article .note-meta a");
       await top.waitFor();
+      assert.equal(await page.locator("#page-article").getByText("预计阅读 2 分钟", { exact: true }).count(), 1);
       for (const link of [top, page.locator(".source-line a"), page.locator(".fab-bar a")]) {
         assert.equal(await link.getAttribute("href"), target);
         assert.equal(await link.getAttribute("target"), "_blank");

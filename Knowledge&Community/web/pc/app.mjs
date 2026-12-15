@@ -10,7 +10,7 @@ const rail = document.getElementById("rail");
 const view = document.getElementById("view");
 const NAV = [
   { group: "运营", items: [["overview", "采集总览", "overview", true], ["sources", "来源管理", "sources"], ["jobs", "任务记录", "jobs"], ["stats", "内容统计", "stats"]] },
-  { group: "内容", items: [["reading", "阅读", "read"], ["plaza", "广场", "plaza"], ["highlights", "我的划线", "highlight"]] },
+  { group: "内容", items: [["reading", "阅读", "read"], ["plaza", "广场", "plaza"], ["highlights", "观点池", "highlight"]] },
 ];
 let status = null;
 
@@ -33,7 +33,7 @@ function renderRail(page, params) {
   }).join("");
   const dark = document.documentElement.dataset.theme === "dark";
   rail.innerHTML = `
-    <div class="brand"><i class="brand-mark" aria-hidden="true">领宽</i><b>领宽科技</b><span>信息广场 · 运营台</span></div>
+    <div class="brand"><i class="brand-mark" aria-hidden="true"></i><div class="brand-text"><b>领宽科技</b><span>信息广场 · 运营台</span></div></div>
     <div class="rail-scroll">
       ${NAV.map((g) => `<nav class="nav-group" aria-label="${g.group}"><div class="nav-title">${g.group}</div>${g.items.map(link).join("")}</nav>`).join("")}
       <nav class="nav-group" aria-label="平台"><div class="nav-title">平台</div>${platformLinks}</nav>
@@ -49,7 +49,7 @@ function renderRail(page, params) {
   };
 }
 
-const TITLES = { overview: "采集总览", sources: "来源管理", jobs: "任务记录", stats: "内容统计", reading: "阅读", plaza: "广场", highlights: "我的划线", bot: "Tang-Bot" };
+const TITLES = { overview: "采集总览", sources: "来源管理", jobs: "任务记录", stats: "内容统计", reading: "阅读", plaza: "广场", highlights: "观点池", bot: "Tang-Bot" };
 function route({ fresh = true } = {}) {
   const [path, query = ""] = (location.hash.slice(2) || "overview").split("?");
   const [page, arg] = path.split("/");

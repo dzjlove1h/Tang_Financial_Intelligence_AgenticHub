@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>评审台 · 移动端企业广场 / 我的 / 身份权限设计预览</title>
+  <link rel="icon" href="marks/tang-sail.svg">
+  <style>
+    :root { --paper:#f3eee6; --raised:#fbf9f5; --ink:#26221e; --muted:#6e675f; --line:#e0d8cc; --accent:#873c29; --soft:#f4e6df; --warn:#a2611b;
+      font: 14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif; color: var(--ink); background: var(--paper); }
+    * { box-sizing: border-box; }
+    body { margin: 0; display: grid; grid-template-columns: 300px 1fr; height: 100vh; overflow: hidden; }
+    aside { overflow-y: auto; padding: 18px 16px 24px; background: var(--raised); border-right: 1px solid var(--line); }
+    h1 { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: .02em; }
+    .sub { margin: 4px 0 0; color: var(--muted); font-size: 12.5px; }
+    .tag { display: inline-block; margin-top: 8px; padding: 0 6px; border: 1px solid currentColor; border-radius: 4px; color: var(--warn); font-size: 11.5px; line-height: 18px; }
+    fieldset { margin: 16px 0 0; padding: 0; border: 0; }
+    legend { padding: 0; margin-bottom: 6px; font-size: 12px; font-weight: 650; color: var(--muted); }
+    .opts { display: flex; flex-wrap: wrap; gap: 6px; }
+    .opts button, nav button { font: inherit; color: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--raised); border-radius: 8px; padding: 5px 10px; }
+    .opts button[aria-pressed="true"] { border-color: transparent; background: var(--soft); color: var(--accent); font-weight: 650; }
+    label.fail { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 13px; }
+    label.fail input { accent-color: var(--accent); width: 16px; height: 16px; }
+    nav { margin-top: 18px; }
+    nav h2 { margin: 16px 0 4px; font-size: 12px; font-weight: 650; color: var(--muted); }
+    nav button { display: block; width: 100%; margin: 0; padding: 6px 8px; border: 0; border-radius: 6px; background: none; text-align: left; font-size: 13.5px; }
+    nav button:hover { background: var(--paper); }
+    nav button[aria-current="true"] { background: var(--soft); color: var(--accent); font-weight: 650; }
+    nav small { color: var(--muted); font-size: 11.5px; margin-left: 4px; }
+    main { position: relative; display: grid; place-items: center; overflow: hidden; padding: 20px; }
+    .frame { position: relative; transform-origin: center center; border-radius: 26px; box-shadow: 0 0 0 1px #d8cfc2, 0 18px 50px #2a1f1a2a; overflow: hidden; background: #fff; }
+    .frame iframe { display: block; width: 100%; height: 100%; border: 0; }
+    .meta { position: absolute; left: 20px; bottom: 14px; color: var(--muted); font-size: 12px; }
+    .meta a { color: var(--accent); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  </style>
+</head>
+<body>
+  <aside>
+    <h1>移动端设计预览</h1>
+    <p class="sub">企业广场 · 我的 · 身份与权限 · 阅读页整合</p>
+    <span class="tag">示例数据，未接后端，不保存任何内容</span>
+    <fieldset><legend>主题</legend><div class="opts" data-key="theme"><button data-v="light">浅色</button><button data-v="dark">暗灰</button></div></fieldset>
+    <fieldset><legend>身份</legend><div class="opts" data-key="role"><button data-v="member">普通成员 · 陈予安</button><button data-v="admin">企业管理员 · 江岚</button><button data-v="guest">未登录</button></div></fieldset>
+    <fieldset><legend>页面状态（作用于当前页主数据）</legend><div class="opts" data-key="state"><button data-v="normal">正常</button><button data-v="loading">加载中</button><button data-v="empty">空数据</button><button data-v="error">异常</button><button data-v="denied">无权限</button><button data-v="expired">登录失效</button></div></fieldset>
+    <fieldset><legend>视口</legend><div class="opts" data-key="size"><button data-v="360x800">360×800</button><button data-v="390x844">390×844</button><button data-v="430x932">430×932</button><button data-v="768x1024">768×1024</button></div></fieldset>
+    <label class="fail"><input type="checkbox" id="fail">下一次提交失败（检查失败后保留内容）</label>
+    <nav id="index"></nav>
+  </aside>
+  <main>
+    <div class="frame" id="frame"><iframe id="app" title="手机预览"></iframe></div>
+    <p class="meta"><span id="dim"></span> · <a id="open" target="_blank" rel="noopener">在新窗口打开手机版</a></p>
+  </main>
+  <script type="module" src="js/harness.js"></script>
+</body>
+</html>

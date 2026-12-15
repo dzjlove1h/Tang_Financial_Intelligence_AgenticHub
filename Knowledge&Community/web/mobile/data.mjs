@@ -11,12 +11,19 @@ const shanghai = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai", y
 
 // 展示时间沿用发布时间的精度：只精确到日、月或年的，不显示时分。
 function timeOf(raw) {
-  const time = [raw.display_time, raw.published_at, raw.collected_at].map(text).find((value) => Number.isFinite(Date.parse(value))) || "";
-  const fromPublished = time && Date.parse(time) === Date.parse(text(raw.published_at));
+  const time = [raw.published_at, raw.display_time, raw.collected_at].map(text).find((value) => Number.isFinite(Date.parse(value))) || "";
+  // 旧列表可能只返回 display_time。明确缺失发布时间或只知道采集时间时，不推算发布时长。
+  const fromPublished = time && (Date.parse(time) === Date.parse(text(raw.published_at))
+    || (raw.published_at === undefined && Date.parse(time) !== Date.parse(text(raw.collected_at))));
   const precision = fromPublished && ["year", "month", "day"].includes(raw.published_precision) ? raw.published_precision : null;
-  const legacyDay = raw.platform === "wechat" && raw.published_precision == null && time.endsWith("T16:00:00Z");
+  const legacyDay = fromPublished && raw.platform === "wechat" && raw.published_precision == null
+    && new Date(time).toISOString().endsWith("T16:00:00.000Z");
   const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(time) || Boolean(precision) || legacyDay;
-  return { displayTime: dateOnly && time.includes("T") ? shanghai.format(new Date(time)) : time, dateOnly, precision: precision || (dateOnly ? "day" : null) };
+  return {
+    displayTime: dateOnly && time.includes("T") ? shanghai.format(new Date(time)) : time,
+    publishedAt: fromPublished && !dateOnly ? time : "",
+    dateOnly, precision: precision || (dateOnly ? "day" : null),
+  };
 }
 
 // 信息流和详情共用的封面与媒体统计。旧部署没有这些字段时为 null，界面不展示。

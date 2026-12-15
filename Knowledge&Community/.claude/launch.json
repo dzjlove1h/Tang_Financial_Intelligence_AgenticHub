@@ -73,6 +73,24 @@
         "set DATA_PLATFORM_URL=http://127.0.0.1:18799&& set PC_PORT=4179&& node scripts/serve-pc.mjs"
       ],
       "port": 4179
+    },
+    {
+      "name": "mobile-community-design",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "scripts/serve-design-community.mjs"
+      ],
+      "port": 4175
+    },
+    {
+      "name": "members-follow",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "set MEMBER_LOCAL=1&& set MEMBER_PORT=4189&& node scripts/serve-members.mjs"
+      ],
+      "port": 4189,
+      "url": "http://localhost:4189"
     }
   ]
 }

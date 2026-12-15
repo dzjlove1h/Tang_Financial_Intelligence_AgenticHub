@@ -6,7 +6,7 @@ export function createPlaza({ tabs, root, onOpenStory }) {
   if (globalThis.tangMember) {
     if (globalThis.community) return globalThis.community.plaza(tabs,root);
     return { start() {
-      root.replaceChildren(el("p", "me-note", "暂时无法加载观点广场，请刷新重试。"));
+      root.replaceChildren(el("p", "me-note", "暂时无法加载企业广场，请刷新重试。"));
     } };
   }
   let data;

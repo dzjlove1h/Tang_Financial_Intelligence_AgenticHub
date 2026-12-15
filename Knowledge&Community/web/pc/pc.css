@@ -47,7 +47,11 @@ svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none;
 /* 外壳 */
 .app { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); height: 100vh; }
 .rail { background: var(--sunk); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
-.brand { padding: 20px 20px 16px; }
+/* 品牌标识：沿用手机端的「汤帆」标识与配色（浅色砖红、暗色浅灰） */
+:root { --brand: #a73538; }
+:root[data-theme="dark"] { --brand: #e1e5e6; }
+.brand { display: flex; align-items: center; gap: 10px; padding: 20px 20px 16px; }
+.brand-text { min-width: 0; }
 .brand b { display: block; font: 600 18px/1.25 var(--title-face); color: var(--ink); letter-spacing: .02em; }
 .brand span { font-size: 12px; color: var(--muted); }
 .rail-scroll { flex: 1; overflow: auto; padding: 0 12px 12px; }
@@ -171,8 +175,16 @@ table.grid { width: 100%; border-collapse: collapse; }
 .issue.off .glyph { background: var(--sunk); color: var(--muted); }
 .issue b { color: var(--ink); font-weight: 600; }
 .issue p { color: var(--muted); font-size: 13px; margin-top: 2px; }
-.issue .meta { color: var(--muted); font-size: 12px; white-space: nowrap; }
-
+.issue .meta { color: var(--muted); font-size: 12px; white-space: nowrap; min-width: 52px; text-align: right; }
+/* 已读：按钮叠在卡片右下角，不嵌进卡片按钮里 */
+.issue-item { position: relative; }
+.issue-item .issue { min-height: 68px; }
+.issue-read { position: absolute; right: 8px; bottom: 8px; }
+.issue-item.is-read .issue { background: var(--sunk); border-style: dashed; }
+.issue-item.is-read .issue .glyph { background: var(--line); color: var(--muted); }
+.issue-item.is-read .issue[aria-selected="true"] { border-style: solid; border-color: var(--accent); }
+.issues-read { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.issues.read-list { margin-top: 6px; }
 /* 检查器 */
 .insp-head h3 { font: 600 20px/1.35 var(--title-face); }
 .insp-head .sub { color: var(--muted); margin-top: 3px; font-size: 13px; }
@@ -408,7 +420,7 @@ a.btn, .btn { text-decoration: none; }
 .pf-line { display: inline-flex; align-items: center; gap: 6px; }
 small.pf-line { display: flex; }
 .nav-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.brand-mark { display: none; }
+.brand-mark { display: block; flex: none; width: 30px; height: 30px; background: var(--brand); -webkit-mask: url("/assets/brand-tang-sail.svg") center / contain no-repeat; mask: url("/assets/brand-tang-sail.svg") center / contain no-repeat; }
 
 /* ── 宽屏：用满空间 ─────────────────────────────── */
 :root { --rail: clamp(216px, 13vw, 256px); --inspector: clamp(340px, 24vw, 500px); }
@@ -455,7 +467,7 @@ small.pf-line { display: flex; }
   :root { --rail: 64px; --inspector: 320px; }
   .brand { padding: 16px 0 12px; display: grid; place-items: center; }
   .brand b, .brand span { display: none; }
-  .brand-mark { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--accent); color: var(--raised); font: 600 13px/1 var(--title-face); font-style: normal; letter-spacing: .02em; }
+  .brand-mark { width: 34px; height: 34px; }
   .rail-scroll { padding: 0 8px 8px; }
   .nav-title { font-size: 0; padding: 0; height: 4px; }
   .nav { position: relative; justify-content: center; padding: 9px 0; gap: 0; }
@@ -532,7 +544,7 @@ small.pf-line { display: flex; }
   .head { margin-bottom: 16px; }
 }
 @media (max-height: 820px) and (max-width: 1279px) {
-  .brand-mark { width: 34px; height: 34px; border-radius: 10px; font-size: 12px; }
+  .brand-mark { width: 30px; height: 30px; }
   .nav { padding-block: 7px; }
 }
 .grid td small.pf-line { display: flex; align-items: center; gap: 6px; }
@@ -694,3 +706,27 @@ dl.facts.flash-facts code { display: block; }
 .inspector .callout small { display: block; color: var(--muted); margin-top: 4px; font-size: 12px; }
 @container pane (max-width: 1100px) { .flash-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } dl.facts.flash-facts { grid-template-columns: repeat(2, 72px minmax(0, 1fr)); } }
 @container pane (max-width: 760px) { .flash-status, .flash-recover { grid-template-columns: 1fr; } .flash-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } dl.facts.flash-facts { grid-template-columns: 72px minmax(0, 1fr); } }
+
+/* ── 一键采集批次：进度和结果在平台行的状态列，明细在右侧详情栏（ops.mjs 的 batchStatus / batchInspector） ── */
+.t-platforms td[data-batch-status] { white-space: normal; min-width: 230px; }
+.t-platforms td[data-batch-status] .tag { gap: 6px; }
+.t-platforms small.batch-line { display: block; font-size: 12px; color: var(--muted); line-height: 1.5; }
+.t-platforms small.batch-line.bad { color: var(--danger); } .t-platforms small.batch-line.warn { color: var(--warn); }
+.t-platforms small.batch-line .link-btn { padding: 0; font-size: 12px; color: var(--accent); text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent); }
+.batch-spin { display: inline-block; width: 11px; height: 11px; flex: none; border-radius: 50%; border: 1.5px solid currentColor; border-right-color: transparent; animation: batch-spin .8s linear infinite; }
+@keyframes batch-spin { to { transform: rotate(360deg); } }
+.dlg-list li.skip { color: var(--muted); }
+.batch-inspector { display: grid; gap: 16px; }
+.batch-inspector .hint { margin: 0; font-size: 12.5px; }
+.batch-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.batch-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; font-size: 13px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.batch-list li:last-child { border-bottom: 0; padding-bottom: 0; }
+.batch-list b { color: var(--ink); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.batch-list span { text-align: right; } .batch-list .bad { color: var(--danger); } .batch-list .warn { color: var(--warn); }
+.batch-list small { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
+.batch-list code { font-size: 11.5px; }
+.t-platforms small.batch-line .seg { white-space: nowrap; }
+/* 一键采集程序：总览下方一行，四个平台共用；读不到或离线的平台图标变淡 */
+.workers + .workers { margin-top: 16px; }
+.batch-worker-pfs { gap: 3px; }
+.batch-worker-pfs .dim-pf { opacity: .35; filter: grayscale(1); }

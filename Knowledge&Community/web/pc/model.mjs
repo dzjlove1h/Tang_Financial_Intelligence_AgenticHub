@@ -7,8 +7,8 @@ export const PLATFORMS = [
   { id: "xiaohongshu", name: "小红书", kind: "图文笔记", icon: "/assets/platform-xiaohongshu.svg" },
   { id: "douyin", name: "抖音", kind: "视频", icon: "/assets/platform-douyin.svg", manualOnly: true },
   { id: "x", name: "X", kind: "短帖", icon: "/assets/platform-x.svg" },
-  { id: "cls", name: "财联社电报", kind: "快讯", mark: "财", tone: "#c8102e", flash: true },
-  { id: "jin10", name: "金十数据", kind: "快讯", mark: "金十", tone: "#1f5fbf", flash: true },
+  { id: "cls", name: "财联社电报", kind: "快讯", icon: "/assets/platform-cls.png", mark: "财", tone: "#c8102e", flash: true },
+  { id: "jin10", name: "金十数据", kind: "快讯", icon: "/assets/platform-jin10.png", mark: "金十", tone: "#1f5fbf", flash: true },
 ];
 // 关注、文章统计与定时任务保持原有平台范围。
 export const LIVE = PLATFORMS.filter((p) => !p.planned && !p.flash);
@@ -49,11 +49,14 @@ const REASONS = {
   weixinmp_version_unsupported: "微信版本不支持", weixinmp_package_missing: "缺少采集组件", weixinmp_package_outdated: "采集组件需要更新",
   weixinmp_background_unavailable: "后台采集程序不可用", weixinmp_monitor_failed: "采集监控失败", weixinmp_autofocus_enabled: "微信开启了自动聚焦",
   douyin_source_profile_required: "缺少抖音主页地址", http_403: "对方拒绝访问（403）", http_404: "页面不存在（404）", http_429: "请求太频繁（429）",
-  http_error: "网络请求失败", timeout: "请求超时",
+  http_error: "网络请求失败", timeout: "请求超时", network_error: "连不上平台（网络错误）",
+  login_required: "需要登录：本机的平台登录会话失效", no_new_visible_cards: "主页上没读到新作品", x_profile_format: "X 主页返回的格式对不上，采集器解析失败",
 };
 export function reasonText(code) {
   if (!code) return "原因未知";
-  return REASONS[code] ?? (/^http_5\d\d$/.test(code) ? `对方服务出错（${code.slice(5)}）` : code);
+  if (REASONS[code]) return REASONS[code];
+  if (/^http_5\d\d$/.test(code)) return `对方服务出错（${code.slice(5)}）`;
+  return /^weixinmp_exit_\d+$/.test(code) ? `公众号采集程序异常退出（${code.slice(14)}）` : code;
 }
 export const knownReason = (code) => Boolean(REASONS[code]);
 const STAGES = { queue: "排队", discovery: "发现作品", detail: "补充详情", archive: "归档媒体", ingestion: "入库", profile: "读取主页", snapshot: "读取快照", search: "搜索" };
@@ -160,6 +163,39 @@ export function issuesOf(failures) {
   }
   return [...groups.values()].map((g) => ({ ...g, sources: [...g.sources.values()].sort((a, b) => b.at - a.at) }))
     .sort((a, b) => b.sources.length - a.sources.length || b.lastAt - a.lastAt);
+}
+
+// ── 「需要处理」的已读：只记在本机浏览器，不改中台 ──
+// 合并键：平台 + 原因码；只有一个来源的卡片再加来源 id。
+export const issueGroupKey = (it) => `${it.platform}|${it.reason ?? ""}`;
+export const issueReadKey = (it) => it.sources.length === 1 ? `${issueGroupKey(it)}|${it.sources[0].id}` : issueGroupKey(it);
+
+// 标记时记下当时看到的「最近一次失败时间」和来源数（都来自中台数据，不受本机时钟影响）。
+export const readMarkOf = (it, now = Date.now()) => ({ lastAt: it.lastAt, count: it.sources.length, readAt: now });
+
+// 已读仍然有效：之后没有更新的失败（lastAt 不晚于标记时），来源数也没有增加。
+const covers = (mark, it) => Boolean(mark) && it.lastAt <= mark.lastAt && it.sources.length <= mark.count;
+export function readMarkFor(it, marks) {
+  const own = marks[issueReadKey(it)];
+  if (covers(own, it)) return own;
+  // 多来源卡片被标已读后只剩一个来源时，整组的已读仍然算数。
+  const group = it.sources.length === 1 ? marks[issueGroupKey(it)] : null;
+  return covers(group, it) ? group : null;
+}
+
+export function splitIssues(issues, marks = {}) {
+  const shown = [], hidden = [];
+  for (const it of issues) (readMarkFor(it, marks) ? hidden : shown).push(it);
+  return { shown, hidden };
+}
+
+// 只保留当前还在的卡片对应的已读记录；失效的（出现了更新的失败）一并清掉。
+export function pruneReadMarks(marks, issues) {
+  const next = {};
+  for (const it of issues) {
+    for (const key of [issueReadKey(it), issueGroupKey(it)]) if (marks[key] && covers(marks[key], it)) next[key] = marks[key];
+  }
+  return next;
 }
 
 // 失败原因排行（含之后被重试解决的尝试）。
@@ -316,6 +352,124 @@ export function collectTargets(sources, platformId) {
   const mine = sources.filter((s) => s.platform === platformId && s.status === "active" && isFollowing(s));
   const busy = mine.filter((s) => BUSY.has(s.job?.status));
   return { targets: mine.filter((s) => !BUSY.has(s.job?.status)), busy };
+}
+
+// ── 全关注采集批次：POST /v1/collectors/{platform}/batches（Data_Platform/docs/008「全关注采集批次」）──
+// 一次请求一个文章平台。中台冻结当前成员在该平台的关注名单，每个可执行账号只取最新一条；
+// 不改定时设置，不触发 AI 摘要。pending = queued + running + retrying，pending 为 0 时这一批结束。
+export const BATCH_PLATFORMS = ["wechat", "xiaohongshu", "douyin", "x"];
+const BATCH_STATUS = {
+  queued: { text: "排队中", tone: "busy" }, running: { text: "采集中", tone: "busy" }, retrying: { text: "等待重试", tone: "busy" },
+  paused: { text: "已暂停：平台开关关着", tone: "off" }, worker_offline: { text: "一键采集程序离线", tone: "bad" },
+  succeeded: { text: "全部成功", tone: "ok" }, failed: { text: "全部失败", tone: "bad" },
+  skipped: { text: "全部跳过", tone: "off" }, empty: { text: "没有关注账号", tone: "off" },
+};
+// 批次跳过的原因（collection_batches.py 与 016-任务恢复.md），未知代码交给 reasonText。
+const SKIP_REASONS = {
+  already_active: "已有任务在排队或采集中", background_only: "这个关注限用后台版本采集", source_paused: "来源已暂停",
+  source_archived: "来源已归档", source_inactive: "来源未启用", admin_required: "企业公共来源需要管理员发起",
+  source_ineligible: "来源当前不能采集", storage_consent_required: "缺少留存授权", policy_blocked: "被留存策略阻止",
+  author_identity_unverified: "无法核实作者身份",
+  collection_worker_offline: "一键采集程序离线",
+};
+export const skipText = (code) => SKIP_REASONS[code] ?? reasonText(code);
+const count = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
+
+export function batchView(raw) {
+  if (!raw || typeof raw.batch_id !== "string") return null;
+  const n = Object.fromEntries(["total", "pending", "queued", "running", "retrying", "succeeded", "stored", "unchanged", "failed", "skipped"].map((k) => [k, count(raw[k])]));
+  const active = n.pending > 0;
+  let label = BATCH_STATUS[raw.status] ?? { text: active ? "进行中" : "已结束", tone: active ? "busy" : "ok" };
+  if (raw.status === "partial") label = n.failed ? { text: "部分失败", tone: "bad" } : { text: "部分跳过", tone: "warn" };
+  const list = (items, map) => (Array.isArray(items) ? items.filter((x) => typeof x?.source_id === "string").map(map) : null);
+  return {
+    id: raw.batch_id, platform: raw.platform, status: raw.status, text: label.text, tone: label.tone, active, ...n,
+    done: n.total - n.pending, ratio: n.total ? (n.total - n.pending) / n.total : 1,
+    createdAt: raw.created_at ?? null, finishedAt: raw.finished_at ?? null, nextReadyAt: raw.next_ready_at ?? null,
+    elapsedMs: Number.isFinite(raw.elapsed_ms) ? raw.elapsed_ms : null, collectorType: raw.collector_type ?? null,
+    workerOnline: raw.worker_online !== false, enabled: raw.enabled !== false,
+    skippedSources: list(raw.skipped_sources, (x) => ({ sourceId: x.source_id, reason: x.reason || "source_ineligible" })),
+  };
+}
+
+// 行内进度：进行中给排队、运行、成功、失败条数；结束后给成功（新内容/无变化）、失败、跳过。
+export function batchCounts(b) {
+  const ok = `成功 ${b.succeeded}${b.succeeded ? `（新内容 ${b.stored}，无变化 ${b.unchanged}）` : ""}`;
+  if (b.active) return [`排队 ${b.queued}`, `运行 ${b.running}`, ...(b.retrying ? [`等待重试 ${b.retrying}`] : []), ok, `失败 ${b.failed}`, ...(b.skipped ? [`跳过 ${b.skipped}`] : [])];
+  return [ok, `失败 ${b.failed}`, ...(b.skipped ? [`跳过 ${b.skipped}`] : [])];
+}
+export function batchResult(b) {
+  if (b.active) return `${b.done}/${b.total} 个账号已结束`;
+  if (b.status === "empty" || !b.total) return "这个平台没有关注账号";
+  if (b.status === "skipped") return `${b.total} 个账号全部跳过`;
+  if (b.status === "succeeded") return `${b.total} 个账号全部成功：新内容 ${b.stored}，无变化 ${b.unchanged}`;
+  return `${b.total} 个账号：${batchCounts(b).join("，")}`;
+}
+// 刷新后要不要在行内显示这一批：进行中的一直显示，结束的显示 24 小时。
+export function showBatch(b, now = Date.now()) {
+  if (!b) return false;
+  if (b.active) return true;
+  const at = time(b.finishedAt) ?? time(b.createdAt);
+  return at != null && now - at < 86400000;
+}
+
+// 发起前的计划：关注中的账号都会进名单；暂停或归档的由中台跳过并给出原因。
+// skip 不为空时这个平台不发起（全部平台一键采集也按它跳过并说明）。
+export function batchPlan(summary, sources, latest = null) {
+  const mine = sources.filter((s) => s.platform === summary.id && isFollowing(s));
+  const runnable = mine.filter((s) => s.status === "active");
+  const skip = summary.settingsError ? "读不到平台开关" : !summary.enabled ? "平台开关关着"
+    : !mine.length ? "没有关注中的账号" : latest?.active ? "已有一批正在进行" : null;
+  return { platform: summary.id, followed: mine.length, inactive: mine.length - runnable.length,
+    busy: runnable.filter((s) => BUSY.has(s.job?.status)).length, skip };
+}
+
+// 批次失败明细：当前失败的任务（collection-jobs?batch_id&status=failed）配上未解决失败里最近一次的原因
+// （collection-failures?batch_id&unresolved_only=true，按结束时间倒序，同一任务多次失败会有多条）。
+// 失败列表里仍在重试的任务也列出来，标成等待重试。
+export function batchFailuresOf(jobs = [], failures = []) {
+  const byJob = new Map();
+  for (const f of failures) {
+    if (!f?.job_id) continue;
+    const e = byJob.get(f.job_id) ?? byJob.set(f.job_id, { attempts: 0, error: null, at: f.finished_at ?? null, status: f.job_status, nextRetryAt: f.next_retry_at ?? null, name: f.display_name, sourceId: f.source_id }).get(f.job_id);
+    e.attempts += 1;
+    if (!e.error) e.error = (Array.isArray(f.errors) ? f.errors : []).find((x) => x?.reason) ?? null;
+  }
+  const row = (jobId, sourceId, name, status, e, attempts) => ({ jobId, sourceId, name: name || "未命名来源", status,
+    reason: e?.error?.reason ?? null, stage: e?.error?.stage ?? null, retryable: e?.error?.retryable ?? null,
+    attempts, failedAttempts: e?.attempts ?? 0, at: e?.at ?? null, nextRetryAt: e?.nextRetryAt ?? null });
+  const rows = jobs.filter((j) => j?.id).map((j) => row(j.id, j.source_id, j.display_name, j.status, byJob.get(j.id), count(j.attempts)));
+  const listed = new Set(rows.map((r) => r.jobId));
+  for (const [jobId, e] of byJob) if (!listed.has(jobId) && BUSY.has(e.status)) rows.push(row(jobId, e.sourceId, e.name, e.status, e, e.attempts));
+  return rows;
+}
+
+// 批次接口的错误码（create_batch）。返回 null 时用通用的 errorText。
+export function batchErrorText(error) {
+  switch (error?.code) {
+    case "platform_disabled": return "平台开关关着，中台不接受这个平台的批次";
+    case "collection_worker_offline": return "一键采集程序没在运行，中台不接单：在 Data_Platform 目录启动 scripts.run_collection_batches 后再试";
+    case "batch_in_progress": return "这个平台已有一批正在进行";
+    case "batch_operation_conflict": return "操作号与已有批次冲突，请重新点击";
+    // 运营台代理的白名单没有这条路径：多半是 serve-pc.mjs 还没重启到新版本。
+    case "not_found": return error.status === 404 ? "运营台服务还是旧版本：重启 scripts/serve-pc.mjs 后再试" : null;
+    default: return null;
+  }
+}
+
+// 一键采集程序（Data_Platform 的 scripts.run_collection_batches）在不在线。中台没有单独的状态接口，只在每一批的数据里
+// 带 worker_online（按这一批的采集器实时判断：20 秒内有心跳）；发起时被拒（collection_worker_offline）也说明它不在。
+// seen：平台 → { online, at }，没有记录的平台算「读不到」。names：平台 → 显示名。
+export function batchWorkerState(seen, names = {}) {
+  const name = (pf) => names[pf] ?? pf;
+  const list = (pfs) => nameSp(pfs.map(name).join("、"));
+  const known = BATCH_PLATFORMS.filter((pf) => seen.get(pf));
+  const offline = known.filter((pf) => !seen.get(pf).online);
+  const unknown = BATCH_PLATFORMS.filter((pf) => !seen.get(pf));
+  if (!known.length) return { tone: "off", text: "读不到", note: "还没发起过一键采集，发起一次后才能知道它在不在", offline, unknown };
+  if (!offline.length) return { tone: "ok", text: "运行中", note: unknown.length ? `${list(known)}可以发起；${list(unknown)}还没发起过，读不到` : "四个平台都可以发起", offline, unknown };
+  if (offline.length === known.length) return { tone: "bad", text: "未运行", note: "点「一键采集」会被中台拒绝", offline, unknown };
+  return { tone: "bad", text: "部分离线", note: `${list(offline)}的一键采集会被中台拒绝`, offline, unknown };
 }
 
 // ── 实时快讯（财联社电报、金十数据）：独立常驻采集，按 Data_Platform/docs/008-财经快讯API.md 管理和监控 ──
