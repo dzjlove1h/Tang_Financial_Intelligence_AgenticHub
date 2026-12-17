@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>新增关注与关注管理（设计原型 · 示例数据）</title>
+  <script>document.documentElement.dataset.theme = new URLSearchParams(location.search).get("theme") || "light";</script>
+  <!-- pc.css 为 web/pc/pc.css 的快照；follow.css 是本次新增的样式，实施时并入 web/pc/pc.css -->
+  <link rel="stylesheet" href="pc.css">
+  <link rel="stylesheet" href="follow.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="rail" id="rail" aria-label="主导航"></aside>
+    <main class="view split" id="view"></main>
+  </div>
+  <dialog id="dialog"></dialog>
+  <nav class="proto-bar" id="proto" aria-label="原型状态"></nav>
+  <script type="module" src="proto.js"></script>
+</body>
+</html>

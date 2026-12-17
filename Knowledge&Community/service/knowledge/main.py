@@ -38,12 +38,15 @@ def health() -> dict:
         }
     ) as db:
         db.execute(
-            "SELECT 1 FROM knowledge.highlights, knowledge.reading, knowledge.bot_access LIMIT 0"
+            """SELECT notes.public_id FROM knowledge.highlights, knowledge.reading,
+                      knowledge.bot_access, knowledge.notes LIMIT 0"""
         )
     from app.db import database
 
     with database() as db:
         db.execute(
-            "SELECT 1 FROM community.posts, community.reactions, community.notifications, community.reports, community.groups, community.group_members LIMIT 0"
+            """SELECT comments.segments,comments.edited_at FROM community.posts, community.reactions,
+                      community.notifications, community.reports, community.groups,
+                      community.group_members, community.comments LIMIT 0"""
         )
     return {"status": "ready"}

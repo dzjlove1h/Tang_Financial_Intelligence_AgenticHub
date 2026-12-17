@@ -3,7 +3,8 @@ import test from "node:test";
 import { Stretcher, createAudioEngine } from "../../web/mobile/audio-engine.mjs";
 import { parseSummary, spokenSummary } from "../../web/mobile/summary-live.mjs";
 import { CATEGORIES, MODEL_OPTIONS, SYSTEM_PROMPT, buildUserPrompt } from "../../web/mobile/summary-prompt.mjs";
-import { blockOf, coverOf, headImage, markSegments, mediaFacts, mediaUrl, paragraphsFromBody, planBlocks, readable } from "../../web/mobile/reader-model.mjs";
+import { blockOf, coverOf, headImage, markSegments, mediaFacts, mediaUrl, paragraphsFromBody, planBlocks, readable, readingEstimate } from "../../web/mobile/reader-model.mjs";
+import { publicationAge } from "../../web/mobile/ui.mjs";
 
 const RATE = 24000;
 
@@ -168,6 +169,16 @@ test("marks split on Unicode code points, merge overlaps and only keep http(s) l
   assert.equal(markSegments("短", [{ start: 0, end: 9, bold: true, italic: false, highlight: false, href: null }])[0].text, "短", "marks past the end are clamped");
 });
 
+test("table cells keep their original paragraphs, identifiers and local formatting", () => {
+  const cell = { style: "table_cell", table: 1, row: 1, column: 2, header: true };
+  const blocks = [p("p1", "题目", cell), p("p2", "说明", cell), p("p3", "单位", cell)].map(Object.freeze);
+  const [table] = planBlocks(blocks, "original");
+  assert.equal(table.head[0][0], null);
+  assert.deepEqual(table.head[0][1].paragraphs, blocks);
+  assert.deepEqual(table.cells, blocks);
+  assert.equal(blocks[0].paragraphs, undefined);
+});
+
 test("original layout keeps every block in order, including the same image twice, and groups only adjacent tables, lists and quotes", () => {
   const blocks = [
     p("p1", "开头"), img(mediaA), p("p2", "中间"), img(mediaA), img(mediaB),
@@ -221,8 +232,24 @@ test("only an original cover that is not repeated in the body becomes a head ima
     assert.equal(headImage({ cover: coverOf(raw(source, repeated), owner) }), null, `${source} ${repeated}`);
   }
   assert.equal(coverOf({ ...raw("original", false), availability: "pending", url: null }, owner), null);
-  assert.deepEqual(mediaFacts({ readingMinutes: 5, imageCount: 0, videoCount: 1 }), ["5 分钟", "视频"]);
+  assert.deepEqual(mediaFacts({ readingMinutes: 5, imageCount: 0, videoCount: 1 }), ["视频"]);
   assert.deepEqual(mediaFacts({ readingMinutes: 0, imageCount: 20, videoCount: 0 }), ["20 图"]);
+  assert.equal(readingEstimate({ readingMinutes: 5 }), "预计阅读 5 分钟");
+  assert.equal(readingEstimate({ readingMinutes: 0 }), "");
+});
+
+test("publication age uses completed units, including across midnight, and schedules the next actual change", () => {
+  const published = "2026-12-14T23:59:35+08:00";
+  const start = Date.parse(published);
+  for (const [offset, label, next] of [
+    [-1, "", 0], [0, "刚刚", 60], [59, "刚刚", 60], [60, "1 分钟前", 120],
+    [3599, "59 分钟前", 3600], [3600, "1 小时前", 7200],
+    [86399, "23 小时前", 86400], [86400, "1 天前", 172800], [172800, "2 天前", 259200],
+  ]) {
+    assert.deepEqual(publicationAge(published, start + offset * 1000), { label, next: start + next * 1000 });
+  }
+  assert.equal(publicationAge("invalid", start).label, "");
+  assert.equal(publicationAge("2026-12-14T09:35:00Z", Date.parse("2026-12-15T08:22:00+08:00")).label, "14 小时前");
 });
 
 test("gallery dots show at most seven, keep the current page inside the window and shrink the edges that hide more pages", async () => {

@@ -2,15 +2,16 @@
 import { api, invalidate } from "./api.mjs";
 import {
   PLATFORMS, LIVE, INTERVALS, JOB_STATUS, TRIGGER, READABILITY, platformOf, nameSp, intervalText, reasonText, stageText,
-  sourceOf, sourceState, latestJobBySource, failureByJob, issuesOf, reasonRanking, bandOf, platformSummary, leadSentence,
+  sourceOf, sourceState, latestJobBySource, failureByJob, issuesOf, issueReadKey, readMarkOf, splitIssues, pruneReadMarks, reasonRanking, bandOf, platformSummary, leadSentence,
   dailyIngest, readability, successRate, when, duration, time, dayKeys, clock,
-  scheduleSummary, isCustom, isScheduled, isFollowing, collectTargets, batchTargets, queueEstimate,
+  scheduleSummary, isCustom, isScheduled, isFollowing, batchTargets, queueEstimate,
   FLASH, flashStatus, flashStatsOf, hourly, ms, percent,
+  BATCH_PLATFORMS, batchView, batchCounts, batchResult, showBatch, batchPlan, batchFailuresOf, batchErrorText, batchWorkerState, skipText, uuid,
 } from "./model.mjs";
 import { flashPage } from "./flash.mjs";
 import { esc, icon, pfIcon, toast, confirmAction, errorText, errorBlock, loading, band, bandAxis, bandLegend, stages } from "./ui.mjs";
 
-export const ui = { issue: null, source: null, job: null, filter: null, platform: "all", query: "", sort: { key: "state", dir: "desc" },
+export const ui = { issue: null, showRead: false, source: null, job: null, filter: null, platform: "all", query: "", sort: { key: "state", dir: "desc" },
   checked: new Set(), jobStatus: "", jobPlatform: "", statsRange: 14, statsTable: false };
 
 const TONE_CLASS = { bad: "bad", busy: "warn", off: "off", idle: "off", ok: "" };
@@ -99,23 +100,16 @@ async function act({ title, body, confirm, cancel, danger, run, done, after }) {
 
 // ── 采集总览 ──
 export function overview(view, rerender) {
-  page(view, {}, loadOps, (d) => {
+  page(view, {}, loadOverview, (d) => {
+    initBatches(view, d, rerender);
     const lead = [...leadSentence(d.summaries.filter((p) => !p.flash)), ...flashLead(d.summaries)].map((p) => `<span class="${p.tone === "ok" ? "" : p.tone === "bad" ? "bad" : "dim"}">${esc(p.text)}</span>`).join("；");
-    if (!d.issues.some((i) => i.key === ui.issue)) ui.issue = d.issues[0]?.key ?? null;
-    const issueList = d.issues.length ? d.issues.map((it) => {
-      const many = it.sources.length > 1;
-      const title = `${platformOf(it.platform).name}${many ? ` ${it.sources.length} 个来源` : `：${it.sources[0].name}`}${many ? "：" : " · "}${it.text}`;
-      return `<button class="issue ${it.retryable ? "warn" : ""}" data-issue="${esc(it.key)}" aria-selected="${ui.issue === it.key}">
-        <span class="glyph">${icon("alert")}</span>
-        <span><b>${esc(title)}</b><p>${esc(stageText(it.stage) || "采集")}阶段失败，${it.retryable ? "属于临时故障，可以重试" : "条件不变时重试也会失败"}。最近一次 ${when(new Date(it.lastAt).toISOString())}。</p></span>
-        <span class="meta">${it.sources.length} 个来源</span></button>`;
-    }).join("") : `<div class="callout ai" style="background:var(--ok-soft)"><b style="color:var(--ok)">没有未解决的采集失败</b>出现失败后会按原因合并列在这里。</div>`;
-
+    const marks = readMarks(d);
+    pickIssue(d, marks);
     const rows = d.summaries.map((p) => {
       if (p.flash) {
         const s = d.settings.get(p.id);
         return `<tr data-go="#/sources?platform=${p.id}" tabindex="0">
-          <td class="main"><span class="with-pf">${pfIcon(p.id, { size: "lg" })}<span>${esc(p.name)}<small>实时快讯</small></span></span></td>
+          <td class="main"><span class="with-pf">${pfIcon(p.id, { size: "lg" })}<span>${esc(p.name)}<small>${esc(p.desc ?? "实时快讯")}</small></span></span></td>
           <td><button class="switch" role="switch" data-platform="${p.id}" aria-checked="${p.enabled}" ${s?.manageable ? "" : "disabled"} aria-label="${esc(p.name)}平台开关"></button></td>
           <td class="num"><span class="sample">—</span></td><td class="num"><span class="sample">常驻</span></td>
           <td>${p.stats24 ? hourBand(p.stats24, p.name) : '<span class="sample">读不到统计</span>'}</td>
@@ -132,8 +126,8 @@ export function overview(view, rerender) {
         <td class="main"><span class="with-pf">${pfIcon(p.id, { size: "lg" })}<span>${esc(p.name)}<small>${esc(p.kind)}</small></span></span></td>
         <td><button class="switch" role="switch" data-platform="${p.id}" aria-checked="${p.enabled}" ${p.settingsError ? "disabled" : ""} aria-label="${esc(p.name)}平台开关"></button></td>
         <td class="num">${p.sources}</td><td class="num">${p.manualOnly ? '<span class="sample">仅手动</span>' : `${p.scheduled}${p.schedule?.unified && p.scheduled ? `<small class="dim">${esc(intervalText(p.schedule.unified))}</small>` : ""}`}</td>
-        <td>${band(p.band, p.name)}</td><td>${tag}<small class="dim">${esc(note)}</small></td>
-        <td>${collectButton(p, d)}</td></tr>`;
+        <td>${band(p.band, p.name)}</td><td data-batch-status="${p.id}">${batchStatus(p.id, { tag, note: `<small class="dim">${esc(note)}</small>` })}</td>
+        <td data-batch-btn="${p.id}">${batchButton(p)}</td></tr>`;
     }).join("");
 
     view.innerHTML = `
@@ -141,22 +135,22 @@ export function overview(view, rerender) {
         <div class="head"><div>
           <h1 class="lead-line">${lead}。</h1>
           <p class="sub">数据截至 ${when(new Date(d.loadedAt).toISOString())}，来自数据中台。<button class="btn small ghost" data-act="reload">${icon("retry")}刷新</button></p></div></div>
-        <div class="ov-wide"><div class="ov-issues"><div class="section-head"><h2>需要处理</h2><span class="note">未解决的失败，同平台同原因合并</span>
-          <div class="tools"><a class="btn small ghost" href="#/sources?filter=issue">在来源管理里查看 ${icon("right")}</a></div></div>
-        <div class="issues">${issueList}</div></div>
+        <div class="ov-wide"><div class="ov-issues" data-issues>${issuesBlock(d, marks)}</div>
         <div class="section ov-platforms"><div class="section-head"><h2>平台</h2><span class="note">平台开关按组织设置，关闭后到期任务不再派发</span>
-          <div class="tools"><button class="btn small" data-collect-all ${d.summaries.some((p) => !p.planned && !p.flash && p.enabled && collectTargets(d.sources, p.id).targets.length) ? "" : "disabled"}>${icon("play")}全部平台一键采集</button></div></div>
+          <div class="tools"><button class="btn small" data-collect-all ${allButtonAttrs()}>${allButtonFace()}</button></div></div>
           <div class="table-wrap"><table class="grid compact t-platforms">
             <thead><tr><th>平台</th><th>开关</th><th class="num">来源</th><th class="num">定时采集</th><th>过去 24 小时${bandAxis(d.summaries.find((p) => p.band)?.band.startHour ?? 0)}</th><th>状态</th><th><span class="sr-only">一键采集</span></th></tr></thead>
             <tbody>${rows}</tbody></table></div>
           <div style="margin-top:10px">${bandLegend}</div>
           ${flashSection(d)}
-          <div class="workers" data-workers><div class="section-head"><h2>本机采集程序</h2><span class="note">中台只负责排队，这台电脑上的采集程序领取任务后才真正去采；一键采集会自动启动</span></div>
+          <div class="workers" data-batch-worker-box><div class="section-head"><h2>一键采集程序</h2><span class="note">平台表里的「一键采集」由它执行，四个平台共用一个；在 Data_Platform 启动，这里只显示在不在</span></div>
+            <div class="worker-list">${batchWorkerRow()}</div></div>
+          <div class="workers" data-workers><div class="section-head"><h2>定时采集程序</h2><span class="note">负责到点的定时采集和来源管理里的「立即采集」，按平台在这里启动；没启动时任务只会排队</span></div>
             <div class="worker-list">${loading(2)}</div></div></div></div>
       </section>
       <aside class="inspector" aria-label="详情">${issueInspector(d)}</aside>`;
 
-    view.querySelectorAll("[data-issue]").forEach((b) => (b.onclick = () => { ui.issue = b.dataset.issue; rerender(); }));
+    bindIssues(view, d, rerender);
     bindRows(view);
     view.querySelectorAll("[data-platform]").forEach((sw) => (sw.onclick = (e) => {
       e.stopPropagation();
@@ -170,9 +164,7 @@ export function overview(view, rerender) {
       });
     }));
     view.querySelector('[data-act="retry-group"]')?.addEventListener("click", () => retryGroup(d, rerender));
-    view.querySelectorAll("[data-collect]").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); collectAll(view, d, [b.dataset.collect], rerender); }));
-    view.querySelector("[data-collect-all]")?.addEventListener("click", () =>
-      collectAll(view, d, d.summaries.filter((p) => !p.planned && !p.flash && p.enabled).map((p) => p.id), rerender));
+    bindBatches(view);
     fillQuality(view);
     watchWorkers(view, d);
   });
@@ -185,10 +177,12 @@ function watchWorkers(view, d) {
   clearTimeout(workerTimer);
   const box = view.querySelector("[data-workers] .worker-list");
   if (!box) return;
+  let n = 0;
   const tick = async () => {
     if (!box.isConnected) return;
+    if (n++ % 3 === 2) refreshBatchWorker();
     try { renderWorkers(box, d, await api.workers()); }
-    catch (error) { box.innerHTML = `<p class="hint">${error.status === 404 ? "运营台服务是旧版本：重启 scripts/serve-pc.mjs 后可以在这里管理采集程序。" : "读不到采集程序状态。"}</p>`; }
+    catch (error) { box.innerHTML = `<p class="hint">${error.status === 404 ? "运营台服务是旧版本：重启 scripts/serve-pc.mjs 后可以在这里管理定时采集程序。" : "读不到定时采集程序的状态。"}</p>`; }
     if (box.isConnected) workerTimer = setTimeout(tick, 5000);
   };
   tick();
@@ -221,64 +215,537 @@ function renderWorkers(box, d, data) {
 async function workerAction(box, d, pid, action) {
   const p = d.summaries.find((x) => x.id === pid);
   const ok = await confirmAction(action === "start"
-    ? { title: `启动${nameSp(p.name)}采集程序`, confirm: "启动",
+    ? { title: `启动${nameSp(p.name)}定时采集程序`, confirm: "启动",
         body: `<p>启动后它会一直运行，自动领取${nameSp(p.name)}的排队任务和到期的定时任务，一次一个。</p>${pid === "wechat" ? "<p class=\"hint\">需要电脑微信：没打开会自动打开，登录请在手机上确认。原版采集器会把微信切到前台、用鼠标逐个点开公众号，采集期间鼠标会被占用。</p>" : ""}<p class="hint">关掉运营台服务时，它启动的采集程序会一起停止。</p>` }
-    : { title: `停止${nameSp(p.name)}采集程序`, confirm: "停止", cancel: "继续运行", danger: true,
+    : { title: `停止${nameSp(p.name)}定时采集程序`, confirm: "停止", cancel: "继续运行", danger: true,
         body: "<p>正在采的这一个会被中断，中台约 15 分钟后把它标为租约过期并自动重试。排队中的任务留在队列里，下次启动继续。</p>" });
   if (!ok) return;
   try {
     const w = await api.worker(pid, action);
-    toast(esc(action === "stop" ? `${nameSp(p.name)}采集程序已停止` : `${nameSp(p.name)}采集程序${w.status === "external" ? "已在其他终端运行" : "已启动"}${w.weixin === "started" ? "，已打开电脑微信" : w.weixin === "missing" ? "，但没找到电脑微信" : ""}`));
+    toast(esc(action === "stop" ? `${nameSp(p.name)}定时采集程序已停止` : `${nameSp(p.name)}定时采集程序${w.status === "external" ? "已在其他终端运行" : "已启动"}${w.weixin === "started" ? "，已打开电脑微信" : w.weixin === "missing" ? "，但没找到电脑微信" : ""}`));
   } catch (error) { toast(esc(`操作没有成功：${errorText(error)}`), { tone: "bad" }); }
   try { renderWorkers(box, d, await api.workers()); } catch { /* 下一轮刷新 */ }
 }
 
-// ── 一键采集 ──
-function collectButton(p, d) {
-  const { targets } = collectTargets(d.sources, p.id);
-  const why = !p.enabled ? "平台开关关着，任务不会被领取" : !targets.length ? "没有可以提交的来源" : "";
-  return `<button class="btn small ghost" data-collect="${p.id}" ${why ? `disabled title="${why}"` : ""} aria-label="${esc(p.name)}一键采集">${icon("play")}一键采集</button>`;
+// ── 一键采集：全关注采集批次（Data_Platform/docs/008「全关注采集批次」）──
+// 每个平台行只有右侧一个「一键采集」按钮，确认后发起本平台的一批：POST /v1/collectors/{platform}/batches。
+// 表头的「全部平台一键采集」按平台逐个调用同一个接口，开关关着、没有关注或已有一批在进行的平台跳过，原因写在确认框和这一行的状态里。
+// 进度和结果显示在这一行的「状态」列；失败原因在右侧详情栏查看。进度以中台为准：打开总览时读每个平台最近一批
+// （刷新后据此恢复），进行中的每 4 秒查一次 GET /v1/collection-batches/{id}。
+const BATCH_POLL = 4000;
+const batches = {
+  gen: 0, view: null, d: null, rerender: null, allRunning: false,
+  latest: new Map(), // 平台 → 最近一批（batchView）
+  base: new Map(), // 平台 → 没有批次可显示时，状态列原本的标签和说明
+  notes: new Map(), // 平台 → 这次会话里的说明：跳过原因、发起失败
+  inspect: null, // 右侧详情栏正在看哪个平台的批次
+  submitting: new Set(), loading: new Set(), details: new Map(), timers: new Map(), pollErrors: new Map(), painted: new Map(),
+  loadErrors: new Map(), // 平台 → 读最近一批时的错误
+  workerSeen: new Map(), // 平台 → { online, at }：一键采集程序在不在（来自批次数据的 worker_online 或发起被拒）
+  watching: new Set(), // 在这个页面里看到过进行中的批次 ID：结束时提示一次结果
+};
+const SPIN = '<i class="batch-spin" aria-hidden="true"></i>';
+const BATCH_TAG = { ok: "ok", busy: "warn", warn: "warn", bad: "bad", off: "off" };
+const articleRows = () => (batches.d?.summaries ?? []).filter((p) => BATCH_PLATFORMS.includes(p.id));
+const detailKey = (b) => `${b.id}:${b.failed}:${b.retrying}:${b.skipped}`;
+
+async function loadOverview() {
+  const [d, latest] = await Promise.all([loadOps(),
+    Promise.all(BATCH_PLATFORMS.map((pf) => api.latestBatch(pf).then(batchView, (error) => ({ error }))))]);
+  return { ...d, batches: new Map(BATCH_PLATFORMS.map((pf, i) => [pf, latest[i]])) };
 }
 
-async function collectAll(view, d, platformIds, rerender) {
-  const plans = platformIds.map((id) => ({ p: d.summaries.find((x) => x.id === id), ...collectTargets(d.sources, id) })).filter((x) => x.targets.length);
-  if (!plans.length) return;
-  const total = plans.reduce((n, x) => n + x.targets.length, 0);
-  const line = ({ p, targets, busy }) => {
-    const est = queueEstimate(d.jobs, p.id, targets.length);
-    return `<li><b>${esc(p.name)}</b>${targets.length} 个来源${est ? `，按最近平均约 ${esc(duration(est.totalMs))}跑完` : ""}${busy.length ? `；${busy.length} 个已在排队或采集中，跳过` : ""}${p.manualOnly ? "；每个来源只取最新一条作品，失败不自动重试" : ""}${p.id === "x" ? "；X 每个来源只取最新一帖" : ""}</li>`;
-  };
-  const ok = await confirmAction({
-    title: plans.length > 1 ? `全部平台一键采集，共 ${total} 个来源` : `${nameSp(plans[0].p.name)}一键采集`,
-    confirm: `提交 ${total} 个任务`,
-    body: `<p>给每个关注中的来源各提交一次立即采集。提交后自动启动本机的采集程序，马上开始逐个采集：同一平台一次跑一个${plans.length > 1 ? "，不同平台同时进行" : ""}。</p>
-      <ul class="dlg-list">${plans.map(line).join("")}</ul>
-      ${plans.some((x) => x.p.id === "wechat") ? `<p class="hint"><b>公众号要用电脑微信。</b>没打开会自动打开，需要登录时请在手机上确认。${plans.find((x) => x.p.id === "wechat").p.collectorType === "weixinmp_v2" ? "新版采集器在后台读取，不操作鼠标。" : "原版采集器会把微信切到前台，用鼠标逐个点开公众号，每个号约半分钟。采集期间鼠标会被占用，跑完前请别操作电脑。"}</p>` : ""}
-      <p class="hint">进度看总览下方的「本机采集程序」或「任务记录」。定时设置不受影响。</p>`,
-  });
-  if (!ok) return;
-  const buttons = [...view.querySelectorAll("[data-collect], [data-collect-all]")];
-  buttons.forEach((b) => (b.disabled = true));
-  let done = 0, skipped = 0;
-  const errors = [];
-  for (const { p, targets } of plans) {
-    const btn = view.querySelector(`[data-collect="${p.id}"]`);
-    for (const [i, s] of targets.entries()) {
-      if (btn) btn.textContent = `提交中 ${i + 1}/${targets.length}`;
-      try { await api.collectNow(s.id); done += 1; }
-      catch (error) { if (error?.status === 409) skipped += 1; else errors.push(`${s.name}：${errorText(error)}`); }
-    }
+function initBatches(view, d, rerender) {
+  batches.gen += 1;
+  for (const t of batches.timers.values()) clearTimeout(t);
+  batches.timers.clear();
+  batches.painted.clear();
+  Object.assign(batches, { view, d, rerender });
+  for (const pf of BATCH_PLATFORMS) {
+    const b = d.batches?.get(pf);
+    if (b?.error) { batches.loadErrors.set(pf, b.error); continue; } // 读不到时保留这次会话里已知的状态
+    batches.loadErrors.delete(pf);
+    if (b) batches.latest.set(pf, b); else batches.latest.delete(pf);
+    if (b) seeWorker(pf, b.workerOnline);
   }
-  const started = [];
-  for (const { p } of plans) {
+  for (const [pf, b] of batches.latest) if (b.active) { batches.watching.add(b.id); poll(pf, b.id); }
+}
+
+function batchButton(p) {
+  const b = batches.latest.get(p.id);
+  if (batches.submitting.has(p.id)) return `<button class="btn small ghost" data-collect="${p.id}" disabled aria-busy="true">${SPIN}提交中…</button>`;
+  if (b?.active) return `<button class="btn small ghost" data-collect="${p.id}" disabled aria-busy="true" aria-label="${esc(p.name)}一键采集进行中">${SPIN}采集中</button>`;
+  const { skip } = batchPlan(p, batches.d.sources, b);
+  const busy = batches.allRunning;
+  return `<button class="btn small ghost" data-collect="${p.id}" ${skip || busy ? "disabled" : ""} ${skip ? `title="${esc(skip)}"` : ""} aria-label="${esc(p.name)}一键采集${skip ? `：${esc(skip)}` : ""}">${icon("play")}一键采集</button>`;
+}
+
+function allPlans() {
+  return articleRows().map((p) => ({ p, plan: batchPlan(p, batches.d.sources, batches.latest.get(p.id)) }));
+}
+function allButtonAttrs() {
+  const plans = allPlans();
+  const ready = plans.filter((x) => !x.plan.skip);
+  const skipped = plans.filter((x) => x.plan.skip).map((x) => `${x.p.name}：${x.plan.skip}`).join("；");
+  const title = !ready.length ? `没有可以发起的平台。${skipped}` : skipped ? `会跳过 ${skipped}` : "";
+  return `${!ready.length || batches.allRunning || batches.submitting.size ? "disabled" : ""} ${title ? `title="${esc(title)}"` : ""}`;
+}
+const allButtonFace = () => (batches.allRunning ? `${SPIN}正在逐个发起…` : `${icon("play")}全部平台一键采集`);
+function paintAllButton() {
+  const btn = batches.view?.querySelector("[data-collect-all]");
+  if (!btn) return;
+  const holder = document.createElement("div");
+  holder.innerHTML = `<button ${allButtonAttrs()}></button>`;
+  const fresh = holder.firstChild;
+  btn.disabled = fresh.disabled;
+  if (fresh.title) btn.title = fresh.title; else btn.removeAttribute("title");
+  btn.innerHTML = allButtonFace();
+}
+
+// ── 一键采集程序：总览下方一行，显示它在不在（中台只在批次数据里给出）──
+function seeWorker(pid, online) {
+  batches.workerSeen.set(pid, { online, at: Date.now() });
+  paintBatchWorker();
+}
+function batchWorkerRow() {
+  const names = Object.fromEntries(articleRows().map((p) => [p.id, p.name]));
+  const w = batchWorkerState(batches.workerSeen, names);
+  const tone = TONE_CLASS[w.tone === "ok" ? "ok" : w.tone === "bad" ? "bad" : "off"];
+  const icons = BATCH_PLATFORMS.map((pf) => `<span class="${w.offline.includes(pf) || w.unknown.includes(pf) ? "dim-pf" : ""}">${pfIcon(pf, { size: "xs" })}</span>`).join("");
+  const how = w.tone === "ok" ? "" : "在 Data_Platform 目录启动 scripts.run_collection_batches 后，这里会自动变成运行中";
+  return `<div class="worker-row batch-worker" data-batch-worker="${w.tone}">
+    <span class="with-pf batch-worker-pfs" aria-label="公众号、小红书、抖音、X">${icons}</span>
+    <span class="worker-state"><span class="state ${tone}">${esc(w.text)}</span><small>${esc(w.note)}</small></span>
+    <span class="worker-log" title="${esc(how)}">${esc(how)}</span><span></span></div>`;
+}
+function paintBatchWorker() {
+  const box = batches.view?.querySelector("[data-batch-worker-box] .worker-list");
+  if (box) box.innerHTML = batchWorkerRow();
+}
+// 每 15 秒读一次各平台最近一批（api.latestBatch 有 3 秒缓存），只更新在不在，不动状态列。
+async function refreshBatchWorker() {
+  const gen = batches.gen;
+  invalidate("batches:");
+  await Promise.all(BATCH_PLATFORMS.map(async (pf) => {
     try {
-      const w = await api.worker(p.id, "start");
-      started.push(`${nameSp(p.name)}采集程序${w.status === "external" ? "已在其他终端运行" : "已启动"}${w.weixin === "started" ? "，已打开电脑微信" : w.weixin === "missing" ? "，但没找到电脑微信" : ""}`);
-    } catch (error) { errors.push(`${p.name}采集程序没启动：${errorText(error)}`); }
+      const b = batchView(await api.latestBatch(pf));
+      if (gen === batches.gen && b) batches.workerSeen.set(pf, { online: b.workerOnline, at: Date.now() });
+    } catch { /* 读不到时保留上次看到的 */ }
+  }));
+  if (gen === batches.gen) paintBatchWorker();
+}
+
+function batchHint(b) {
+  if (b.status === "paused") return "平台开关关着，这一批暂停，打开开关后自动继续";
+  if (b.status === "worker_offline") return "一键采集程序离线，恢复后自动继续";
+  if (b.retrying && b.nextReadyAt) return `下次重试 ${clock(time(b.nextReadyAt))}`;
+  return "";
+}
+
+// 状态列：进行中显示进度条数；结束 24 小时内显示结果；没有批次时保持原来的标签和说明。
+function batchStatus(pid, base) {
+  if (base) batches.base.set(pid, base);
+  const { tag, note: baseNote } = batches.base.get(pid) ?? { tag: "", note: "" };
+  const b = batches.latest.get(pid);
+  const shown = b && showBatch(b);
+  const note = batches.notes.get(pid);
+  const loadError = batches.loadErrors.get(pid);
+  const detailable = shown && (b.failed || b.retrying || b.skipped);
+  const link = detailable ? `<button class="link-btn" data-batch-open="${pid}" aria-expanded="${batches.inspect === pid}">${b.failed ? `失败原因` : b.retrying ? "重试中的账号" : "跳过的账号"} ›</button>` : "";
+  // 按「·」分段，每段内不折行，窄屏时只在段与段之间换行。
+  const small = (parts, cls = "dim") => `<small class="${cls} batch-line">${[...parts.filter(Boolean).map((x) => `<span class="seg">${esc(x)}</span>`), ...(link ? [`<span class="seg">${link}</span>`] : [])].join(" · ")}</small>`;
+  const resultTag = shown ? `<span class="tag ${BATCH_TAG[b.tone] ?? ""}">${b.active ? `${SPIN}采集中 ${b.done}/${b.total}` : esc(b.text)}</span>` : "";
+  if (shown && b.active) {
+    const pollError = batches.pollErrors.get(pid);
+    return resultTag + small([...batchCounts(b), batchHint(b), pollError ? "进度暂时读不到，稍后自动再试" : ""], b.tone === "bad" ? "bad" : "dim");
   }
-  const tail = [started.join("；"), skipped ? `${skipped} 个已有任务在跑，没重复提交` : "", errors.length ? `${errors.length} 个没有成功。${errors[0]}` : ""].filter(Boolean).join("；");
-  toast(esc(`已提交 ${done} 个采集任务${tail ? `；${tail}` : ""}`), { tone: errors.length ? "bad" : "" });
-  rerender();
+  if (note) return (resultTag || tag) + `<small class="batch-line ${note.tone || "dim"}">${esc(note.text)}</small>`;
+  if (shown) {
+    const what = b.status === "succeeded" ? [`新内容 ${b.stored}，无变化 ${b.unchanged}`] : !b.total ? ["没有关注账号"] : [`成功 ${b.succeeded}`, `失败 ${b.failed}`, b.skipped ? `跳过 ${b.skipped}` : ""];
+    return resultTag + small([`一键采集 ${when(b.createdAt)}`, ...what]);
+  }
+  if (loadError) return tag + `<small class="dim batch-line">读不到最近的一键采集记录：${esc(batchErrorText(loadError) ?? errorText(loadError))}</small>`;
+  return tag + baseNote;
+}
+
+// 右侧详情栏：这一批的计数、失败的账号和原因、跳过的账号。
+function batchInspector(pid) {
+  const p = platformOf(pid);
+  const b = batches.latest.get(pid);
+  if (!b) return `<div data-batch-inspector="${pid}"><div class="insp-head"><h3>${esc(p.name)} · 一键采集</h3><p class="sub">没有找到这一批</p></div></div>`;
+  const det = batches.details.get(pid);
+  const nameOf = (sid) => batches.d?.byId.get(sid)?.name ?? "未命名来源";
+  let list = '<p class="hint">正在从中台读取明细…</p>';
+  if (det?.state === "error") list = `<p class="hint">读不到明细：${esc(errorText(det.error))} <button class="btn small ghost" data-batch-reload="${pid}">重新读取</button></p>`;
+  else if (det?.state === "ok") {
+    const fail = det.rows.map((r) => {
+      const facts = [r.stage ? `${stageText(r.stage)}阶段` : "",
+        r.status === "failed" ? `已尝试 ${r.attempts} 次` : `等待重试${r.nextRetryAt ? ` ${clock(time(r.nextRetryAt))}` : ""}`,
+        r.retryable === true ? "临时故障" : r.retryable === false ? "条件不变时再采也会失败" : ""].filter(Boolean).join(" · ");
+      return `<li><b title="${esc(r.name)}">${esc(r.name)}</b><span class="${r.status === "failed" ? "bad" : "warn"}">${esc(r.reason ? reasonText(r.reason) : "原因没有记录")}</span><small>${esc(facts)}${r.reason ? ` · <code>${esc(r.reason)}</code>` : ""}</small></li>`;
+    }).join("");
+    const skip = det.skipped.map((s) => `<li><b title="${esc(nameOf(s.sourceId))}">${esc(nameOf(s.sourceId))}</b><span>${esc(skipText(s.reason))}</span></li>`).join("");
+    list = `${fail ? `<div><div class="label"><span>${b.active ? "失败和重试中的账号" : "失败的账号"} ${det.rows.length} 个</span><span>原因</span></div><ul class="batch-list">${fail}</ul></div>` : ""}
+      ${skip ? `<div><div class="label"><span>跳过的账号 ${det.skipped.length} 个</span><span>原因</span></div><ul class="batch-list">${skip}</ul></div>` : ""}
+      ${!fail && !skip ? '<p class="hint">没有失败或跳过的账号。</p>' : ""}
+      ${det.more ? '<p class="hint">只列出前 200 条，完整记录看「任务记录」。</p>' : ""}`;
+  }
+  const tone = b.tone === "ok" ? "ok" : b.tone === "bad" ? "" : "warn";
+  const hint = batchHint(b);
+  return `<div data-batch-inspector="${pid}" class="batch-inspector">
+    <div class="insp-head"><h3>${esc(p.name)} · 一键采集</h3><p class="sub">${esc([`${when(b.createdAt)} 发起`, b.elapsedMs != null ? `${b.active ? "已用" : "用时"} ${duration(b.elapsedMs)}` : "", b.collectorType ? COLLECTOR[b.collectorType] ?? "" : ""].filter(Boolean).join(" · "))}</p></div>
+    <div class="callout ${tone}"><b>${esc(b.text)}</b>${esc(batchResult(b))}${hint ? `。${esc(hint)}` : ""}</div>
+    <dl class="facts"><dt>账号</dt><dd>${b.total} 个</dd>${b.active ? `<dt>排队</dt><dd>${b.queued}</dd><dt>运行</dt><dd>${b.running}</dd>${b.retrying ? `<dt>等待重试</dt><dd>${b.retrying}</dd>` : ""}` : ""}
+      <dt>成功</dt><dd>${b.succeeded}${b.succeeded ? `（新内容 ${b.stored}，无变化 ${b.unchanged}）` : ""}</dd><dt>失败</dt><dd>${b.failed}</dd>${b.skipped ? `<dt>跳过</dt><dd>${b.skipped}</dd>` : ""}</dl>
+    ${list}
+    <p class="hint">失败原因多半要先在中台或本机处理（例如平台登录会话），之后再点这一行的「一键采集」，会对全部关注账号重新采一次。</p></div>`;
+}
+
+async function loadDetail(pid) {
+  const b = batches.latest.get(pid);
+  if (!b) return;
+  const key = detailKey(b);
+  const cur = batches.details.get(pid);
+  if ((cur?.key === key && cur.state !== "error") || batches.loading.has(pid)) return;
+  batches.loading.add(pid);
+  if (!cur || cur.state === "error" || cur.key.split(":")[0] !== b.id) batches.details.set(pid, { key, state: "loading" });
+  paintBatch(pid, true);
+  try {
+    const [jobs, failures, full] = await Promise.all([
+      b.failed ? api.batchJobs(b.id, { status: "failed" }) : { items: [] },
+      b.failed || b.retrying ? api.batchFailures(b.id) : [],
+      b.skipped && !b.skippedSources ? api.batch(b.id) : null,
+    ]);
+    const list = Array.isArray(failures) ? failures : [];
+    batches.details.set(pid, { key, state: "ok", rows: batchFailuresOf(jobs.items ?? [], list),
+      skipped: (full ? batchView(full)?.skippedSources : b.skippedSources) ?? [], more: Boolean(jobs.next_cursor) || list.length >= 200 });
+  } catch (error) {
+    batches.details.set(pid, { key, state: "error", error });
+  } finally {
+    batches.loading.delete(pid);
+  }
+  paintBatch(pid, true);
+}
+
+// 右侧详情栏是否还在显示这个平台的批次（点了「需要处理」的卡片后会被换掉）。
+function inspecting(pid) {
+  if (batches.inspect !== pid) return null;
+  const insp = batches.view?.querySelector(".inspector");
+  if (insp?.querySelector(`[data-batch-inspector="${pid}"]`)) return insp;
+  batches.inspect = null;
+  return null;
+}
+
+function openInspector(pid) {
+  const insp = batches.view?.querySelector(".inspector");
+  if (!insp) return;
+  batches.inspect = pid;
+  ui.issue = null;
+  batches.view.querySelectorAll("[data-issue]").forEach((x) => x.setAttribute("aria-selected", "false"));
+  insp.innerHTML = batchInspector(pid);
+  BATCH_PLATFORMS.forEach((pf) => paintBatch(pf));
+  loadDetail(pid);
+}
+
+// 只重画这一行的按钮、状态和右侧详情；内容没变时不动 DOM，保住焦点和滚动。
+function paintBatch(pid, force = false) {
+  const { view, d } = batches;
+  const btnCell = view?.querySelector(`[data-batch-btn="${pid}"]`);
+  const statusCell = view?.querySelector(`[data-batch-status="${pid}"]`);
+  if (!btnCell || !statusCell) return;
+  const p = d.summaries.find((x) => x.id === pid);
+  const insp = inspecting(pid);
+  const button = batchButton(p);
+  const status = batchStatus(pid);
+  const side = insp ? batchInspector(pid) : "";
+  const sig = button + status + side;
+  if (!force && batches.painted.get(pid) === sig) return;
+  batches.painted.set(pid, sig);
+  const active = document.activeElement;
+  const keep = active && [btnCell, statusCell, insp].some((n) => n?.contains(active))
+    ? ["data-collect", "data-batch-open", "data-batch-reload"].find((a) => active.hasAttribute(a)) : null;
+  btnCell.innerHTML = button;
+  statusCell.innerHTML = status;
+  if (insp) {
+    const scroll = insp.scrollTop;
+    insp.innerHTML = side;
+    insp.scrollTop = scroll;
+  }
+  if (keep) {
+    const next = view.querySelector(`[${keep}="${pid}"]`);
+    if (next && !next.disabled) next.focus();
+  }
+  const b = batches.latest.get(pid);
+  if (insp && b && batches.details.get(pid)?.key !== detailKey(b)) loadDetail(pid);
+  paintAllButton();
+}
+const paintAll = () => BATCH_PLATFORMS.forEach((pf) => paintBatch(pf));
+
+function poll(pid, id, delay = BATCH_POLL) {
+  clearTimeout(batches.timers.get(pid));
+  const gen = batches.gen;
+  batches.timers.set(pid, setTimeout(async () => {
+    if (gen !== batches.gen || !batches.view?.querySelector(`[data-batch-status="${pid}"]`)) return;
+    let next = BATCH_POLL;
+    try {
+      const b = batchView(await api.batch(id));
+      if (gen !== batches.gen || !b) return;
+      batches.pollErrors.delete(pid);
+      batches.latest.set(pid, b);
+      seeWorker(pid, b.workerOnline);
+      paintBatch(pid);
+      if (!b.active) return finished(pid, b);
+    } catch (error) {
+      if (gen !== batches.gen) return;
+      if (error.status === 404) { batches.latest.delete(pid); paintBatch(pid); return; }
+      batches.pollErrors.set(pid, error);
+      paintBatch(pid);
+      next = Math.min(delay * 2, 30000);
+    }
+    poll(pid, id, next);
+  }, delay));
+}
+
+function finished(pid, b) {
+  if (!batches.watching.delete(b.id)) return;
+  toast(esc(`${nameSp(platformOf(pid).name)}一键采集结束：${batchResult(b)}`), { tone: b.failed ? "bad" : "" });
+  invalidate("jobs:", "failures:", "sources", "monitoring", "sjobs:", "batches:");
+  // 没有别的批次在跑时整页重读一次，让平台状态、采集带和「需要处理」跟上中台。
+  if (![...batches.latest.values()].some((x) => x.active) && !batches.submitting.size && !batches.allRunning) batches.rerender?.();
+}
+
+function adopt(pid, b) {
+  if (!b) return;
+  batches.latest.set(pid, b);
+  seeWorker(pid, b.workerOnline);
+  batches.details.delete(pid);
+  batches.pollErrors.delete(pid);
+  if (b.active) { batches.watching.add(b.id); poll(pid, b.id); }
+}
+
+// 发起一个平台的一批。每次调用生成新的 operation_id，网络重发由 api.startBatch 沿用同一个值。
+async function submitBatch(p) {
+  const pid = p.id;
+  batches.submitting.add(pid);
+  batches.notes.delete(pid);
+  paintBatch(pid);
+  try {
+    const b = batchView(await api.startBatch(pid, uuid()));
+    adopt(pid, b);
+    return { ok: true, b };
+  } catch (error) {
+    if (error.code === "batch_in_progress" && error.batchId) {
+      try { const b = batchView(await api.batch(error.batchId)); adopt(pid, b); return { ok: true, b, existing: true }; } catch { /* 下面按失败处理 */ }
+    }
+    if (error.code === "collection_worker_offline") seeWorker(pid, false);
+    const text = batchErrorText(error) ?? errorText(error);
+    batches.notes.set(pid, { tone: "bad", text: `发起没有成功：${text}` });
+    return { ok: false, error, text };
+  } finally {
+    batches.submitting.delete(pid);
+    paintBatch(pid, true);
+  }
+}
+
+function batchBody(plans) {
+  const ready = plans.filter((x) => !x.plan.skip);
+  const extras = ({ p, plan }) => [plan.inactive ? `其中 ${plan.inactive} 个已暂停或归档，中台会跳过` : "", plan.busy ? `${plan.busy} 个最近一次任务还没结束，中台会跳过` : "",
+    p.id === "douyin" ? "抖音每个账号只尝试一次" : "", p.id === "wechat" && COLLECTOR[p.collectorType] ? `用平台设置的${COLLECTOR[p.collectorType]}` : ""].filter(Boolean);
+  const line = (x) => x.plan.skip
+    ? `<li class="skip"><b>${esc(x.p.name)}</b>跳过：${esc(x.plan.skip)}</li>`
+    : `<li><b>${esc(x.p.name)}</b>${x.plan.followed} 个关注账号${extras(x).map((e) => `；${esc(e)}`).join("")}</li>`;
+  const single = plans.length === 1 ? plans[0] : null;
+  const wechat = ready.find((x) => x.p.id === "wechat");
+  return `<p>${single ? `将对${nameSp(single.p.name)}的 <b>${single.plan.followed} 个关注账号</b>发起一次增量采集` : `按平台逐个发起，每个平台一批，共 <b>${ready.reduce((n, x) => n + x.plan.followed, 0)} 个关注账号</b>`}，每个账号只取最新一条。</p>
+    ${single && !extras(single).length ? "" : `<ul class="dlg-list">${single ? extras(single).map((e) => `<li>${esc(e)}</li>`).join("") : plans.map(line).join("")}</ul>`}
+    ${wechat ? `<p class="hint"><b>公众号需要电脑微信已登录。</b>${wechat.p.collectorType === "weixinmp_v2" ? "新版采集器在后台只读，不操作微信窗口。" : "原版采集器不占用鼠标，但可能显示微信窗口或抢走焦点。"}</p>` : ""}
+    <p class="hint">由一键采集程序执行：同一平台逐个采，不同平台可以同时进行。不改定时设置，不触发 AI 摘要。进度显示在这一行的状态里，刷新页面后从中台恢复。</p>`;
+}
+
+async function startOne(pid) {
+  const p = batches.d.summaries.find((x) => x.id === pid);
+  const plan = batchPlan(p, batches.d.sources, batches.latest.get(pid));
+  if (plan.skip) return toast(esc(`${nameSp(p.name)}不能一键采集：${plan.skip}`), { tone: "bad" });
+  if (!(await confirmAction({ title: `${nameSp(p.name)}一键采集`, confirm: "开始采集", body: batchBody([{ p, plan }]) }))) return;
+  const r = await submitBatch(p);
+  if (!r.ok) return toast(esc(`${nameSp(p.name)}一键采集没有发起：${r.text}`), { tone: "bad" });
+  toast(esc(r.existing ? `${nameSp(p.name)}已有一批正在进行，显示它的进度` : r.b.active ? `已发起${nameSp(p.name)}一键采集：${r.b.total} 个账号进入名单${r.b.skipped ? `，${r.b.skipped} 个跳过` : ""}` : `${nameSp(p.name)}一键采集：${batchResult(r.b)}`));
+}
+
+async function startAll() {
+  const plans = allPlans();
+  const ready = plans.filter((x) => !x.plan.skip);
+  if (!ready.length) return;
+  const total = ready.reduce((n, x) => n + x.plan.followed, 0);
+  if (!(await confirmAction({ title: `全部平台一键采集，共 ${total} 个关注账号`, confirm: `发起 ${ready.length} 个平台`, body: batchBody(plans) }))) return;
+  batches.allRunning = true;
+  for (const { p, plan } of plans) if (plan.skip) batches.notes.set(p.id, { tone: "", text: `全部平台一键采集时跳过：${plan.skip}` });
+  paintAll();
+  const started = [], failed = [];
+  try {
+    for (const { p } of ready) {
+      const r = await submitBatch(p);
+      if (r.ok) started.push(`${p.name} ${r.b.total} 个`);
+      else failed.push(`${p.name}（${r.text}）`);
+    }
+  } finally {
+    batches.allRunning = false;
+    paintAll();
+  }
+  const skipped = plans.filter((x) => x.plan.skip).map((x) => `${x.p.name}（${x.plan.skip}）`);
+  toast(esc([started.length ? `已发起 ${started.length} 个平台：${started.join("、")}` : "没有发起任何平台", skipped.length ? `跳过 ${skipped.join("、")}` : "", failed.length ? `没有成功 ${failed.join("、")}` : ""].filter(Boolean).join("；")),
+    { tone: failed.length ? "bad" : "" });
+}
+
+// 平台表和右侧详情栏里的按钮都走事件委托：重画后不用重新绑定。
+function bindBatches(view) {
+  const onClick = (e) => {
+    const t = e.target.closest("button");
+    if (!t || t.disabled) return;
+    const pid = t.dataset.collect ?? t.dataset.batchOpen ?? t.dataset.batchReload;
+    if (!pid || !BATCH_PLATFORMS.includes(pid)) return;
+    e.stopPropagation();
+    if (t.dataset.collect) startOne(pid);
+    else if (t.dataset.batchReload) { batches.details.delete(pid); loadDetail(pid); }
+    else openInspector(pid);
+  };
+  view.querySelector(".t-platforms")?.addEventListener("click", onClick);
+  view.querySelector(".inspector")?.addEventListener("click", onClick);
+  view.querySelector("[data-collect-all]")?.addEventListener("click", (e) => { if (!e.currentTarget.disabled) startAll(); });
+  // 整页重绘后，之前在看的批次明细继续显示，并按中台最新计数重新读取。
+  if (batches.inspect && batches.latest.has(batches.inspect)) openInspector(batches.inspect);
+  else batches.inspect = null;
+}
+
+// ── 需要处理：卡片、已读与找回 ──
+// 已读只存在这台电脑的浏览器里（localStorage），不调用中台任何写接口。规则见 model.mjs 的 readMarkFor。
+const READ_STORE = "lk.pc.issues.read";
+function readMarks(d) {
+  let stored = {};
+  try {
+    const raw = JSON.parse(localStorage.getItem(READ_STORE) || "{}");
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) stored = raw;
+  } catch { /* 读不到就当没有已读 */ }
+  // 清掉已失效（出现了更新的失败）或卡片已不在的记录，失效的卡片因此重新出现。
+  const marks = pruneReadMarks(stored, d.issues);
+  if (JSON.stringify(marks) !== JSON.stringify(stored)) saveReadMarks(marks);
+  return marks;
+}
+function saveReadMarks(marks) {
+  try { localStorage.setItem(READ_STORE, JSON.stringify(marks)); } catch { /* 浏览器禁用存储时只在本次页面里生效 */ }
+}
+
+// 选中的卡片被藏起来后，改选第一张还在展示的卡片。
+function pickIssue(d, marks) {
+  const { shown, hidden } = splitIssues(d.issues, marks);
+  const visible = ui.showRead ? [...shown, ...hidden] : shown;
+  if (!visible.some((i) => i.key === ui.issue)) ui.issue = shown[0]?.key ?? null;
+}
+
+const issueTitle = (it) => {
+  const many = it.sources.length > 1;
+  return `${platformOf(it.platform).name}${many ? ` ${it.sources.length} 个来源` : `：${it.sources[0].name}`}${many ? "：" : " · "}${it.text}`;
+};
+
+function issueCard(it, read = false) {
+  const title = issueTitle(it);
+  return `<div class="issue-item${read ? " is-read" : ""}">
+    <button class="issue ${it.retryable ? "warn" : ""}" data-issue="${esc(it.key)}" aria-selected="${ui.issue === it.key}">
+      <span class="glyph">${icon("alert")}</span>
+      <span><b>${esc(title)}</b><p>${esc(stageText(it.stage) || "采集")}阶段失败，${it.retryable ? "属于临时故障，可以重试" : "条件不变时重试也会失败"}。最近一次 ${when(new Date(it.lastAt).toISOString())}。</p></span>
+      <span class="meta">${it.sources.length} 个来源</span></button>
+    <button class="btn small ghost issue-read" ${read ? "data-unread" : "data-read"}="${esc(it.key)}" aria-label="${read ? "恢复展示" : "标为已读"}：${esc(title)}"
+      title="${read ? "恢复到需要处理列表" : "只在这台电脑上隐藏，不影响中台；之后有更新的失败会重新出现"}">${read ? "恢复" : "已读"}</button></div>`;
+}
+
+function issuesBlock(d, marks) {
+  const { shown, hidden } = splitIssues(d.issues, marks);
+  const count = d.issues.length ? ` · ${shown.length} 项` : "";
+  const list = shown.length ? shown.map((it) => issueCard(it)).join("")
+    : hidden.length ? `<div class="callout ok issues-empty"><b>需要处理的失败都已标为已读</b>${hidden.length} 项已读，只在这台电脑上隐藏。同一原因出现更新的失败或来源变多时，会重新列在这里。</div>`
+    : `<div class="callout ai" style="background:var(--ok-soft)"><b style="color:var(--ok)">没有未解决的采集失败</b>出现失败后会按原因合并列在这里。</div>`;
+  const restore = hidden.length ? `<div class="issues-read">
+      <button class="btn small ghost" data-act="toggle-read" aria-expanded="${ui.showRead}" aria-controls="issues-read-list">${ui.showRead ? `收起已读 ${hidden.length} 项` : `显示已读 ${hidden.length} 项`}</button>
+      <button class="btn small ghost" data-act="restore-all">全部恢复</button></div>
+    ${ui.showRead ? `<div class="issues read-list" id="issues-read-list" role="group" aria-label="已读的失败">${hidden.map((it) => issueCard(it, true)).join("")}</div>` : ""}` : "";
+  return `<div class="section-head"><h2>需要处理</h2><span class="note" data-issue-count>未解决的失败，同平台同原因合并${count}</span>
+      <div class="tools"><a class="btn small ghost" href="#/sources?filter=issue">在来源管理里查看 ${icon("right")}</a></div></div>
+    <div class="issues">${list}</div>${restore}`;
+}
+
+// 局部重绘「需要处理」和右侧检查器，不重新请求中台，键盘焦点落到合理的位置。
+function paintIssues(view, d, rerender, focus = []) {
+  const box = view.querySelector("[data-issues]");
+  if (!box) return;
+  const marks = readMarks(d);
+  const before = ui.issue;
+  pickIssue(d, marks);
+  box.innerHTML = issuesBlock(d, marks);
+  const insp = view.querySelector(".inspector");
+  if (insp && before !== ui.issue) {
+    insp.innerHTML = issueInspector(d);
+    insp.querySelector('[data-act="retry-group"]')?.addEventListener("click", () => retryGroup(d, rerender));
+    fillQuality(view);
+  }
+  bindIssues(view, d, rerender);
+  for (const sel of focus) {
+    const node = typeof sel === "function" ? sel(box) : box.querySelector(sel);
+    if (node) { node.focus(); break; }
+  }
+}
+
+function bindIssues(view, d, rerender) {
+  const box = view.querySelector("[data-issues]");
+  if (!box) return;
+  const byKey = (key) => d.issues.find((i) => i.key === key);
+  box.querySelectorAll("[data-issue]").forEach((b) => (b.onclick = () => {
+    const key = b.dataset.issue;
+    if (ui.issue === key) return;
+    const insp = view.querySelector(".inspector");
+    ui.issue = key;
+    box.querySelectorAll("[data-issue]").forEach((x) => x.setAttribute("aria-selected", String(x.dataset.issue === key)));
+    if (insp) {
+      insp.innerHTML = issueInspector(d);
+      insp.querySelector('[data-act="retry-group"]')?.addEventListener("click", () => retryGroup(d, rerender));
+    }
+  }));
+  box.querySelectorAll("[data-read]").forEach((b) => (b.onclick = () => {
+    const it = byKey(b.dataset.read);
+    if (!it) return;
+    const cards = [...box.querySelectorAll(".issues:not(.read-list) [data-read]")].map((x) => x.dataset.read);
+    const next = cards[cards.indexOf(it.key) + 1] ?? cards[cards.indexOf(it.key) - 1];
+    const marks = readMarks(d);
+    marks[issueReadKey(it)] = readMarkOf(it);
+    saveReadMarks(marks);
+    paintIssues(view, d, rerender, [next ? `[data-read="${CSS.escape(next)}"]` : null, '[data-act="toggle-read"]'].filter(Boolean));
+    toast(esc(`已标为已读：${issueTitle(it)}。之后有更新的失败会重新出现。`));
+  }));
+  const restore = (items) => {
+    const marks = readMarks(d);
+    for (const it of items) {
+      delete marks[issueReadKey(it)];
+      if (it.sources.length === 1) delete marks[`${it.platform}|${it.reason ?? ""}`];
+    }
+    saveReadMarks(marks);
+  };
+  box.querySelectorAll("[data-unread]").forEach((b) => (b.onclick = () => {
+    const it = byKey(b.dataset.unread);
+    if (!it) return;
+    restore([it]);
+    paintIssues(view, d, rerender, ["[data-unread]", '[data-act="toggle-read"]', `[data-issue="${CSS.escape(it.key)}"]`]);
+    toast(esc(`已恢复：${issueTitle(it)}`));
+  }));
+  box.querySelector('[data-act="toggle-read"]')?.addEventListener("click", () => {
+    ui.showRead = !ui.showRead;
+    paintIssues(view, d, rerender, ['[data-act="toggle-read"]']);
+  });
+  box.querySelector('[data-act="restore-all"]')?.addEventListener("click", () => {
+    const { hidden } = splitIssues(d.issues, readMarks(d));
+    restore(hidden);
+    ui.showRead = false;
+    paintIssues(view, d, rerender, ["[data-issue]"]);
+    toast(esc(`已恢复 ${hidden.length} 项`));
+  });
 }
 
 function issueInspector(d) {
@@ -543,7 +1010,7 @@ function hourBand(stats, name) {
   return `<span class="flash-band" role="img" aria-label="${esc(name)}过去 24 小时共新增 ${stats.added ?? 0} 条">${bars.map((b) => `<i style="--h:${Math.round((b.added / peak) * 100)}" class="${b.added ? "" : "zero"}" data-tip="${esc(clock(b.at))} 起 1 小时新增 ${b.added} 条"></i>`).join("")}</span>`;
 }
 
-// 两路快讯的运行指标：今日新增、重点与占比、最近接收、运行状态、入库耗时、失败及异常。
+// 三路快讯的运行指标：今日新增、重点与占比、最近接收、运行状态、入库耗时、失败及异常。方程式新闻上游不提供重点，显示「不提供」而不是 0。
 function flashSection(d) {
   const rows = d.summaries.filter((p) => p.flash).map((p) => {
     const s = d.settings.get(p.id);
@@ -553,7 +1020,7 @@ function flashSection(d) {
       <td class="main"><span class="with-pf">${pfIcon(p.id)}<span>${esc(p.name)}</span></span></td>
       <td><span class="tag ${TAG_TONE[p.flashStatus.tone]}">${esc(p.flashStatus.text)}</span></td>
       <td class="num">${n(t?.today)}</td>
-      <td class="num">${n(t?.important)}<small class="dim">${percent(t?.important_ratio)}</small></td>
+      <td class="num">${p.rest ? '<span class="sample">不提供</span>' : `${n(t?.important)}<small class="dim">${percent(t?.important_ratio)}</small>`}</td>
       <td>${s?.received_at ? when(s.received_at) : "—"}</td>
       <td class="num">${ms(t?.p95_ms)}<small class="dim">P50 ${ms(t?.p50_ms)}</small></td>
       <td class="num">${t ? `${n(t.failures)}<small class="dim">未结 ${n(t.unresolved)}</small>` : "—"}</td></tr>`;
@@ -647,7 +1114,7 @@ async function fillSource(view, d, rerender) {
     body: `<p>重新关注后，这个来源回到关注列表${schedule.enabled && !manualOnly ? `，按原来的${esc(intervalText(interval))}继续定时采集` : "，需要时手动采集或设置定时"}。</p>`,
     run: () => api.follow(s.id, true), done: () => `已重新关注「${s.name}」`, after: rerender }));
   box.querySelector('[data-act="collect"]')?.addEventListener("click", () => act({ title: `立即采集「${s.name}」`, confirm: "开始采集",
-    body: `<p>会马上派发一次${esc(nameSp(p.name))}采集任务，由本机采集程序领取执行。${s.platform === "x" ? "X 每个来源只取最新一帖。" : ""}</p><p class="hint">同一来源已有排队或运行中的任务时，中台会拒绝重复提交。</p>`,
+    body: `<p>会马上派发一次${esc(nameSp(p.name))}采集任务，由这台电脑上的定时采集程序领取执行。${s.platform === "x" ? "X 每个来源只取最新一帖。" : ""}</p><p class="hint">同一来源已有排队或运行中的任务时，中台会拒绝重复提交。</p>`,
     run: () => api.collectNow(s.id), done: () => "已提交采集任务，可在任务记录里看进度", after: rerender }));
   box.querySelector('[data-act="retry"]')?.addEventListener("click", () => act({ title: `重试「${s.name}」的失败任务`, confirm: "重试",
     body: `<p>重投最近一次失败的任务，保留原有尝试记录。${err && !err.retryable ? "<b>这类失败中台判定为不会自动恢复</b>，原因没处理时重试多半还会失败。" : ""}</p>`,
@@ -828,7 +1295,7 @@ export function statsPage(view, rerender) {
           <div class="stat-col"><div class="panel"><h2>内容可读性</h2><p class="note">按当前版本统计</p>
             <div class="legend" style="margin-bottom:10px">${READABILITY.map(([, l], i) => `<span class="k"><span class="sw s${i + 1}"></span>${l}</span>`).join("")}</div>${stack}</div>
             <div class="panel"><h2>采集成功率</h2><p class="note">近 ${n} 天已结束的任务里成功的比例${jobs.complete ? "" : "（任务太多，只统计了最近一部分）"}</p>${rate}</div></div>
-          <div class="panel" style="grid-column:1 / -1"><h2>阅读与社区</h2><p class="note">划线、见解、转发和评论的统计</p>
+          <div class="panel" style="grid-column:1 / -1"><h2>阅读与社区</h2><p class="note">划线、笔记、转发和评论的统计</p>
             <div class="empty"><b>待开放</b>划线和广场需要知识社区后端，按 021 方案接入后这里才有数据。</div></div>
         </div></section>`;
       view.querySelectorAll("[data-range]").forEach((b) => (b.onclick = () => { ui.statsRange = Number(b.dataset.range); rerender(); }));

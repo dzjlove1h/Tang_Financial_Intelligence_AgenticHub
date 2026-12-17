@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#fbf9f5">
+  <title>领宽科技 · 信息广场（设计预览 · 示例数据）</title>
+  <link rel="icon" href="marks/tang-sail.svg">
+  <link rel="stylesheet" href="base.css">
+  <link rel="stylesheet" href="design.css">
+  <script>
+    // 设计预览不读写任何本地存储；主题只来自地址参数，避免首屏闪烁。
+    document.documentElement.dataset.theme = new URLSearchParams(location.search).get("theme") === "dark" ? "dark" : "light";
+    // 嵌在评审台里时隐藏桌面滚动条，接近手机上的观感；单独打开时保持浏览器默认。
+    if (window.top !== window) document.documentElement.style.scrollbarWidth = "none";
+  </script>
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <div class="app" id="app">
+    <nav class="dock" id="dock" aria-label="主导航">
+      <button type="button" data-go="feed">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16M4 12h16M4 18.5h10"/></svg>
+        <span>信息广场</span>
+      </button>
+      <button type="button" data-go="flash">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 3 5.5 13.5h6L10.5 21l8-10.5h-6z"/></svg>
+        <span>财经电报</span>
+      </button>
+      <button type="button" data-go="plaza">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V9l8-5 8 5v11M9 20v-6h6v6"/></svg>
+        <span>企业广场</span>
+      </button>
+      <button type="button" data-go="me">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20a7.5 7.5 0 0 1 15 0"/></svg>
+        <span>我的</span>
+      </button>
+    </nav>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

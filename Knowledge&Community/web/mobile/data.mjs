@@ -11,12 +11,19 @@ const shanghai = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai", y
 
 // 展示时间沿用发布时间的精度：只精确到日、月或年的，不显示时分。
 function timeOf(raw) {
-  const time = [raw.display_time, raw.published_at, raw.collected_at].map(text).find((value) => Number.isFinite(Date.parse(value))) || "";
-  const fromPublished = time && Date.parse(time) === Date.parse(text(raw.published_at));
+  const time = [raw.published_at, raw.display_time, raw.collected_at].map(text).find((value) => Number.isFinite(Date.parse(value))) || "";
+  // 旧列表可能只返回 display_time。明确缺失发布时间或只知道采集时间时，不推算发布时长。
+  const fromPublished = time && (Date.parse(time) === Date.parse(text(raw.published_at))
+    || (raw.published_at === undefined && Date.parse(time) !== Date.parse(text(raw.collected_at))));
   const precision = fromPublished && ["year", "month", "day"].includes(raw.published_precision) ? raw.published_precision : null;
-  const legacyDay = raw.platform === "wechat" && raw.published_precision == null && time.endsWith("T16:00:00Z");
+  const legacyDay = fromPublished && raw.platform === "wechat" && raw.published_precision == null
+    && new Date(time).toISOString().endsWith("T16:00:00.000Z");
   const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(time) || Boolean(precision) || legacyDay;
-  return { displayTime: dateOnly && time.includes("T") ? shanghai.format(new Date(time)) : time, dateOnly, precision: precision || (dateOnly ? "day" : null) };
+  return {
+    displayTime: dateOnly && time.includes("T") ? shanghai.format(new Date(time)) : time,
+    publishedAt: fromPublished && !dateOnly ? time : "",
+    dateOnly, precision: precision || (dateOnly ? "day" : null),
+  };
 }
 
 // 信息流和详情共用的封面与媒体统计。旧部署没有这些字段时为 null，界面不展示。
@@ -64,6 +71,8 @@ export async function listContents({ platform, cursor, signal }) {
 function fromV2(raw) {
   const owner = { id: raw.id, version: raw.version };
   const layout = LAYOUTS.has(raw.layout_source) ? raw.layout_source : "original";
+  const preview = raw.platform === "wechat" && Number.isSafeInteger(raw.source_preview?.visible_chars)
+    && raw.source_preview.visible_chars >= 0 ? raw.source_preview : null;
   let blocks = (Array.isArray(raw.content_blocks) ? raw.content_blocks : []).map((block) => blockOf(block, owner)).filter(Boolean);
   // 只有确实没有可用块时才退到 body_text。
   const fallback = !readable(blocks) && Boolean(text(raw.body_text).trim());
@@ -72,6 +81,11 @@ function fromV2(raw) {
     via: "v2", id: raw.id, version: raw.version, platform: text(raw.platform), title: text(raw.title),
     author: text(raw.author_name), sourceUrl: originalUrl(raw.source_url) || "", bodyText: text(raw.body_text),
     layout: fallback ? "text" : layout, ...timeOf(raw), ...factsOf(raw), blocks,
+    ...(preview ? {
+      previewChars: preview.visible_chars, continued: count(preview.retained_chars) > 0,
+      reconstructedSlots: layout === "reconstructed" && !fallback ? count(preview.reconstructed_slots) : 0,
+      unplacedSlots: count(preview.unplaced_slots),
+    } : {}),
   };
 }
 

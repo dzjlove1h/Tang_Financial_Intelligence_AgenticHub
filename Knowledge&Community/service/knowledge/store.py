@@ -76,7 +76,7 @@ def check(row: dict, tag: str | None) -> None:
 
 def clean(row: dict) -> dict:
     """Return only client-facing resource fields."""
-    return {k: v for k, v in row.items() if k not in {"org_id", "user_id", "segments"}}
+    return {k: v for k, v in row.items() if k not in {"org_id", "user_id", "segments", "public_id"}}
 
 
 def reserve(

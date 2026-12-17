@@ -1,4 +1,4 @@
-// 尚未开放的入口：我的划线、广场（依赖知识社区后端），以及 Tang-Bot 对话外壳（智能体平台单独开发）。
+// 尚未开放的入口：观点池、广场（依赖知识社区后端），以及 Tang-Bot 对话外壳（智能体平台单独开发）。
 import { esc, icon, pfIcon } from "./ui.mjs";
 import { BOT_CONTEXT } from "./reading.mjs";
 
@@ -7,8 +7,8 @@ const plan = "按 Data_Platform/docs/021-统一登录与知识社区方案.md �
 export function highlightsPage(view) {
   view.className = "view";
   view.innerHTML = `<section class="pane"><div class="hl-page">
-    <div class="head"><div><h1>我的划线</h1><p class="sub">只有你自己能看到的划线和见解。</p></div></div>
-    <div class="empty"><b>待开放</b>划线要存在知识社区后端，手机和 PC 用同一个登录身份才能互相看到。${esc(plan)}<br>
+    <div class="head"><div><h1>观点池</h1><p class="sub">所有成员的划线和笔记，汇总在一处。</p></div></div>
+    <div class="empty"><b>待开放</b>观点池读取知识社区后端里全部成员的划线和笔记，运营台只在内网使用，不另设查看权限。${esc(plan)}<br>
       开放后：文章改版时按原文和前后文找新位置，找不到的单独列出，不会悄悄丢掉。</div>
     <p style="margin-top:16px"><a class="btn" href="#/reading">${icon("read")}先去阅读</a></p></div></section>`;
 }
@@ -45,7 +45,7 @@ export function botPage(view, rerender) {
     <aside class="bot-side">
       <div class="callout ai"><b>Tang-Bot 单独开发</b>Tang-Bot 是一个或一组 Agent，由智能体平台开发。这里提供入口和对话外壳：把文章交给它，看它查了哪些数据、引用了哪里。</div>
       <div><h3>它将能用的数据</h3><dl class="facts tools-list"><dt>搜索文章</dt><dd><code>search_contents</code></dd><dt>读取全文与段落</dt><dd><code>get_content</code></dd>
-        <dt>生成摘要</dt><dd><code>generate_content_summary</code></dd><dt>采集任务与失败</dt><dd>待开放</dd><dt>我的划线、广场</dt><dd>待社区后端</dd></dl>
+        <dt>生成摘要</dt><dd><code>generate_content_summary</code></dd><dt>采集任务与失败</dt><dd>待开放</dd><dt>观点池、广场</dt><dd>待社区后端</dd></dl>
         <p class="hint">全部按你的成员身份和来源授权读取，Tang-Bot 看不到你无权看的内容。</p></div>
     </aside></div>`;
   const box = view.querySelector("#ask");

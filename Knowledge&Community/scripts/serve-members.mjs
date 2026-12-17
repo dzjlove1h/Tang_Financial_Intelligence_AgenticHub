@@ -6,9 +6,11 @@ import { readFile } from "node:fs/promises";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createBridges } from "./mobile-bridges.mjs";
+import { createLiveBridge, liveConfig, markLive } from "./live-summary-bridge.mjs";
 
-const port = Number(process.env.MEMBER_PORT || 4180);
+if (process.channel) process.once("disconnect", () => process.exit(0));
 const local = process.env.MEMBER_LOCAL === "1";
+const port = Number(process.env.MEMBER_PORT || (local && process.env.READER_SUMMARY === "live" ? 4187 : 4180));
 const origin = local ? "http://localhost:" + port : process.env.DP_PUBLIC_ORIGIN;
 const upstream = new URL(process.env.MEMBER_UPSTREAM || "http://127.0.0.1:18761");
 const knowledge = new URL(process.env.KNOWLEDGE_UPSTREAM || "http://127.0.0.1:18765");
@@ -25,6 +27,7 @@ const root = new URL("../web/mobile/", import.meta.url);
 const manual = local && fusionAllowed(process.env.READER_FUSION === "manual",upstream);
 const fusion = local && fusionAllowed(process.env.READER_FUSION === "simulation", upstream);
 const desktop = process.env.MEMBER_READER === "pc";
+const realtime = desktop ? null : createLiveBridge(liveConfig(), "member");
 if (desktop && !manual) throw new Error("成员电脑阅读需要本机手动模式。");
 const pc = new URL("../web/pc/", import.meta.url);
 const routes = [
@@ -43,6 +46,12 @@ const routes = [
   ["GET", /^\/v1\/contents(?:\/[a-f\d-]{36}(?:\/versions\/[1-9]\d*(?:\/processing|\/speech\/(?:[a-f\d-]{36}|jobs\/[a-f\d-]{36}(?:\/stream)?))?)?)?$/],
   ["GET", /^\/v1\/speech\/(?:models\/qwen3-tts|prompts\/media-summary\/(?:Vivian|Serena|Uncle_Fu|Dylan))$/],
   ["POST", /^\/v1\/contents\/[a-f\d-]{36}\/versions\/[1-9]\d*\/speech$/],
+  // 我的关注：查找、核对、订阅和本人来源的手动采集。暂停、恢复沿用上面的来源动作；企业来源的写操作由中台限定管理员。
+  ["GET", /^\/v2\/(?:account-capabilities|follows(?:\/[a-f\d-]{36}\/(?:status|contents))?)$/],
+  ["POST", /^\/v2\/(?:accounts\/(?:search|resolve)|account-candidates\/[a-f\d-]{36}\/validate|follows(?:\/[a-f\d-]{36}\/(?:subscribe|unsubscribe|works))?)$/],
+  ["GET", /^\/v1\/sources\/[a-f\d-]{36}\/(?:collection-schedule|collection-jobs(?:\/[a-f\d-]{36})?)$/],
+  ["PUT", /^\/v1\/sources\/[a-f\d-]{36}\/collection-schedule$/],
+  ["POST", /^\/v1\/sources\/[a-f\d-]{36}\/collection-jobs(?:\/[a-f\d-]{36}\/retry)?$/],
 ];
 
 const privateRoutes = [
@@ -58,7 +67,7 @@ const privateRoutes = [
   ["POST", /^\/v1\/community\/(?:reports(?:\/[a-f\d-]{36}\/resolve)?|notifications\/read-through|search)$/],
   ["PUT", /^\/v1\/community\/notifications\/[1-9]\d{0,18}\/read$/],
   ...["PUT","DELETE"].map(method=>[method,/^\/v1\/community\/(?:(?:posts|comments)\/[a-f\d-]{36}\/(?:like|save)|articles\/[a-f\d-]{36}\/like)$/]),
-  ["GET", /^\/v1\/community\/(?:articles\/[a-f\d-]{36}\/(?:permissions|comments|related-posts)|posts(?:\/[a-f\d-]{36}(?:\/(?:comments|image))?)?|comments(?:\/[a-f\d-]{36}(?:\/replies)?)?)$/],
+  ["GET", /^\/v1\/community\/(?:articles\/[a-f\d-]{36}\/(?:permissions|comments|related-posts|notes)|posts(?:\/[a-f\d-]{36}(?:\/(?:comments|image))?)?|comments(?:\/[a-f\d-]{36}(?:\/replies)?)?)$/],
   ["POST", /^\/v1\/community\/(?:publication-previews|posts|(?:articles|posts)\/[a-f\d-]{36}\/comments|comments\/[a-f\d-]{36}\/replies|(?:posts|comments)\/[a-f\d-]{36}\/(?:withdraw|hide))$/],
   ["DELETE", /^\/v1\/community\/(?:posts|comments)\/[a-f\d-]{36}(?:\/citation)?$/],
   ["GET", /^\/v1\/knowledge\/(?:articles\/[a-f\d-]{36}\/state|folders|bookmarks|notes(?:\/[a-f\d-]{36})?|highlights(?:\/[a-f\d-]{36}(?:\/anchors)?)?)$/],
@@ -67,6 +76,7 @@ const privateRoutes = [
   ["PATCH", /^\/v1\/knowledge\/(?:highlights|notes|folders)\/[a-f\d-]{36}$/],
   ["DELETE", /^\/v1\/knowledge\/(?:highlights|notes|folders|bookmarks)\/[a-f\d-]{36}$/],
   ["PUT", /^\/v1\/knowledge\/bookmarks\/[a-f\d-]{36}$/],
+  ["PUT", /^\/v1\/knowledge\/notes\/[a-f\d-]{36}\/visibility$/],
 ];
 
 function reject(res, status, code) {
@@ -114,6 +124,7 @@ async function bridge(req, res, path, headers) {
     if (!response.ok || !(await response.json()).enabled) return reject(res,403,"speech_unavailable");
   }
   monitor(res,headers);
+  if (path === "/bridge/summary/live" && realtime) return realtime(req,res,origin,headers);
   const handle = createBridges({readProcessing, fusion, ttsOrigin:"http://127.0.0.1:8008"});
   handle(req,res,path,true);
 }
@@ -192,7 +203,7 @@ async function handle(req,res) {
   }
   if (privateRoutes.some(([verb,pattern]) => verb === req.method && pattern.test(path))) return proxy(req,res,url,headers,knowledge);
   if (routes.some(([verb,pattern]) => verb === req.method && pattern.test(path))) return proxy(req,res,url,headers);
-  if (["/bridge/summary/stream","/bridge/tts/stream"].includes(path)) return bridge(req,res,path,headers);
+  if ((realtime && path==="/bridge/summary/live") || ["/bridge/summary/stream","/bridge/tts/stream"].includes(path)) return bridge(req,res,path,headers);
   if (req.method !== "GET") return reject(res,405,"method_not_allowed");
   if (path === "/" && !await session(headers)) {
     res.writeHead(302,{Location:"/ui/account.html?reader=1"});
@@ -207,8 +218,9 @@ async function handle(req,res) {
   if (!asset) return reject(res,404,"not_found");
   let content = await readFile(asset,"utf8");
   if (path === "/" && !desktop) content = content.replace('src="/mobile/app.mjs"', 'src="/mobile/member-session.mjs"')
-    .replaceAll("企业广场","观点广场").replace('class="demo-tag">演示数据','class="demo-tag">企业内部');
+    .replace('class="demo-tag">演示数据','class="demo-tag">企业内部');
   if (path === "/" && (fusion || manual)) content = markAnalysis(content,manual);
+  if (path === "/" && realtime) content = markLive(content);
   const types = {html:"text/html",mjs:"text/javascript",css:"text/css",svg:"image/svg+xml"};
   res.writeHead(200,{"Content-Type":types[asset.pathname.split(".").pop()]+"; charset=utf-8"});
   res.end(content);

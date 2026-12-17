@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from . import object_store
 from .ai_gateway import charge_member
-from .ai_providers import DEFAULT_MODEL, Alias, Route, request_json, routes
+from .ai_providers import DEFAULT_MODEL, GLM_ALIAS, Alias, Route, request_json, routes
 from .analysis_config import AnalysisSettings
 from .analysis_manifest import Manifest
 from .auth import Actor, CurrentActor
@@ -45,11 +45,14 @@ class ImageRef(BaseModel):
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
-class VideoRef(BaseModel):
+class VideoSource(BaseModel):
     model_config = ConfigDict(extra="forbid")
     type: Literal["video"]
     object_id: UUID
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class VideoRef(VideoSource):
     start_ms: int = Field(ge=0, strict=True)
     end_ms: int = Field(gt=0, strict=True)
 
@@ -114,7 +117,7 @@ def require_manual(video: bool = False) -> None:
         raise HTTPException(403, "manual_cloud_disabled")
 
 
-def get_asset(db, manifest: Manifest, ref: ImageRef | VideoRef) -> Asset:
+def get_asset(db, manifest: Manifest, ref: ImageRef | VideoSource) -> Asset:
     """Require a ready, eligible occurrence in this exact snapshot, including its hash."""
     eligible = manifest.images if ref.type == "image" else manifest.videos
     if eligible.get(ref.sha256) != str(ref.object_id):
@@ -149,8 +152,17 @@ def read_image(asset: Asset) -> bytes:
 
 def silent_clip(asset: Asset, ref: VideoRef) -> bytes:
     """Return just the authorized visual window. No microphone, tags or subtitle tracks."""
+    return clip_bytes(asset, ref)[1]
+
+
+def clip_bytes(asset: Asset, ref: VideoRef, *, fit_first: bool = False) -> tuple[VideoRef, bytes]:
+    """Cut one verified silent window. Only a first-window sample may shrink to the file length."""
+    if asset.sha != ref.sha256:
+        raise ValueError("invalid_clip_source")
     with archived_video(asset.key, asset.sha, asset.mime) as path:
         info = probe(path, asset.mime)
+        if fit_first and ref.start_ms == 0 and 0 < info["duration_ms"] < ref.end_ms:
+            ref = ref.model_copy(update={"end_ms": int(info["duration_ms"])})
         if ref.end_ms > info["duration_ms"]:
             raise ValueError("clip_outside_video")
         target = path.with_name("clip.mp4")
@@ -203,7 +215,7 @@ def silent_clip(asset: Asset, ref: VideoRef) -> bytes:
             or abs(out["duration_ms"] - (ref.end_ms - ref.start_ms)) > 250
         ):
             raise ValueError("invalid_clip")
-        return target.read_bytes()
+        return ref, target.read_bytes()
 
 
 def part(raw: bytes, kind: str) -> dict:
@@ -229,6 +241,24 @@ def invoke(
 ) -> Answer:
     """Send one bounded operation, require a complete result and usage. No implicit retry."""
     require_manual(kind == "video")
+    return _invoke(alias, kind, prompt, limit, parts, structured)
+
+
+def reader_visual(prompt: str, parts: tuple[dict, ...]) -> Answer:
+    """Send one server-verified video after reader confirmation. Never expose general media queries to the reader."""
+    if (
+        os.getenv("DP_LIVE_SUMMARY") != "manual"
+        or os.getenv("DP_LIVE_VIDEO") != "true"
+        or len(parts) != 1
+        or not parts[0].get("video_url", {}).get("url", "").startswith("data:video/mp4;base64,")
+    ):
+        raise HTTPException(403, "video_export_denied")
+    return _invoke(GLM_ALIAS, "video", prompt, 4096, parts, True)
+
+
+def _invoke(
+    alias: str, kind: str, prompt: str, limit: int, parts: tuple[dict, ...], structured: bool
+) -> Answer:
     route = resolve(alias, kind, limit)
     if (kind == "text") != (not parts) or any(p["type"] != f"{kind}_url" for p in parts):
         raise ValueError("unexpected_parts")

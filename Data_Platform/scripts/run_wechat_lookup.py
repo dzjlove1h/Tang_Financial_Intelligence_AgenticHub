@@ -9,12 +9,13 @@ import subprocess
 import sys
 import time
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 if __package__:
-    from .wechat_locator import ARTICLE_KEY, NATIVE_ID, lead_key
+    from .wechat_locator import ARTICLE_KEY, NATIVE_ID, PROFILE_KEY, lead_key, profile_key
 else:
-    from wechat_locator import ARTICLE_KEY, NATIVE_ID, lead_key
+    from wechat_locator import ARTICLE_KEY, NATIVE_ID, PROFILE_KEY, lead_key, profile_key
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "tools/WeixinMp-Python-Collector-Verify-Windows-x64/WeixinMp-Windows-x64"
@@ -64,17 +65,19 @@ def refreshed(pending: list[dict], reader) -> list[dict]:
 def _read(name, reader):
     try:
         by_id = bool(NATIVE_ID.fullmatch(name))
-        by_article = bool(ARTICLE_KEY.fullmatch(name))
-        matches = reader.read_profiles(
-            {name}, by_user_name=by_id, article_key=lead_key if by_article else None
-        )
+        key = None
+        if ARTICLE_KEY.fullmatch(name):
+            key = lead_key
+        elif PROFILE_KEY.fullmatch(name):
+            key = partial(profile_key, from_lead=True)
+        matches = reader.read_profiles({name}, by_user_name=by_id, article_key=key)
         if name not in matches:
             return {"state": "wechat_not_found"}
         profile = matches[name]
         if not profile:
             return {"state": "wechat_ambiguous"}
         account = profile["AccountInfo"]
-        if not by_article and account["UserName" if by_id else "NickName"] != name:
+        if not key and account["UserName" if by_id else "NickName"] != name:
             return {"state": "wechat_cache_unavailable"}
         stamp = min(int(profile["TimeNow"]), int(profile["updateTime"]) // 1000)
         if max(int(profile["TimeNow"]), int(profile["updateTime"]) // 1000) > time.time() + 5:
@@ -86,11 +89,11 @@ def _read(name, reader):
             if str(exc) != "weixinmp_profile_cache_stale":
                 return {"state": "wechat_cache_unavailable"}
             head = None
-        if by_article and (not head or lead_key(head.url) != name):
+        if key and (not head or key(head.url) != name):
             return {"state": "wechat_cache_unavailable"}
         return dict(
             state="ok",
-            article_key=name if by_article else None,
+            article_key=name if key else None,
             name=account["NickName"],
             uid=account["UserName"],
             observed=stamp,

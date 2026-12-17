@@ -1,5 +1,6 @@
 """Incremental adapter and PostgreSQL/RustFS checks for the Windows exporter."""
 
+import base64
 import json
 import os
 import subprocess
@@ -53,6 +54,59 @@ class AdapterTest(unittest.TestCase):
     os.getenv("WEIXINMP_TEST_DATABASE") == "1", "requires isolated Compose database"
 )
 class PipelineTest(unittest.TestCase):
+    def test_import_keeps_exact_wechat_name_and_never_restores_a_cancellation(self):
+        from app.auth import Actor
+        from app.source_imports import ImportFile, import_file
+        from app.sources import act, list_sources
+        from scripts.persist_weixinmp import describe
+
+        user, org = str(uuid4()), str(uuid4())
+        actor = Actor(org, user, "admin")
+        with database() as cur:
+            cur.execute("INSERT INTO identity.users(id,name) VALUES(%s,'fixture')", (user,))
+            cur.execute("INSERT INTO identity.organizations(id,name) VALUES(%s,%s)", (org, org))
+            cur.execute(
+                "INSERT INTO identity.memberships VALUES(%s,%s,'admin',%s)", (org, user, user)
+            )
+
+        def upload(rows, mode="confirm"):
+            data = json.dumps({"平台": {"微信公众号": {"账号": rows}}}).encode()
+            doc = ImportFile(
+                filename="fixture.json",
+                scope="organization",
+                base64_data=base64.b64encode(data).decode(),
+            )
+            return import_file(mode, doc, actor)["rows"]
+
+        label, exact = "样本 咖啡馆", "样本咖啡館"
+        row = {"公众号名称": label, "采集名称": exact}
+        data = [row, {"公众号名称": exact}, {"公众号名称": "测试", "采集名称": " "}]
+        self.assertEqual(
+            [r["action"] for r in upload(data, "preview")], ["new", "duplicate", "invalid"]
+        )
+        self.assertEqual(list_sources(actor), [])
+        rows = upload(data)
+        self.assertEqual([r["action"] for r in rows], ["imported", "duplicate", "invalid"])
+        sid = rows[0]["source_id"]
+        with database() as cur:
+            for kind in ("body", "raw"):
+                cur.execute(
+                    """INSERT INTO data.retention_policies(source_id,kind,storage_allowed,basis,changed_by)
+                       VALUES(%s,%s,true,'fixture',%s)""",
+                    (sid, kind, user),
+                )
+        self.assertEqual(describe(sid)["account"], exact)
+        act(sid, "unsubscribe", actor)
+        self.assertEqual(upload(data)[0]["action"], "existing")
+        self.assertEqual(upload([row])[0]["action"], "duplicate")
+        self.assertEqual(upload([{"公众号名称": label}])[0]["action"], "duplicate")
+        self.assertEqual(upload([{"公众号名称": exact}])[0]["action"], "duplicate")
+        (source,) = list_sources(actor)
+        self.assertEqual(source["display_name"], label)
+        self.assertFalse(source["subscribed"])
+        with self.assertRaisesRegex(ValueError, "active_followed_wechat_source_required"):
+            describe(sid)
+
     def test_cli_archive_replay_and_existing_media(self):
         source_id, user, org, account = (str(uuid4()) for _ in range(4))
         payload = {**PAYLOAD, "accountId": "gh_" + account}

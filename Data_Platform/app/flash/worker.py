@@ -1,4 +1,4 @@
-"""Run one supervised, headless timeline per platform. No FastAPI lifecycle hooks."""
+"""Run one supervised timeline per platform. No FastAPI lifecycle hooks."""
 
 import argparse
 import json
@@ -13,11 +13,12 @@ from threading import Event
 from uuid import UUID, uuid4
 
 import psycopg2
-from psycopg2.extras import RealDictCursor
+from psycopg2.extras import Json, RealDictCursor
 
 from .adapters import Reader, SourceError
 from .capture import Capture
-from .models import PLATFORMS, FlashPlatform, Options, utc
+from .eqn_feed import EqnFeed
+from .models import PLATFORMS, FlashPlatform, Options, options_for, utc
 from .storage import expire, persist, record_error
 
 LOG = logging.getLogger("flash")
@@ -73,6 +74,12 @@ class Worker:
 
     def _end(self, status="succeeded"):
         if self.reader:
+            if isinstance(self.reader, EqnFeed) and self.reader.job and not self.conn.closed:
+                with self.conn, self.conn.cursor() as db:
+                    db.execute(
+                        "UPDATE data.flash_runs SET status='queued' WHERE id=%s AND status='running'",
+                        (self.reader.job["id"],),
+                    )
             with suppress(Exception):
                 self.reader.close()
             self.reader = None
@@ -113,10 +120,13 @@ class Worker:
             self._heartbeat(db, "connecting")
         self._replay()
         self.checkpoint = self._control()["checkpoint"]
-        self.reader = Capture(
-            self.reader_type(self.platform, self.options), self._spool, lambda: self.options
-        )
-        self.reader.open()
+        if self.platform == "eqn":
+            self.reader = EqnFeed(self.options, self.checkpoint)
+        else:
+            self.reader = Capture(
+                self.reader_type(self.platform, self.options), self._spool, lambda: self.options
+            )
+            self.reader.open()
         with self.conn, self.conn.cursor() as db:
             db.execute(
                 """UPDATE data.flash_sources SET connected_at=clock_timestamp()
@@ -142,6 +152,7 @@ class Worker:
     def _pages(self, batch, run, compensated, window=None, advance=True):
         keys = set()
         stamps = []
+        writes = 0
         size = batch.get(
             "page_size", self.options.page_size if compensated else self.options.batch_size
         )
@@ -160,7 +171,8 @@ class Worker:
             )
             keys.update(result["keys"])
             stamps.extend(result["timestamps"])
-        return keys, stamps
+            writes += result["inserted"] + result["updated"]
+        return keys, stamps, writes
 
     def _replay(self):
         for path in sorted(self.path.glob("*.json")):
@@ -174,15 +186,73 @@ class Worker:
                 continue
             path.unlink()
 
+    def _save_eqn(self, page, entries, job, compensated):
+        batch = dict(entries=entries, received_at=page.received.isoformat(), baseline=compensated)
+        path = self._spool(batch)
+        _, _, written = self._pages(batch, job or self.run_id, compensated, advance=False)
+        path.unlink()
+        return written
+
+    def _drain_eqn(self):
+        result = self.reader.receive(self._save_eqn)
+        if not result:
+            if not self.reader.pending:
+                self.stop.wait(0.08)
+            return
+        key, finished, reason = result
+        slot = self.reader.channels[key]
+        stage = "eqn_" + key
+        with self.conn, self.conn.cursor() as db:
+            db.execute(
+                """UPDATE data.flash_sources SET checkpoint=%s,failures=0,last_error=NULL,
+                   next_retry_at=NULL WHERE org_id=%s AND platform=%s""",
+                (Json(self.reader.state), *self.scope),
+            )
+            if slot.get("failures") and reason:
+                db.execute(
+                    """UPDATE data.flash_failures f SET reason=%s,retries=%s,next_retry_at=%s
+                       FROM data.flash_runs r WHERE f.run_id=r.id AND r.org_id=%s AND r.platform=%s
+                       AND f.stage=%s AND f.status='retrying'""",
+                    (reason, slot["failures"] - 1, slot["next_retry_at"], *self.scope, stage),
+                )
+                if not db.rowcount:
+                    record_error(
+                        db,
+                        self.run_id,
+                        stage,
+                        reason,
+                        retryable=True,
+                        retry_at=datetime.fromisoformat(slot["next_retry_at"]),
+                    )
+            elif not slot.get("failures"):
+                db.execute(
+                    """UPDATE data.flash_failures f SET status='recovered',resolved_at=clock_timestamp(),
+                       next_retry_at=NULL FROM data.flash_runs r WHERE f.run_id=r.id AND r.org_id=%s
+                       AND r.platform=%s AND f.stage IN (%s,'connection','worker','database')
+                       AND f.status IN ('open','retrying')""",
+                    (*self.scope, stage),
+                )
+            self._heartbeat(db, "running")
+        if finished:
+            self._finish_command(finished, reason)
+
     def _drain(self):
+        if self.platform == "eqn":
+            self._drain_eqn()
+            return
+        categories = self.reader.categories
+        if categories and categories.error:
+            with self.conn, self.conn.cursor() as db:
+                record_error(db, self.run_id, "category", categories.error)
+            categories.error = None
         captured = self.reader.receive(0.2)
         if captured:
             batch, path = captured
             queued = (utc().timestamp() * 1000) - batch["seen_ms"]
             recovering = bool(batch["baseline"] and self.checkpoint)
-            keys, stamps = self._pages(batch, self.run_id, recovering)
+            keys, stamps, _ = self._pages(batch, self.run_id, recovering)
             elapsed = (utc().timestamp() * 1000) - batch["seen_ms"]
-            if stamps and not batch["baseline"]:
+            if stamps and not batch["baseline"] and not batch.get("native_only"):
                 # An old row can reappear or be edited. The displayed second is not T0.
                 gap = batch["seen_ms"] - round(min(stamps).timestamp() * 1000)
                 if gap > self.options.delay_alert_ms:
@@ -231,6 +301,8 @@ class Worker:
                     self._heartbeat(db, "running")
 
     def _command(self):
+        if self.platform == "eqn" and self.reader.job:
+            return
         with self.conn, self.conn.cursor() as db:
             db.execute(
                 """UPDATE data.flash_runs SET status='running',started_at=clock_timestamp(),attempts=attempts+1
@@ -242,6 +314,9 @@ class Worker:
             job = db.fetchone()
         if not job:
             return
+        if self.platform == "eqn":
+            self.reader.submit(job)
+            return
         window = None
         if job["trigger"] == "backfill":
             window = (job["start_time"], job["end_time"])
@@ -250,7 +325,7 @@ class Worker:
             batches = self.reader.snapshot()
             for batch in batches:
                 batch["received_at"] = utc().isoformat()
-                keys, stamps = self._pages(batch, job["id"], bool(window), window, advance=False)
+                keys, stamps, _ = self._pages(batch, job["id"], bool(window), window, advance=False)
                 if window:
                     # Success means the visible list spans both edges, never official coverage.
                     if not stamps or min(stamps) > window[0] or max(stamps) < window[1]:
@@ -261,34 +336,37 @@ class Worker:
             reason = classify(exc).reason
             raise
         finally:
-            with self.conn, self.conn.cursor() as db:
-                if reason:
-                    record_error(
-                        db,
-                        job["id"],
-                        "recovery",
-                        reason,
-                        retryable=True,
-                        start=job["start_time"],
-                        end=job["end_time"],
-                        retries=job["attempts"] - 1,
-                    )
-                db.execute(
-                    """UPDATE data.flash_runs SET status=%s,finished_at=clock_timestamp() WHERE id=%s""",
-                    ("failed" if reason else "succeeded", job["id"]),
+            self._finish_command(job, reason)
+
+    def _finish_command(self, job, reason):
+        with self.conn, self.conn.cursor() as db:
+            if reason:
+                record_error(
+                    db,
+                    job["id"],
+                    "recovery",
+                    reason,
+                    retryable=True,
+                    start=job["start_time"],
+                    end=job["end_time"],
+                    retries=job["attempts"] - 1,
                 )
-                db.execute(
-                    """UPDATE data.flash_failures f SET status=%s,resolved_at=clock_timestamp()
+            db.execute(
+                """UPDATE data.flash_runs SET status=%s,finished_at=clock_timestamp() WHERE id=%s""",
+                ("failed" if reason else "succeeded", job["id"]),
+            )
+            db.execute(
+                """UPDATE data.flash_failures f SET status=%s,resolved_at=clock_timestamp()
                        FROM data.flash_runs r WHERE r.id=f.run_id AND r.org_id=%s AND r.platform=%s
                        AND (f.run_id=%s OR (f.id=%s AND f.reason='no_checkpoint_overlap'))
                        AND f.status='retrying'""",
-                    (
-                        "closed" if reason else "recovered",
-                        *self.scope,
-                        job["id"],
-                        job["operation_id"],
-                    ),
-                )
+                (
+                    "closed" if reason else "recovered",
+                    *self.scope,
+                    job["id"],
+                    job["operation_id"],
+                ),
+            )
 
     def _failed(self, error):
         reason = classify(error)
@@ -323,14 +401,22 @@ class Worker:
         row = self._control()
         if not row:
             return
-        new = Options.model_validate(row["options"])
+        new = options_for(self.platform, row["options"])
         if self.reader and (
             self.generation != row["generation"]
             or new.connect_seconds != self.options.connect_seconds
             or new.timeout_seconds != self.options.timeout_seconds
+            or new.poll_seconds != self.options.poll_seconds
+            or self.platform == "jin10"
+            and (
+                new.jin10_categories != self.options.jin10_categories
+                or new.category_interval_seconds != self.options.category_interval_seconds
+            )
         ):
             self._end()
         self.options = new
+        if self.platform == "eqn" and self.reader:
+            self.reader.options = new
         desired = row["desired"] if row["enabled"] and new.collector_enabled else "stopped"
         if desired != "running":
             self._end()

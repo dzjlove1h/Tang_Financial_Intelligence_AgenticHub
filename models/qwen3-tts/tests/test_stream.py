@@ -94,6 +94,36 @@ class StreamingTest(unittest.TestCase):
         service.DATA, service.DB, service.OUTPUT, service.MODEL = self.original_paths
         self.tmp.cleanup()
 
+    def test_live_never_stores_text_chunks_or_audio(self):
+        with requests.post(self.base + "/tts/live", json={"text": "仅在本页朗读。"}, timeout=10, stream=True) as reply:
+            self.assertEqual(reply.status_code, 200)
+            self.assertIn("no-store", reply.headers["Cache-Control"])
+            lines = reply.iter_lines()
+            self.assertEqual(json.loads(next(lines)), {"type": "start", "stream_mode": "live"})
+            first = json.loads(next(lines))
+            self.assertEqual(first["type"], "audio")
+            self.assertNotIn("task_id", first)
+            self.assertTrue(FakeModel.second_started.wait(3))
+            with service.connect() as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM tasks").fetchone()[0], 0)
+            FakeModel.release.set()
+            self.assertEqual([json.loads(line)["type"] for line in lines], ["audio", "completed"])
+        with service.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM tasks").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT count(*) FROM task_chunks").fetchone()[0], 0)
+        self.assertFalse([p for p in service.OUTPUT.rglob("*") if p.is_file()])
+
+    def test_live_rejects_interruption_and_handles_failure_in_memory(self):
+        for payload in [{"text": "无干扰", "interrupt_current": True}, {"text": "文" * 6001}]:
+            self.assertEqual(requests.post(self.base + "/tts/live", json=payload, timeout=5).status_code, 422)
+        FakeModel.fail_second = True
+        FakeModel.release.set()
+        response = requests.post(self.base + "/tts/live", json={"text": "语音失败"}, timeout=10)
+        self.assertEqual(json.loads(response.content.splitlines()[-1]), {"type": "error", "code": "speech_failed"})
+        with service.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM tasks").fetchone()[0], 0)
+        self.assertFalse([p for p in service.OUTPUT.rglob("*") if p.is_file()])
+
     def test_incremental_replay_and_delete(self):
         response = requests.post(self.base + "/tts/stream", json={"text": "第一句。第二句。"}, timeout=5)
         self.assertEqual(response.status_code, 202)

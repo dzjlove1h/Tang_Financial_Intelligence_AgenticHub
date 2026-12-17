@@ -10,7 +10,7 @@ const rail = document.getElementById("rail");
 const view = document.getElementById("view");
 const NAV = [
   { group: "运营", items: [["overview", "采集总览", "overview", true], ["sources", "来源管理", "sources"], ["jobs", "任务记录", "jobs"], ["stats", "内容统计", "stats"]] },
-  { group: "内容", items: [["reading", "阅读", "read"], ["plaza", "广场", "plaza"], ["highlights", "我的划线", "highlight"]] },
+  { group: "内容", items: [["reading", "阅读", "read"], ["plaza", "广场", "plaza"], ["highlights", "观点池", "highlight"]] },
 ];
 let status = null;
 
@@ -26,19 +26,19 @@ function renderRail(page, params) {
     // 快讯平台按实际运行状态点灯：异常红、运行中绿、其余灰。
     const fs = p.flash ? s?.flashStatus : null;
     const dot = p.planned ? "" : !s ? "" : fs ? (fs.tone === "bad" ? "bad" : fs.tone === "ok" ? "" : "off") : s.failing ? "bad" : s.enabled ? "" : "off";
-    const count = p.planned ? '<span class="count quiet">待接入</span>' : fs ? (fs.tone === "ok" ? "" : `<span class="count${fs.tone === "bad" ? "" : " quiet"}">${esc(fs.text)}</span>`)
+    const count = p.planned ? '<span class="count quiet">待接入</span>' : fs ? (fs.tone === "ok" ? "" : `<span class="count${fs.tone === "bad" ? "" : " quiet"}">${esc(fs.short ?? fs.text)}</span>`)
       : s?.failing ? `<span class="count">${s.failing}</span>` : s && !s.enabled ? '<span class="count quiet">已关闭</span>' : "";
     const word = p.planned ? "待接入" : !s ? "" : fs ? fs.text : s.failing ? `${s.failing} 个来源失败` : s.enabled ? "开着" : "平台开关关闭";
     return `<a class="nav${on ? " on" : ""}" href="#/sources?platform=${p.id}" title="${esc(p.name)}${word ? `：${word}` : ""}">${pfIcon(p.id, { dot: p.planned ? "" : dot || "ok" })}<span class="nav-label">${esc(p.name)}</span>${count}</a>`;
   }).join("");
   const dark = document.documentElement.dataset.theme === "dark";
   rail.innerHTML = `
-    <div class="brand"><i class="brand-mark" aria-hidden="true">领宽</i><b>领宽科技</b><span>信息广场 · 运营台</span></div>
+    <div class="brand"><i class="brand-mark" aria-hidden="true"></i><div class="brand-text"><b>领宽科技</b><span>信息广场 · 运营台</span></div></div>
     <div class="rail-scroll">
       ${NAV.map((g) => `<nav class="nav-group" aria-label="${g.group}"><div class="nav-title">${g.group}</div>${g.items.map(link).join("")}</nav>`).join("")}
       <nav class="nav-group" aria-label="平台"><div class="nav-title">平台</div>${platformLinks}</nav>
-      <nav class="nav-group" aria-label="Tang-Bot"><a class="nav bot${page === "bot" ? " on" : ""}" href="#/bot" title="Tang-Bot">${icon("bot")}<span class="nav-label">Tang-Bot</span></a></nav>
     </div>
+    <nav class="nav-group rail-pin" aria-label="Tang-Bot"><a class="nav bot${page === "bot" ? " on" : ""}" href="#/bot" title="Tang-Bot">${icon("bot")}<span class="nav-label">Tang-Bot</span></a></nav>
     <div class="rail-foot"><span class="who" title="未配置成员令牌时，使用中台本机开发模式指定的成员">中台本机开发身份</span>
       <button class="icon-btn" id="theme" aria-label="${dark ? "切换到浅色" : "切换到深色"}" title="${dark ? "浅色" : "深色"}">${icon(dark ? "sun" : "moon")}</button></div>`;
   rail.querySelector("#theme").onclick = () => {
@@ -49,7 +49,7 @@ function renderRail(page, params) {
   };
 }
 
-const TITLES = { overview: "采集总览", sources: "来源管理", jobs: "任务记录", stats: "内容统计", reading: "阅读", plaza: "广场", highlights: "我的划线", bot: "Tang-Bot" };
+const TITLES = { overview: "采集总览", sources: "来源管理", jobs: "任务记录", stats: "内容统计", reading: "阅读", plaza: "广场", highlights: "观点池", bot: "Tang-Bot" };
 function route({ fresh = true } = {}) {
   const [path, query = ""] = (location.hash.slice(2) || "overview").split("?");
   const [page, arg] = path.split("/");

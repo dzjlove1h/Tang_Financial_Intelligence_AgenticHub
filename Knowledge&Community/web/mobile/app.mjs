@@ -7,6 +7,8 @@ import { createPlayer } from "./player.mjs";
 import { createMe } from "./me.mjs";
 import { createPlaza } from "./plaza.mjs";
 import { createSummary } from "./summary.mjs";
+import { liveEnabled } from "./summary-live.mjs";
+import { unifiedReader } from "./reader-route.mjs";
 import { icon } from "./ui.mjs";
 import { createViewer } from "./viewer.mjs";
 
@@ -47,12 +49,12 @@ const viewer = (images, index, options) => imageViewer.open(images, index, optio
 
 // ── 模块 ──
 const feed = createFeed({ channels: $("#channels"), root: $("#feed"), onOpen: (item) => go(`#/a/${item.id}`, item) });
-const flash = createFlash({ tabs: $("#flash-tabs"), root: $("#flash") });
+const flash = createFlash({ tabs: $("#flash-tabs"), cats: $("#flash-cats"), root: $("#flash") });
 const plaza = createPlaza({ tabs: $("#plaza-tabs"), root: $("#plaza"), onOpenStory: (story) => go(`#/demo/${story.id}`, story) });
 const me = createMe($("#me"));
 const summary = createSummary($("#summary-sheet"), {
   // 从摘要卡片进入播放器：收起播放器时回到摘要卡片。
-  onListenSummary: (item) => player.listen(item, "summary", { origin: "summary" }),
+  onListenSummary: (item, previous) => player.listen(item, "summary", { origin: "summary", previous }),
   onReadOriginal: () => window.scrollTo({ top: 0, behavior: "smooth" }),
 });
 const reader = createReader(pages.article, {
@@ -67,7 +69,7 @@ const player = createPlayer({
   dialog: $("#player-sheet"), mini: $("#mini"),
   queue: () => feed.items(),
   onOpenArticle: (item) => { if (reader.current()?.id !== item.id) go(`#/a/${item.id}`, item); },
-  onBackToSummary: (item) => summary.reopen(item),
+  onBackToSummary: (item, previous) => summary.reopen(item, previous),
   onChange: ({ item, phase }) => {
     feed.markPlaying(item?.id, phase !== "playing");
     reader.setListening(Boolean(item && reader.current()?.id === item.id));
@@ -164,7 +166,10 @@ function start(state) {
   }
 }
 
-if (document.documentElement.hasAttribute("data-mobile-live-reload")) {
+const destination = unifiedReader(location.origin, location.hash, liveEnabled());
+if (destination) {
+  location.replace(destination);
+} else if (document.documentElement.hasAttribute("data-mobile-live-reload")) {
   import("./live-reload.mjs").then(({ connectLiveReload }) => start(connectLiveReload(captureState)), () => start());
 } else {
   start();

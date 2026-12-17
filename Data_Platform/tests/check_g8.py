@@ -43,6 +43,23 @@ class Release(TestCase):
         ):
             review_g8.review("3ac75d9a")
 
+    def test_source_page_and_archive_index_must_refer_to_the_same_file(self):
+        from types import SimpleNamespace
+
+        oid = "3623e507" + "a" * 24
+        ref = SimpleNamespace(object_id=oid, sha256="491f734dae27" + "b" * 52)
+        seen = ["one", "two", "three", oid, "other"]
+        self.assertIs(review_g8.verify_original("7b8a193b", [ref], seen), ref)
+        self.assertEqual(review_g8.TARGETS["7b8a193b"][0], 9)
+        with self.assertRaisesRegex(RuntimeError, "image_changed"):
+            review_g8.verify_original("7b8a193b", [ref], list(reversed(seen)))
+        with self.assertRaisesRegex(RuntimeError, "image_changed"):
+            review_g8.verify_original(
+                "7b8a193b", [SimpleNamespace(object_id=oid, sha256="e" * 64)], seen
+            )
+        with self.assertRaisesRegex(RuntimeError, "page_changed"):
+            review_g8.verify_original("7b8a193b", [], seen)
+
     def test_gallery_original_order_and_one_page_only(self):
         row, objs = sample()
         m = build_manifest(row, list(reversed(objs)))
@@ -189,6 +206,19 @@ class Rollback(TestCase):
                 manual_api.estimate(self.cid, 1, manual_plan.Options(), self.actor)
             self.assertEqual(e.exception.status_code, 403)
             store.assert_not_called()
+        self.send.assert_not_called()
+
+    def test_ready_page_references_match_the_objects_selected_for_analysis(self):
+        with database() as db:
+            scope = manual_evidence.capture(db, self.actor, self.cid, 1)
+            info = manual_jobs.status(db, scope)
+            choice = manual_plan.estimate(db, scope, manual_plan.Options(pages=[1]))
+            self.assertEqual(len(choice.images), 1)
+            picture = next(i for i in info["images"] if i["page_no"] == 1)
+            self.assertEqual(picture["object_id"], str(choice.images[0].object_id))
+            self.assertNotIn("sha256", picture)
+            self.assertNotIn("url", picture)
+            self.assertNotIn("object_key", picture)
         self.send.assert_not_called()
 
     def test_standby_cost_visibility_and_no_dispatched_job(self):

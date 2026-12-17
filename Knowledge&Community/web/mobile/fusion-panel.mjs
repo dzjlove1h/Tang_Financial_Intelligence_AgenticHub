@@ -1,5 +1,5 @@
 // Shared mobile drawer and desktop margin. No model transport, markdown or persistent article cache.
-import { mountManual } from "./manual-panel.mjs";
+import { mountManual, pageLabel } from "./manual-panel.mjs";
 import {previewAudio} from "./listen-api.mjs";
 const id = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const sections = {reported_fact:"原文陈述",author_view:"作者观点",key_metric:"核心数据",
@@ -258,7 +258,7 @@ export function mountFusion(root,item,{legacy,article=document}={}) {
     const isText=unit.kind==="paragraph";
     const timed=Number.isSafeInteger(loc.start_ms)&&loc.start_ms>=0&&loc.end_ms>=loc.start_ms;
     const label=isText?"段落 "+String(loc.paragraph_id).replace(/^p/,""):
-      unit.kind==="image"?(item.layout==="grouped"?"图库 ":"图 ")+(loc.page_no||"—"):
+      unit.kind==="image"?(manual?pageLabel(item,loc):(item.layout==="grouped"?"图库 ":"图 ")+(loc.page_no||"—")):
       ({speech:"语音",subtitle:"字幕",screen_text:"画面文字",scene:"画面",burned_caption_candidate:"画面字幕",transcript:"已有转录"}[unit.kind]||"视频")+" "+(timed?clock(loc.start_ms)+" – "+clock(loc.end_ms):"无时间定位");
     part.append(node("strong",label),node("p",unit.text));
     if(unit.quality!=="source")part.append(node("small",["uncertain","conflict"].includes(unit.quality)?"需核对原始材料":"自动识别 · 未人工核实"));

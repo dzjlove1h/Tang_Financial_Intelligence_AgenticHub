@@ -93,15 +93,18 @@ def run(
                 write_json(path, checkpoint)
             if discover_only:
                 result["status"] = "discovered"
-            elif account not in sources:
+            elif len({account, search_name}.intersection(sources)) != 1:
                 result["status"] = "source_unmapped_or_ambiguous"
             else:
-                data = json.dumps(payload, ensure_ascii=False).encode()
+                # Checkpoints keep the list label. Formal sources use the exact search
+                # name, while pre-correction sources may still use the label.
+                configured = search_name if search_name in sources else account
+                data = json.dumps({**payload, "account": configured}, ensure_ascii=False).encode()
                 if len(data) > MAX_BYTES:
                     raise ValueError("collector_output_too_large")
                 article_result = _pipeline(
                     "ingest",
-                    UUID(sources[account]),
+                    UUID(sources[configured]),
                     None,
                     data,
                 )

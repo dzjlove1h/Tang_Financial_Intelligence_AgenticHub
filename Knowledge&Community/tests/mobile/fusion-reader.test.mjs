@@ -21,12 +21,13 @@ const state={target:"summary",version:2,origin:"simulation",capabilities:{genera
  published_at:"2026-12-14T02:00:00Z",model_revision:"simulated-finance-v1",prompt_version:"finance-sourced-v1",upgrade_available:true,coverage_detail:coverage},
  coverage_detail:coverage};
 
-export async function setup(t,pc=false,manual=false) {
+export async function setup(t,pc=false,manual=false,legacyOrder=false) {
   const browser=await chromium.launch({headless:true});
   t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:pc?1366:390,height:844},serviceWorkers:"block"});
   page.setDefaultTimeout(4000);
   const errors=[],calls=[],fixture={state:manual?manualState():structuredClone(state),page,errors,calls};
+  if(legacyOrder)fixture.state.images.find(p=>p.page_no===9).object_id=media;
   page.on("pageerror",err=>errors.push(err.message));
   await page.route("**/*",async route=>{
     const request=route.request(),url=new URL(request.url()),p=url.pathname;
@@ -213,6 +214,36 @@ for (const pc of [false,true]) test("E4 "+(pc?"desktop":"mobile")+" revision pin
   assert.deepEqual(posted.map(r=>r.voice),["Serena","Dylan","Dylan"]);
   assert.deepEqual(posted[0],{voice:"Serena",expected_revision_id:rev,expected_summary_sha256:createHash("sha256").update(text).digest("hex")});
   assert.deepEqual(f.errors,[]);
+});
+
+for(const pc of [false,true])test("G8 "+(pc?"desktop":"mobile")+" identifies legacy pictures by object, never by display position",async t=>{
+  const f=await setup(t,pc,true,true),{page,errors,calls}=f;
+  let sent;
+  f.intercept=async(route,p,req)=>{
+    if(p.endsWith("/evidence")){
+      await route.fulfill({json:{number:1,revision_id:rev,items:[{location:f.state.revision.citations[0].sources[0],excerpt:"核对图页"}]}});
+      return true;
+    }
+    if(p.endsWith("/estimate")){sent=req.postDataJSON();await route.fulfill({json:quote});return true}
+  };
+  const exact=name=>page.getByRole("button",{name,exact:true});
+  await exact("查看出处 1").click();
+  const caption="阅读图 1 / 解析图 9";
+  await page.locator(".fx-source strong").filter({hasText:caption}).waitFor();
+  await exact("返回摘要").click();
+  await exact("补充材料").click();
+  await page.getByLabel(caption,{exact:true}).check();
+  const image=page.locator(".fx-page-preview img");
+  await image.waitFor();
+  assert.equal(await image.getAttribute("src"),path+"/media/"+media+"?variant=thumbnail");
+  assert.ok(!calls.some(c=>c[1]==="POST"));
+  if(!pc)await page.setViewportSize({width:340,height:730});
+  assert.ok(await page.locator(".fx-manual").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await exact("估算费用").click();
+  await page.locator(".fx-page-selection").filter({hasText:caption}).waitFor();
+  assert.deepEqual(sent.pages,[9]);
+  assert.equal(calls.filter(c=>c[1]==="POST").length,1);
+  assert.deepEqual(errors,[]);
 });
 
 // Manual mode exercises the same desktop reader and mobile summary drawer as the existing E tests.

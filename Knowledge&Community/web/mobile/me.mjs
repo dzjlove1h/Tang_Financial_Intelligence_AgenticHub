@@ -21,12 +21,14 @@ export function createMe(root) {
   function render() {
     const theme = root$.dataset.theme === "dark" ? "dark" : "light";
     const size = root$.dataset.readingSize ?? "1";
-    root.replaceChildren(
+    // 各成员模块只在登录站点加载；访客预览时为空，需要先滤掉。
+    root.replaceChildren(...[
       globalThis.tangMember
         ? el("div", "me-card", el("span", "avatar", Array.from(tangMember.nickname)[0]),
           el("div", null, el("b", null, tangMember.nickname), el("small", null, tangMember.role === "admin" ? "企业管理员" : "普通成员")),
           button(null, "成员中心", () => location.assign("/ui/account.html")))
         : el("div", "me-card", el("span", "avatar", "访"), el("div", null, el("b", null, "访客"), el("small", null, "本机开发预览 · 未使用个人账号"))),
+      globalThis.follows?.entry(),
       globalThis.community?.myEntry(),
       globalThis.privateReader?.libraryEntry(),
       el("section", "me-group", el("h3", null, "阅读偏好"),
@@ -40,7 +42,7 @@ export function createMe(root) {
         row("收听记录", el("em", null, "敬请期待")),
         !globalThis.community && row("评论与发表", el("em", null, "敬请期待"))),
       el("p", "me-note", "领宽科技 · 信息广场"),
-    );
+    ].filter(Boolean));
   }
 
   document.addEventListener("theme-applied", () => { if (root.isConnected && !root.closest("[hidden]")) render(); });

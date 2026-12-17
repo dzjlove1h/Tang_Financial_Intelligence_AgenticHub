@@ -57,7 +57,11 @@ def inspect_clip(asset: Asset, ref: VideoRef, dispatch: Dispatch) -> list[dict]:
     """Inspect exactly one clip. Time codes must be relative to it, never to the entire file."""
     if asset.sha != ref.sha256:
         raise ValueError("invalid_clip_source")
-    raw = silent_clip(asset, ref)
+    return inspect_visual(silent_clip(asset, ref), ref, dispatch)
+
+
+def inspect_visual(raw: bytes, ref: VideoRef, dispatch: Dispatch) -> list[dict]:
+    """Validate GLM's relative time codes against the effective silent clip length."""
     duration = ref.end_ms - ref.start_ms
     answer = dispatch(
         Call(
@@ -81,7 +85,7 @@ def inspect_clip(asset: Asset, ref: VideoRef, dispatch: Dispatch) -> list[dict]:
                 "text": event.text,
                 "quality": "uncertain" if "[不清]" in event.text else event.quality,
                 "origin": "glm_visual",
-                "ref": digest([asset.sha, recipe(), ref.start_ms, ref.end_ms, i]),
+                "ref": digest([ref.sha256, recipe(), ref.start_ms, ref.end_ms, i]),
             }
         )
     return events

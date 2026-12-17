@@ -6,6 +6,12 @@
 
 [004_groups.sql](migrations/004_groups.sql) 追加自定义群组、成员和变更记录。当前社区 13 表、个人知识 10 表。[ER 图与行级权限](024-企业群组数据设计.md) · [接口与运维](../../docs/024-企业群组实施手册.md)。
 
+[005_public_notes.sql](migrations/005_public_notes.sql) 在 021 私人笔记与 023 文章讨论间增加单向关联。个人库只在 `knowledge.notes.public_id` 记录公开评论 ID，无外键。社区端不存私人 ID、选文或上下文。可见范围是企业内有本文阅读权的成员，不进入广场，不签发引用授权。
+
+- `PUT /v1/knowledge/notes/{id}/visibility` 接收布尔字段 `public` 和笔记修订号 `If-Match`。公开上限 5000 字，私人上限 10000 字。状态和列表按本人副本实时返回 `private`、`public`、`hidden`。下架不可再公开。
+- `GET /v1/community/articles/{id}/notes?version=N` 返回最近 300 条已公开笔记。顶层评论 `kind=note`，`group_id` 为空。划线只存版本和 1–100 组坐标，文章笔记的 `segments` 为空。服务用读者权限在指定版本还原位置，只有成功时返回该版本的选文。文章评论按各自版本还原选文。
+- 修改正文同步 `edited_at`，重新定位同步版本和坐标。保留笔记删除划线时清空坐标，撤回、删除或下架时清空正文和坐标。社区先提交，私人后提交，重试按笔记和修订号去重。回退镜像时保留 005。
+
 [使用与部署](../../docs/021-私人知识实施手册.md) · [运行架构](../../docs/021-私人知识架构.svg) · [迁移 001](migrations/001_private_reading.sql) · [知识库字段索引](表字段索引.md) · [跨阶段方案](../021-身份与知识社区数据设计.md)
 
 沿用 PostgreSQL 16。身份键 M 表示 `(org_id,user_id)`，C 表示中台的 `content_id`。实线对应数据库外键，虚线由中台按会话校验，不在知识表保存文章正文。为便于阅读，图中省略部分时间、成员以及修订字段。
@@ -73,6 +79,7 @@ erDiagram
         uuid content_id
         int content_version
         uuid highlight_id FK
+        uuid public_id
         text body
         bigint revision
     }
@@ -101,7 +108,7 @@ erDiagram
 
 ## 发布与回退
 
-- [迁移程序](../../../Knowledge%26Community/service/knowledge/migrate.py) 独立加锁并逐个验证编号、摘要。迁移、授权与登记在一个事务内。建索引只针对新建空表。主库现有 `dp_meta.migrations` 不重排。
+- [迁移程序](../../../Knowledge%26Community/service/knowledge/migrate.py) 独立加锁并逐个验证编号、摘要。迁移、授权与登记在一个事务内。005 为已发布的笔记建立部分索引。主库现有 `dp_meta.migrations` 不重排。
 - 迁移角色为 `kn_owner`，没有登录权。运行角色 `kn_app` 不能直接读取中台正文和身份凭据，只有业务表的必要权限。中台的 `dp_app` 没有读私人笔记的权限。当前知识服务同时承载中台只读适配器和身份校验模块，依赖这两个模块各自的连接权限，进程和秘密配置应放在中台可信边界内。
 - 升级前使用 [019 备份恢复流程](../../docs/019-备份恢复演练.md)。停止知识写入流量后按需执行 [暂停写入](pause.sql)，回退应用，保留所有新旧修订和操作号。恢复兼容镜像、核对数据后执行 [恢复写入](resume.sql)。脚本不删除表，不修改中台权限，不重新分配私人数据。
 - 在 Data_Platform 目录使用 PowerShell 7.4 和 Docker Compose 运行 `./scripts/export-schema.ps1 -Knowledge`，再加 `-Check` 与安装结果比较。主库其他表仍用原导出命令。

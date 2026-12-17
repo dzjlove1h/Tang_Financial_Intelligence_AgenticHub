@@ -1,8 +1,11 @@
-/* 阅读器沿用现有纸色、深色和字号。私人标记不改变字宽、行高或原文层级。 */
+/* 阅读器沿用现有纸色、深色和字号。标记不改变字宽、行高或原文层级。 */
+:root { --k-public:#8b847b }
+:root[data-theme="dark"] { --k-public:#8d9392 }
 [data-color="yellow"], [data-overlap="yellow"] { --k-color:#ce9410 }
 [data-color="green"], [data-overlap="green"] { --k-color:#24865c }
 [data-color="blue"], [data-overlap="blue"] { --k-color:#3778be }
 [data-color="pink"], [data-overlap="pink"] { --k-color:#c85178 }
+[data-color="public"], [data-overlap="public"] { --k-color:var(--k-public) }
 .k-ink[data-color="yellow"] { --k-main:#ce9410 }
 .k-ink[data-color="green"] { --k-main:#24865c }
 .k-ink[data-color="blue"] { --k-main:#3778be }
@@ -11,6 +14,7 @@
   cursor:pointer; background:color-mix(in srgb,var(--k-main) 18%,transparent);
   box-shadow:inset 0 -2px var(--k-main); box-decoration-break:clone; -webkit-box-decoration-break:clone;
 }
+.k-ink[data-color="public"] { --k-main:var(--k-public); background:color-mix(in srgb,var(--k-public) 15%,transparent) }
 .k-ink[data-overlap] { box-shadow:inset 0 -2px var(--k-main),0 2px var(--paper),0 4px var(--k-color) }
 a .k-ink { cursor:pointer }
 .k-ink.k-flash { background:color-mix(in srgb,var(--k-main) 42%,transparent); outline:2px solid var(--k-main); border-radius:2px }
@@ -51,6 +55,20 @@ a .k-ink { cursor:pointer }
 .k-text { margin:5px 0; color:var(--body); font-size:15px; font-weight:400; line-height:1.65; white-space:pre-wrap }
 .k-meta { font-size:13px; font-weight:400; color:var(--muted); margin:4px 0; text-align:left }
 .k-note,.k-record { border-top:1px solid var(--line); padding:14px 0 }
+.k-tag { display:inline-block; margin-left:6px; padding:0 7px; border-radius:9px; font:550 12px/20px var(--sans); color:var(--muted); background:var(--sunk); vertical-align:1px }
+.k-tag.on { color:var(--accent); background:var(--accent-soft) }
+.k-ask { display:grid; gap:10px; padding:14px 16px; border-radius:12px; background:var(--sunk) }
+.k-ask h3 { font-size:16px }
+.k-ask .k-row { justify-content:flex-end }
+.k-peer { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; border-top:1px solid var(--line); padding:13px 0 4px }
+.k-peer .c-by b { font-size:14px }
+.k-peer .c-text { font-size:15px; line-height:1.7 }
+.k-peer .k-row { justify-content:flex-start; gap:4px }
+.k-peer .k-action { min-height:34px; padding:4px 10px 4px 0 }
+.k-peer .k-link,.k-note .k-link { display:block; width:100%; text-align:left; padding:0; color:var(--ink); font-weight:400 }
+.k-hint { padding:10px 13px; border-radius:10px; background:var(--sunk); color:var(--muted); font-size:13px; line-height:1.65 }
+.k-hint b { color:var(--ink); font-weight:600 }
+.k-tabs { display:flex; gap:4px; flex-wrap:wrap }
 .k-record { display:flex; align-items:center; gap:8px; min-width:0 }
 .k-record .k-link { flex:1; min-width:0; padding:0; text-align:left; color:var(--ink) }
 .k-link strong { font-size:15px; font-weight:600 }
@@ -67,7 +85,11 @@ a .k-ink { cursor:pointer }
   .k-picker .icon-btn { width:32px }
 }
 @media (min-width:880px) {
-  .k-panel, .c-panel { inset:0 0 0 auto; border-radius:0; height:100dvh; max-height:100dvh; width:min(420px,44vw); margin:0 }
+  /* 桌面侧栏贴齐上下边缘，软键盘弹起时只让出键盘高度。 */
+  dialog.k-panel[open], dialog.c-panel[open] {
+    inset:0 0 auto auto; border-radius:0; height:100dvh; max-height:calc(100dvh - var(--kb,0px));
+    width:min(420px,44vw); margin:0;
+  }
   .k-body { padding:24px }
   .k-picker { bottom:42px }
 }

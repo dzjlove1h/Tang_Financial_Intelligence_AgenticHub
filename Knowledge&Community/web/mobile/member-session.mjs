@@ -1,4 +1,6 @@
 // 仅由登录站点加载。先校验成员，再初始化列表、文章与播放器。
+import { unifiedReader } from "./reader-route.mjs";
+import { liveEnabled } from "./summary-live.mjs";
 const request = window.fetch.bind(window);
 const login = "/ui/account.html?reader=1";
 const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("tang-auth") : null;
@@ -64,12 +66,25 @@ async function start() {
     document.head.append(style);
     globalThis.community = createCommunity(globalThis.tangMember);
   } catch {
-    console.warn("观点广场暂时无法加载");
+    console.warn("企业广场暂时无法加载");
+  }
+  try {
+    const { createFollows } = await import("./follows.mjs");
+    const style = document.createElement("link");
+    style.rel = "stylesheet";
+    style.href = "/mobile/follows.css";
+    document.head.append(style);
+    globalThis.follows = createFollows();
+  } catch {
+    // 关注模块故障时不影响阅读、广场与其他“我的”功能。
+    console.warn("我的关注暂时无法加载");
   }
   await import("./app.mjs");
 }
 
-start().catch(() => {
+const destination = unifiedReader(location.origin, location.hash, liveEnabled());
+if (destination) location.replace(destination);
+else start().catch(() => {
   const retry = document.createElement("button");
   retry.textContent = "暂时无法连接服务，点击重试";
   retry.onclick = () => location.reload();

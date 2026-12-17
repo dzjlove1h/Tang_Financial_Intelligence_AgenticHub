@@ -18,6 +18,17 @@ const gaps={not_prepared:"未解析",missing:"缺失",unavailable:"归档不可�
 const modelNames={"deepseek-flash":"DeepSeek Flash","glm-5.3-flash":"GLM-5.3-Flash"};
 const money=amount=>"¥"+Number(amount).toFixed(6).replace(/0{1,4}$/,"");
 
+// Some legacy archives display images in a different order than the source snapshot.
+// Use the object identity to explain the difference. Never submit a display position.
+export function pageLabel(item, page) {
+  const no=page.page_no;
+  if(!uuid.test(page.object_id))return "图 "+no;
+  const displayed=(item.blocks||[]).filter(b=>b.type==="image"&&!["cover","poster"].includes(b.role));
+  if(displayed[no-1]?.mediaId===page.object_id)return "图 "+no;
+  const positions=displayed.flatMap((b,i)=>b.mediaId===page.object_id?[i+1]:[]);
+  return (positions.length===1?"阅读图 "+positions[0]+" / ":"")+"解析图 "+no;
+}
+
 export function mountManual({root,item,legacy,panel,note,actions,main,request,controller,active,sourceNode,
     speechTools,stopVoice,setReload,node,btn,sections,clock,format}) {
   panel.classList.add("fx-manual");
@@ -58,7 +69,7 @@ export function mountManual({root,item,legacy,panel,note,actions,main,request,co
     }
     for(const gap of c.gaps){
       const pic=images.find(i=>i.ordinal===gap.ordinal);
-      info.append(node("p",(pic?"图 "+pic.page_no:"位置 "+gap.ordinal)+" · "+(gaps[gap.reason]||"未覆盖")));
+      info.append(node("p",(pic?pageLabel(item,current.images.find(i=>i.page_no===pic.page_no)||pic):"位置 "+gap.ordinal)+" · "+(gaps[gap.reason]||"未覆盖")));
     }
     if(c.dropped_claims)info.append(node("p","有 "+c.dropped_claims+" 处内容未采用。"));
     if(c.images.length>images.length)info.append(node("p","排除封面或装饰等 "+(c.images.length-images.length)+" 项。"));
@@ -114,12 +125,24 @@ export function mountManual({root,item,legacy,panel,note,actions,main,request,co
     if(action!=="refresh_summary"&&pages.length){
       const group=node("fieldset","","fx-pages");
       group.append(node("legend","待解析图页 · "+pages.length+" 页"));
+      if(pages.some(p=>pageLabel(item,p).startsWith("阅读图 "))) {
+        main.append(node("p","这篇文章的阅读顺序与原始图序不同。请对照缩略图选择，提交时使用解析图号。","fx-disclaimer"));
+      }
       for(const page of pages){
         const label=node("label"),box=node("input");
         box.type="checkbox";box.checked=pages.length<=2;
         const change=()=>box.checked?selected.add(page.page_no):selected.delete(page.page_no);
         box.onchange=change;change();
-        label.append(box,node("span","图 "+page.page_no));group.append(label);
+        const title=pageLabel(item,page);
+        if(uuid.test(page.object_id)){
+          const thumbnail=node("img");
+          thumbnail.alt="";thumbnail.loading="lazy";thumbnail.decoding="async";
+          thumbnail.onerror=()=>thumbnail.remove();
+          thumbnail.src="/v2/contents/"+item.id+"/versions/"+item.version+"/media/"+page.object_id+"?variant=thumbnail";
+          label.className="fx-page-preview";
+          label.append(thumbnail);
+        }
+        label.append(box,node("span",title));group.append(label);
       }
       const all=button("全选",()=>{for(const el of group.querySelectorAll("input")){el.checked=true;el.onchange()}});
       const none=button("清空",()=>{for(const el of group.querySelectorAll("input")){el.checked=false;el.onchange()}});
@@ -170,6 +193,11 @@ export function mountManual({root,item,legacy,panel,note,actions,main,request,co
       if(!plan.cached_revision)main.append(node("p",plan.models.map(m=>modelNames[m]||"未知模型").join("、")));
       main.append(node("p","新增 "+plan.new_images+" 张图、"+plan.clips+" 个静音片段。复用 "+plan.cached_images+" 张图、"+plan.reused_videos+" 段视频。"),
         node("p","本次预留 "+money(plan.cost_ceiling_cny),"fx-lead"),node("small","实际费用以上游账单为准。"));
+      if(plan.new_images){
+        const chosen=current.images.filter(p=>p.status==="ready"&&!p.cached&&
+          (options.pages===null||options.pages.includes(p.page_no)));
+        if(chosen.length)main.append(node("p","本次所选　"+chosen.map(p=>pageLabel(item,p)).join("、"),"fx-page-selection"));
+      }
       if(plan.blocked)main.append(node("p",messages[plan.blocked]||"当前无法提交，请核对权限和预算。","fx-alert"));
       else if(!plan.cached_revision&&plan.estimated_calls>0){
         const body={options,operation_id:crypto.randomUUID(),expected_plan_hash:plan.plan_hash,

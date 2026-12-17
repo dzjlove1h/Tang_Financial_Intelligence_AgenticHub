@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1410" viewBox="0 0 1200 1410" role="img" aria-labelledby="title desc" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<title id="title">X 完整有声视频对照验收</title>
+<desc id="desc">同一份 139.738 秒原片交给本地中文语音识别和 GLM-5.3-Flash。片尾 119.700 秒转黑，约 138.482 秒才安静。模型读出了中段和结尾画面，两个方法都没有转写结果。正式阅读页未变。</desc>
+<defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#668394"/></marker></defs>
+<rect x="0" y="0" width="1200" height="1410" rx="0" fill="#f4f8f9" stroke="none" stroke-width="1.5"/>
+<rect x="0" y="0" width="1200" height="146" rx="0" fill="#132f48" stroke="none" stroke-width="1.5"/>
+<text x="52" y="47" font-size="21" font-weight="600" fill="#8de1c8" text-anchor="start">026   /   X 原片对照验收</text>
+<text x="1148" y="47" font-size="19" font-weight="500" fill="#c3dde8" text-anchor="end">2026.12.14     ·     手动调用 1 次</text>
+<text x="52" y="108" font-size="39" font-weight="700" fill="#fff" text-anchor="start">GLM 识别了中段与片尾画面，未能转写语音</text>
+<rect x="52" y="176" width="1096" height="112" rx="18" fill="#fff" stroke="#d1dfe5" stroke-width="1.5"/>
+<text x="80" y="221" font-size="27" font-weight="700" fill="#16334b" text-anchor="start">同一份原始 MP4</text>
+<text x="1120" y="221" font-size="23" font-weight="600" fill="#086856" text-anchor="end">139.738 秒    /    720 × 1280    /    AAC 双声道</text>
+<text x="80" y="261" font-size="20" font-weight="400" fill="#405f72" text-anchor="start">X 第 1 版  ·  21,708,128 字节  ·  先听音并抽帧，选定核对点  ·  不向模型提供帖子、配图或参考答案</text>
+<path d="M600 288 V310 H318 V332" fill="none" stroke="#668394" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M600 310 H882 V332" fill="none" stroke="#668394" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="52" y="338" width="532" height="242" rx="18" fill="#e7f0fc" stroke="#c9dcef" stroke-width="1.5"/>
+<rect x="616" y="338" width="532" height="242" rx="18" fill="#e0f3ec" stroke="#bddfd3" stroke-width="1.5"/>
+<text x="80" y="383" font-size="27" font-weight="700" fill="#245d9c" text-anchor="start">本地  /  Paraformer 中文版</text>
+<text x="80" y="425" font-size="20" font-weight="400" fill="#16334b" text-anchor="start">16 kHz 单声道，30 秒分窗，覆盖至片尾</text>
+<text x="80" y="459" font-size="20" font-weight="400" fill="#16334b" text-anchor="start">全片 5 段均未转出文字，中文样本可识别</text>
+<text x="80" y="505" font-size="23" font-weight="700" fill="#245d9c" text-anchor="start">英文说唱听写命中    0 / 6</text>
+<text x="80" y="547" font-size="22" font-weight="600" fill="#16334b" text-anchor="start">24.713 秒    ·    云端费用 0 元</text>
+<text x="644" y="383" font-size="27" font-weight="700" fill="#086856" text-anchor="start">云端  /  GLM-5.3-Flash</text>
+<text x="644" y="425" font-size="20" font-weight="400" fill="#16334b" text-anchor="start">完整有声原件，内联解码后校验哈希一致</text>
+<text x="644" y="459" font-size="20" font-weight="400" fill="#16334b" text-anchor="start">音频状态 unavailable，尾声描述为空</text>
+<text x="644" y="505" font-size="23" font-weight="700" fill="#086856" text-anchor="start">英文说唱听写命中    0 / 6</text>
+<text x="644" y="547" font-size="22" font-weight="600" fill="#16334b" text-anchor="start">74.753 秒    ·    估算 0.142145 元</text>
+<path d="M318 580 V603 H882 V580" fill="none" stroke="#668394" stroke-width="2.5" stroke-linejoin="round"/>
+<path d="M600 603 V624" fill="none" stroke="#668394" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="52" y="630" width="1096" height="335" rx="18" fill="#fff" stroke="#d1dfe5" stroke-width="1.5"/>
+<text x="80" y="677" font-size="27" font-weight="700" fill="#16334b" text-anchor="start">核对原片时间轴</text>
+<text x="1120" y="676" font-size="23" font-weight="700" fill="#985019" text-anchor="end">黑屏后约 18.8 秒仍有声音</text>
+<text x="80" y="758" font-size="21" font-weight="600" fill="#16334b" text-anchor="start">画面</text>
+<text x="80" y="824" font-size="21" font-weight="600" fill="#16334b" text-anchor="start">音轨</text>
+<text x="80" y="880" font-size="19" font-weight="500" fill="#405f72" text-anchor="start">听写窗</text>
+<rect x="196" y="729" width="914" height="43" rx="5" fill="#dbe9fa" stroke="none" stroke-width="1.5"/>
+<rect x="979" y="729" width="131" height="43" rx="4" fill="#132f48" stroke="none" stroke-width="1.5"/>
+<text x="217" y="758" font-size="19" font-weight="600" fill="#245d9c" text-anchor="start">夜间车内   →   白天分屏   →   警车与举牌   →   夜间公路   →   肖像卡片</text>
+<text x="1044.5" y="758" font-size="19" font-weight="600" fill="#fff" text-anchor="middle">黑屏</text>
+<rect x="196" y="795" width="914" height="43" rx="4" fill="#d5e2e7" stroke="none" stroke-width="1.5"/>
+<rect x="199" y="795" width="780" height="43" rx="4" fill="#caece1" stroke="none" stroke-width="1.5"/>
+<rect x="979" y="795" width="123" height="43" rx="3" fill="#ffe2b4" stroke="none" stroke-width="1.5"/>
+<text x="217" y="824" font-size="20" font-weight="600" fill="#086856" text-anchor="start">音乐与英文说唱</text>
+<text x="1040.5" y="824" font-size="18" font-weight="700" fill="#985019" text-anchor="middle">人声与回声</text>
+<rect x="235" y="864" width="17" height="16" rx="3" fill="#245d9c" stroke="none" stroke-width="1.5"/>
+<rect x="405" y="864" width="15" height="16" rx="3" fill="#245d9c" stroke="none" stroke-width="1.5"/>
+<rect x="638" y="864" width="15" height="16" rx="3" fill="#245d9c" stroke="none" stroke-width="1.5"/>
+<rect x="739" y="864" width="21" height="16" rx="3" fill="#245d9c" stroke="none" stroke-width="1.5"/>
+<rect x="803" y="864" width="13" height="16" rx="3" fill="#245d9c" stroke="none" stroke-width="1.5"/>
+<rect x="1027" y="864" width="19" height="16" rx="3" fill="#985019" stroke="none" stroke-width="1.5"/>
+<path d="M196 872 H1110" fill="none" stroke="#7892a0" stroke-width="1" stroke-linejoin="round" stroke-dasharray="5 5"/>
+<path d="M979 716 V890" fill="none" stroke="#ad652f" stroke-width="1.7" stroke-linejoin="round" stroke-dasharray="5 5"/>
+<path d="M1102 789 V848" fill="none" stroke="#ad652f" stroke-width="1.7" stroke-linejoin="round" stroke-dasharray="5 5"/>
+<text x="196" y="715" font-size="17" font-weight="500" fill="#405f72" text-anchor="start">0 秒</text>
+<text x="971" y="715" font-size="17" font-weight="600" fill="#985019" text-anchor="end">119.700 秒</text>
+<text x="1110" y="715" font-size="17" font-weight="500" fill="#405f72" text-anchor="end">139.738 秒</text>
+<text x="80" y="930" font-size="20" font-weight="400" fill="#405f72" text-anchor="start">最后一个听写窗在 127–130 秒，画面已黑。原片约 138.482 秒才进入静音，GLM 未报告这段声音。</text>
+<path d="M600 965 V996" fill="none" stroke="#668394" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="52" y="1002" width="1096" height="174" rx="18" fill="#fff" stroke="#d1dfe5" stroke-width="1.5"/>
+<text x="189" y="1047" font-size="20" font-weight="600" fill="#405f72" text-anchor="middle">主要画面</text>
+<text x="189" y="1103" font-size="35" font-weight="700" fill="#086856" text-anchor="middle">9 / 9</text>
+<text x="189" y="1143" font-size="18" font-weight="400" fill="#405f72" text-anchor="middle">仅核对场景</text>
+<path d="M326 1033 v112" fill="none" stroke="#d1dfe5" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="463" y="1047" font-size="20" font-weight="600" fill="#405f72" text-anchor="middle">切换时间 ±0.5 秒</text>
+<text x="463" y="1103" font-size="35" font-weight="700" fill="#086856" text-anchor="middle">7 / 8</text>
+<text x="463" y="1143" font-size="18" font-weight="400" fill="#405f72" text-anchor="middle">平均误差 275 ms</text>
+<path d="M600 1033 v112" fill="none" stroke="#d1dfe5" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="737" y="1047" font-size="20" font-weight="600" fill="#405f72" text-anchor="middle">画面文字</text>
+<text x="737" y="1103" font-size="35" font-weight="700" fill="#985019" text-anchor="middle">4 / 5</text>
+<text x="737" y="1143" font-size="18" font-weight="400" fill="#405f72" text-anchor="middle">26.7 误读为 26.4</text>
+<path d="M874 1033 v112" fill="none" stroke="#d1dfe5" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1011" y="1047" font-size="20" font-weight="600" fill="#405f72" text-anchor="middle">对白与歌词字幕</text>
+<text x="1011" y="1103" font-size="35" font-weight="700" fill="#405f72" text-anchor="middle">不计分</text>
+<text x="1011" y="1143" font-size="18" font-weight="400" fill="#405f72" text-anchor="middle">样本未见正例</text>
+<path d="M600 1176 V1206" fill="none" stroke="#668394" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="52" y="1212" width="1096" height="154" rx="18" fill="#132f48" stroke="none" stroke-width="1.5"/>
+<text x="80" y="1259" font-size="26" font-weight="700" fill="#fff" text-anchor="start">保留独立语音识别，缺失时明确提示</text>
+<text x="80" y="1300" font-size="20" font-weight="400" fill="#d9e7ee" text-anchor="start">正式入口仍按原授权最多发送开头 18 秒静音画面。本次全片测试未切换生产路由。</text>
+<text x="80" y="1337" font-size="20" font-weight="600" fill="#8de1c8" text-anchor="start">14 组业务记录指纹不变    ·    未保存转写或摘要    ·    未开启自动生成</text>
+</svg>

@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
+import queue
 import threading
 import uuid
 import asyncio
@@ -142,6 +143,66 @@ def update(task_id: str, status: str, error=None, file_path=None, duration=None)
                      (status, error, file_path, duration, task_id))
 
 
+class LiveSpeech:
+    """One non-replayable in-memory stream. No task ID, SQL, PCM directory or WAV file."""
+
+    def __init__(self, text: str, language: str, speaker: str):
+        self.text = text
+        self.language = language
+        self.speaker = speaker
+        self.cancelled = threading.Event()
+        self.events = queue.Queue(maxsize=12)
+
+    def emit(self, event: dict) -> bool:
+        while not stop.is_set() and not self.cancelled.is_set():
+            try:
+                self.events.put(event, timeout=0.25)
+                return True
+            except queue.Full:
+                pass
+        return False
+
+    def synthesize(self, model, torch):
+        if self.cancelled.is_set():
+            return
+        try:
+            count = 0
+            with torch.inference_mode(), closing(
+                iter_model_audio(model, self.text, self.language, self.speaker, chunks)
+            ) as stream:
+                for waveform, rate in stream:
+                    pcm = (np.clip(waveform, -1.0, 1.0 - 1 / 32768) * 32768).astype("<i2")
+                    if not self.emit({"type": "audio", "sequence": count, "sample_rate": rate,
+                                      "channels": 1, "encoding": "pcm_s16le",
+                                      "audio_base64": base64.b64encode(pcm.tobytes()).decode("ascii")}):
+                        return
+                    count += 1
+            self.emit({"type": "completed", "next_sequence": count} if count else
+                      {"type": "error", "code": "no_audio"})
+        except Exception:
+            self.emit({"type": "error", "code": "speech_failed"})
+        finally:
+            self.text = ""
+
+    async def packets(self):
+        try:
+            yield '{"type":"start","stream_mode":"live"}\n'
+            while not stop.is_set():
+                try:
+                    event = await asyncio.to_thread(self.events.get, True, 0.25)
+                except queue.Empty:
+                    continue
+                yield json.dumps(event) + "\n"
+                if event["type"] != "audio":
+                    break
+        finally:
+            self.cancelled.set()
+            self.text = ""
+
+
+live_queue = queue.Queue(maxsize=4)
+
+
 def worker():
     try:
         import torch
@@ -159,7 +220,23 @@ def worker():
         state.update(status="error", error=f"{type(exc).__name__}: {exc}")
         return
 
+    check_live = True
     while not stop.is_set():
+        # Share the already loaded CUDA model. Alternate with the durable queue.
+        if check_live:
+            try:
+                live = live_queue.get_nowait()
+            except queue.Empty:
+                pass
+            else:
+                try:
+                    live.synthesize(model, torch)
+                finally:
+                    live_queue.task_done()
+                    del live
+                check_live = False
+                continue
+        check_live = True
         with connect() as conn:
             # Serialize claiming a queued task with deletion of that same task.
             conn.execute("BEGIN IMMEDIATE")
@@ -271,6 +348,22 @@ def health():
 @app.get("/preview", include_in_schema=False)
 def preview():
     return FileResponse(ROOT / "preview.html", media_type="text/html")
+
+
+@app.post("/tts/live")
+def live_speech(body: TaskRequest):
+    """Synthesize once in memory. Disconnecting cancels just this stream."""
+    if state["status"] != "ready":
+        raise HTTPException(503, "模型尚未就绪")
+    if body.interrupt_current or len(body.text) > 6000:
+        raise HTTPException(422, "实时朗读只接受单篇文本，不能中断其他任务")
+    item = LiveSpeech(body.text, body.language, body.speaker)
+    try:
+        live_queue.put_nowait(item)
+    except queue.Full:
+        raise HTTPException(429, "实时朗读繁忙") from None
+    return StreamingResponse(item.packets(), media_type="application/x-ndjson",
+                             headers={"Cache-Control": "private, no-store", "X-Accel-Buffering": "no"})
 
 
 @app.post("/tts/tasks", status_code=202)

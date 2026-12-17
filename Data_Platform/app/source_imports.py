@@ -42,6 +42,7 @@ def read_rows(filename: str, raw: bytes) -> list[dict]:
                         "original_name": record.get("博主名称")
                         or record.get("公众号名称")
                         or record.get("用户名"),
+                        "collection_name": record.get("采集名称") if name == "微信公众号" else None,
                         "handle": record.get("用户名")
                         or record.get("小红书号")
                         or record.get("账号标识"),
@@ -93,8 +94,13 @@ def import_file(mode: str, upload: ImportFile, actor: CurrentActor) -> dict:
         raise HTTPException(422, "Choose a file with 1 to 2000 records")
     digest = hashlib.sha256(raw).hexdigest()
     seen = set()
+    wechat_names: set[str] = set()
     result = []
     with database() as cursor:
+        # File digests change even when only another platform was edited. Serialize the
+        # name-only WeChat collision check with inserts for this organization.
+        if mode == "confirm" and any(r.get("platform") == "wechat" for r in rows):
+            cursor.execute("SELECT pg_advisory_xact_lock(731022,hashtext(%s))", (actor.org_id,))
         for number, row in enumerate(rows, 1):
             label = row.get("original_name")
             entry = {"row": number, "name": label, "action": "new", "source_id": None}
@@ -108,6 +114,11 @@ def import_file(mode: str, upload: ImportFile, actor: CurrentActor) -> dict:
                     scope=upload.scope,
                     import_key=uuid5(NAMESPACE_URL, f"{digest}/{number}"),
                 )
+                display_label = item.display_name
+                if item.platform == "wechat" and row.get("collection_name") is not None:
+                    item = SourceInput(
+                        **{**item.model_dump(), "display_name": row["collection_name"]}
+                    )
                 if row.get("scope") and row["scope"] != upload.scope:
                     raise ValueError("Row scope differs from selected scope")
             except (ValidationError, ValueError) as error:
@@ -115,10 +126,16 @@ def import_file(mode: str, upload: ImportFile, actor: CurrentActor) -> dict:
                 continue
             key = candidate_key(actor, item)
             identity = (item.platform, key)
-            if identity in seen:
+            names = (
+                {display_label, item.display_name}
+                if item.platform == "wechat" and not item.handle and not item.home_url
+                else set()
+            )
+            if identity in seen or names & wechat_names:
                 entry.update(action="duplicate", reason="Repeated account identifier in this file")
                 continue
             seen.add(identity)
+            wechat_names.update(names)
             cursor.execute(
                 """SELECT s.id FROM data.source_accounts a JOIN data.sources s ON s.account_id=a.id
                     WHERE a.platform=%s AND a.candidate_key=%s AND s.org_id=%s AND s.scope=%s
@@ -128,12 +145,28 @@ def import_file(mode: str, upload: ImportFile, actor: CurrentActor) -> dict:
             existing = cursor.fetchone()
             if existing:
                 entry.update(action="existing", source_id=existing["id"])
-            elif mode == "confirm":
+                continue
+            if names:
+                # A name is not proof of identity. Never merge, re-subscribe, or create
+                # a second source just because a revised file generated a new key.
+                cursor.execute(
+                    """SELECT 1 FROM data.sources s JOIN data.source_accounts a ON a.id=s.account_id
+                       WHERE s.org_id=%s AND s.scope=%s AND (s.scope='organization' OR s.owner_id=%s)
+                         AND a.platform='wechat' AND (a.display_name=ANY(%s) OR s.display_label=ANY(%s))
+                       LIMIT 1""",
+                    (actor.org_id, item.scope, actor.user_id, list(names), list(names)),
+                )
+                if cursor.fetchone():
+                    entry.update(
+                        action="duplicate", reason="Verify existing WeChat account identity"
+                    )
+                    continue
+            if mode == "confirm":
                 sid = add_source(cursor, actor, item)
                 tags = [s.strip() for s in str(row.get("tags") or "").split("|") if s.strip()]
                 cursor.execute(
-                    "UPDATE data.sources SET category=%s,tags=%s WHERE id=%s",
-                    (row.get("category") or "其他", tags, sid),
+                    "UPDATE data.sources SET category=%s,tags=%s,display_label=%s WHERE id=%s",
+                    (row.get("category") or "其他", tags, display_label, sid),
                 )
                 entry.update(action="imported", source_id=sid)
     return {"mode": mode, "rows": result}

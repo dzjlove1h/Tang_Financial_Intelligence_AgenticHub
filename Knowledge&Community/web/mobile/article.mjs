@@ -1,15 +1,17 @@
 // 文章详情：整页长文阅读，严格按 /v2 的 content_blocks 顺序排版段落、图片、视频。
-// layout_source=original 时不重排、不分组、不按 media_id 去重；grouped 时正文在前，配图与视频放在文末。
+// original 和 reconstructed 均保留块顺序与重复位置。grouped 时正文在前，配图与视频放在文末。
 // 小红书笔记单独排版：图集贴顶、页内左右翻，标题与描述在图下（见 renderNote）。
 // 署名区、文末来源和右下角「原」共用当前文章的原文地址。
 import { readArticle } from "./data.mjs";
 import { createGallery, recall, remember } from "./gallery.mjs";
-import { headImage, markSegments, mediaFacts, planBlocks, readable } from "./reader-model.mjs";
+import { headImage, markSegments, mediaFacts, planBlocks, readable, readingEstimate } from "./reader-model.mjs";
+import { originalText, setContinuation } from "./selection.mjs";
 import { button, byline, displayTitle, el, errorText, fullTime, icon, platformBadge, platforms, sourceLink, stateBlock, toast } from "./ui.mjs";
 
 // 标题在句中被截断时，余下的正文以省略号衔接。
 function continuation(rest) {
   const trimmed = rest.replace(/^\s+/, "");
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
   if (!trimmed || /^[，。,.!！?？；;]/.test(trimmed)) return trimmed.replace(/^[，。,.!！?？；;\s]+/, "");
   return `…${trimmed}`;
 }
@@ -18,26 +20,28 @@ function continuation(rest) {
 function rich(node, block, override) {
   const value = override ?? block.text;
   if (override != null && globalThis.privateReader) {
-    const trimmed = block.text.trimEnd();
-    const generated = !trimmed.endsWith(value) && value.startsWith("…") ? 1 : 0;
-    node.dataset.synthetic = String(generated);
-    node.dataset.origin = String(Array.from(trimmed).length - Array.from(value).length + generated);
+    setContinuation(node, block.text, value, () => {
+      node.replaceChildren();
+      rich(node, block);
+    });
   }
   const marks = override == null ? block.marks : [];
   for (const segment of markSegments(value, marks)) {
+    if (segment.isUrl) {
+      const link = sourceLink({ sourceUrl: segment.href }, "source-link", "查看原文", icon("external"));
+      link.title = new URL(segment.href).hostname;
+      link.dataset.urlText = segment.text;
+      node.append(link);
+      continue;
+    }
     let child = document.createTextNode(segment.text);
     if (segment.highlight) child = el("mark", null, child);
     if (segment.italic) child = el("em", null, child);
     if (segment.bold) child = el("strong", null, child);
-    if (segment.href) {
-      const link = el("a", null, child);
-      link.href = segment.href;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      child = link;
-    }
+    if (segment.href) child = sourceLink({ sourceUrl: segment.href }, null, child);
     node.append(child);
   }
+  if (node.lastChild?.matches?.("a[data-url-text]")) node.lastChild.classList.add("trailing-url");
   if (block.id) node.dataset.pid = block.id;
   return node;
 }
@@ -147,12 +151,19 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
 
   function imageFigure(item, block, ctx) {
     if (block.availability !== "ready" || !block.url) return pendingNote(item, block);
-    const at = ctx.gallery.push({ url: block.url, width: block.width, height: block.height, alt: block.alt }) - 1;
+    const texture = item.platform === "wechat" && block.purpose === "background" && block.backgroundChars != null;
+    const at = texture ? -1 : ctx.gallery.push({ url: block.url, width: block.width, height: block.height, alt: block.alt }) - 1;
     const figure = el("figure", "fig");
+    if (item.platform === "wechat" && block.purpose === "background") figure.classList.add("source-background");
+    if (texture) {
+      figure.dataset.texture = String(block.backgroundChars);
+      figure.setAttribute("aria-hidden", "true");
+    }
+    let retryOnce = item.platform === "wechat";
     const draw = () => {
-      const open = button("fig-btn", null, () => viewer(ctx.gallery, at), { "aria-label": `查看大图 ${at + 1}` });
+      const open = texture ? el("div", "fig-btn") : button("fig-btn", null, () => viewer(ctx.gallery, at), { "aria-label": `查看大图 ${at + 1}` });
       const image = el("img");
-      image.alt = block.alt && block.alt !== "图片" ? block.alt : `配图 ${at + 1}`;
+      image.alt = texture ? "" : block.alt && block.alt !== "图片" ? block.alt : `配图 ${at + 1}`;
       image.loading = ctx.eager-- > 0 ? "eager" : "lazy";
       image.decoding = "async";
       if (block.width && block.height) {
@@ -160,12 +171,20 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
         image.height = block.height;
         image.style.aspectRatio = `${block.width} / ${block.height}`;
         // 原图比版心窄时按原尺寸显示，不放大小图标和分隔线。
-        open.style.maxWidth = `${block.width}px`;
+        const width = item.platform === "wechat" && block.displayWidth ? Math.min(block.width, block.displayWidth) : block.width;
+        if (!texture) open.style.maxWidth = `${width}px`;
         if (block.height / block.width > 2.2) figure.classList.add("tall");
       }
       if (block.mediaType === "image/gif") figure.classList.add("gif");
       image.addEventListener("load", () => figure.classList.add("loaded"), { once: true });
-      image.addEventListener("error", () => figure.replaceChildren(notice(item, { kind: "image", title: "图片加载失败", text: "可能是网络波动或资源已过期", retry: draw, compact: true })), { once: true });
+      image.addEventListener("error", () => {
+        if (retryOnce) {
+          retryOnce = false;
+          setTimeout(() => { if (image.isConnected) draw(); }, 800);
+          return;
+        }
+        figure.replaceChildren(notice(item, { kind: "image", title: "图片加载失败", text: "可能是网络波动或资源已过期", retry: draw, compact: true }));
+      }, { once: true });
       image.src = block.url;
       open.append(image);
       figure.replaceChildren(open);
@@ -179,12 +198,21 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
     if (block.availability !== "ready" || !block.url) {
       const card = pendingNote(item, block);
       if (hero) card.classList.add("hero");
+      if (block.poster) {
+        const image = el("img");
+        image.alt = "原文视频海报";
+        image.loading = "lazy";
+        image.addEventListener("error", () => image.remove(), { once: true });
+        image.src = block.poster;
+        return el("figure", "video-preview", image, card);
+      }
       return card;
     }
     const figure = el("figure", hero ? "vid hero" : "vid");
     const draw = () => {
       const video = el("video");
       Object.assign(video, { controls: true, playsInline: true, preload: "metadata", src: block.url });
+      if (block.poster) video.poster = block.poster;
       video.setAttribute("playsinline", "");
       if (block.width && block.height) { video.width = block.width; video.height = block.height; video.style.aspectRatio = `${block.width} / ${block.height}`; }
       video.setAttribute("aria-label", "原文视频");
@@ -212,7 +240,9 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
       for (const cell of cells) {
         const node = el(cell?.header || head ? "th" : "td");
         if (head) node.scope = "col";
-        if (cell) rich(node, cell);
+        if (cell?.paragraphs) {
+          for (const block of cell.paragraphs) node.append(rich(el("div"), block));
+        } else if (cell) rich(node, cell);
         tr.append(node);
       }
       return tr;
@@ -223,8 +253,27 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
     return wrap;
   }
 
+  // 底纹只覆盖和原网页字数完全一致的相邻块。出现合并段落等歧义时保留窄分隔图。
+  function placeTextures(prose) {
+    for (const figure of [...prose.querySelectorAll(":scope > .fig[data-texture]")].reverse()) {
+      let remaining = Number(figure.dataset.texture);
+      if (!remaining) continue;
+      const content = [];
+      for (let node = figure.nextElementSibling; node && remaining > 0 && content.length < 200; node = node.nextElementSibling) {
+        if (node.matches(".vid,.media-note,.texture-panel")) break;
+        if (!node.matches(".fig")) remaining -= Array.from(originalText(node).replace(/\s/g, "")).length;
+        content.push(node);
+      }
+      if (remaining !== 0) continue;
+      const panel = el("section", "texture-panel");
+      figure.before(panel);
+      panel.append(figure, ...content);
+    }
+  }
+
   // 段落、表格、列表等按阅读计划排进 prose；非原文版式时去掉与标题重复的首段。
   function proseOf(item, article, blocks, heading, ctx) {
+    const ordered = article.layout === "original" || article.layout === "reconstructed";
     const prose = el("div", "prose");
     let sawText = false;
     for (const entry of planBlocks(blocks, article.layout)) {
@@ -240,12 +289,12 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
         if (entry.block.id) rule.dataset.pid = entry.block.id;
         prose.append(rule);
       }
-      else if (entry.kind === "heading") prose.append(rich(el(`h${Math.min(entry.block.level + 1, 4)}`), entry.block));
+      else if (entry.kind === "heading") prose.append(rich(el(`h${Math.min(entry.block.level + 1, 6)}`), entry.block));
       else if (entry.kind === "caption") prose.append(rich(el("p", "caption"), entry.block));
       else {
         // 抖音、X 等的标题常就是正文首段，非原文版式时避免重复展示。
         const raw = entry.block.text.trim();
-        const repeated = article.layout !== "original" && !sawText && heading.length >= 12 && raw.startsWith(heading.trim());
+        const repeated = !ordered && !sawText && heading.length >= 12 && raw.startsWith(heading.trim());
         const value = repeated ? continuation(raw.slice(heading.trim().length)) : null;
         if (repeated && !value) {
           if (globalThis.privateReader) {
@@ -255,7 +304,11 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
           }
           continue;
         }
-        prose.append(rich(el("p"), entry.block, value));
+        // 旧版正文有时用普通段落写明图源。只给图片后紧邻的短署名加图注样式。
+        const credit = item.platform === "wechat" && ordered
+          && prose.lastElementChild?.classList.contains("fig") && raw.length <= 140
+          && /^(?:图片来源|图源|图片版权|摄影|供图|图注|Photo credit)\s*[：:]/i.test(raw);
+        prose.append(rich(el("p", credit ? "caption" : null), entry.block, value));
         sawText = true;
       }
     }
@@ -264,6 +317,7 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
       if (item.sourceUrl) empty.append(sourceLink(item, "btn small ghost", `去${where(item)}阅读原文`, icon("external")));
       prose.append(empty);
     }
+    if (item.platform === "wechat" && ordered) placeTextures(prose);
     return prose;
   }
 
@@ -305,7 +359,14 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
     addOriginal(meta, item);
     box.append(title, meta);
     const facts = mediaFacts(article);
-    if (article.contentStatus === "partial") facts.push("部分媒体暂不可读");
+    const estimate = readingEstimate(article);
+    if (estimate) facts.unshift(estimate);
+    if (article.previewChars != null) {
+      const scope = article.previewChars ? `原文网页仅展示前 ${article.previewChars} 字` : "原文网页仅提供预览";
+      facts.push(article.continued ? `${scope}，后文沿用已保存的文字` : scope);
+      if (article.reconstructedSlots) facts.push(`${article.reconstructedSlots} 处配图位置根据图注和版式推定`);
+      if (article.unplacedSlots) facts.push(`${article.unplacedSlots} 处配图尚未定位`);
+    } else if (article.contentStatus === "partial") facts.push("部分媒体暂不可读");
     if (facts.length) box.append(el("div", "read-facts", ...facts.map((fact) => el("span", null, fact))));
     box.append(summaryEntry(item));
     box.append(proseOf(item, article, blocks, heading, ctx), ...ending(item, article));
@@ -353,6 +414,8 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
       if (item.displayTime) stamp.dateTime = item.displayTime;
       meta.append(stamp);
     }
+    const estimate = readingEstimate(article);
+    if (estimate) meta.append(el("span", null, estimate));
     if (article.contentStatus === "partial") meta.append(el("span", "warn", "部分图片暂不可读"));
     addOriginal(meta, item);
     if (meta.childElementCount) info.append(meta);
@@ -364,7 +427,17 @@ export function createReader(page, { onBack, onSummary, onListen, viewer, listen
   function summaryEntry(item) {
     const entry = button("ai-entry", [el("i", "spark", icon("spark")), el("span", null, el("b", null, "AI 摘要"), el("small", null, "查看当前版本已发布的摘要")), icon("chevronRight")],
       () => onSummary(current || item));
-    if (document.querySelector('meta[name="reader-fusion"]')) {
+    const fusion = document.querySelector('meta[name="reader-fusion"]')?.content;
+    if (document.querySelector('meta[name="reader-summary"]')?.content === "live") {
+      const video = item.blocks?.some(block => block.type === "video") || item.videoCount > 0;
+      entry.querySelector("small").textContent = item.platform === "x"
+        ? "点击实时生成 · 按本帖权限使用材料"
+        : video
+        ? "点击实时生成 · 复用已有结果，按需确认原片分析"
+        : "点击实时生成 · 仅本页可见，不保存";
+    } else if (fusion === "manual") {
+      entry.querySelector("small").textContent = "第 " + item.version + " 版 · 手动分析或查看正式摘要";
+    } else if (fusion === "simulation") {
       const tag=item.analysisPreview;
       entry.querySelector("small").textContent="第 "+item.version+" 版 · "+(tag?"模拟摘要 · "+tag.coverage_label:"查看模拟预览或正式摘要");
     }

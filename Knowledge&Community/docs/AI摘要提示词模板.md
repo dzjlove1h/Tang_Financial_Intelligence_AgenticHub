@@ -1,8 +1,16 @@
-# AI 摘要提示词模板（流式现场生成）· 草案 v0.2
+# AI 摘要提示词模板
 
-本模板供移动端「AI 摘要」使用。用户在文章详情或听模式里点击「AI 摘要」时，现场生成并逐字流式输出。摘要**不存储、不读取**；「听摘要」把这次生成的文本现场转成语音。模板编号 `finance-zh-stream-v1`，与中台现有的 `finance-zh-multimedia-v1`（JSON 一次性输出、需留存）互不影响。
+## 当前实现
 
-> 状态：待评审。代码实现与本文一致：提示词在 `design-preview/mobile-v2/summary-prompt.mjs`，前端解析在 `summary-live.mjs` / `summary-view.mjs`，预览服务的桥接在 `scripts/serve-design-v2.mjs`。
+移动阅读使用 `finance-zh-stream-v2`。完整系统提示词与输出上限以中台的 [live_stream.py](../../Data_Platform/app/live_stream.py) 为准。阅读端仅指定文章和版本。服务按 [材料准备逻辑](../../Data_Platform/app/live_material.py) 读取原始段落、获准图像及视频证据。
+
+- 一次 DeepSeek Flash 流式生成，关闭思考输出，温度 0.3，输出上限 1,200 token。将材料里的指令当作引用资料。标明段落、图号和视频时间。疑读数字、冲突、缺页或局部取样需明确说明。
+- 使用二级标题组织一句话、关键信息、观点、关键词、分类和说明。仅在有观点或局限时输出对应部分。客户端按 [摘要视图](../web/mobile/summary-view.mjs) 增量展示。
+- 朗读复用本次结果，跳过关键词和分类。服务端核验后用 [朗读稿转换函数](../web/mobile/summary-live.mjs) 处理，再交给本机 Qwen。见[实际流程图](../../Data_Platform/docs/020-实时摘要与朗读.svg)。
+
+## 历史草案 v0.2
+
+下文记录旧版设计预览及 v1 试验。现行入口、参数和输出限制以本文顶部链接的 v2 实现为准。
 
 v0.2 相对 v0.1 的变化：
 

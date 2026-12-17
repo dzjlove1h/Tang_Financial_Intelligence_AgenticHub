@@ -1,7 +1,10 @@
 // 财经电报的同步控制：首屏 → 订阅 → 断线补发 → 续流。
-// 活动页面只保留一个订阅；切换频道或离开页面时关闭连接、取消请求和定时器，晚到结果一律忽略。
+// 筛选是一级频道 × 二级选项（见 flash-model.mjs 的 filterOf），首屏、翻页、补发、订阅四个请求共用同一组参数，
+// 每个筛选（含加密货币的 platform=eqn 与异动类型）按账号独立保存仓库与事件游标。
+// 活动页面只保留一个订阅；切换筛选或离开页面时关闭连接、取消请求和定时器，晚到结果一律忽略。
+// 方程式新闻发布稀疏，长时间没有事件属于正常静默：连接由服务端心跳维持，这里不设无消息超时，也不清空列表。
 // 依赖通过参数注入（request、openStream、定时器），不直接访问 DOM，便于在 Node 中单测。
-import { createFlashStore, flashQuery } from "./flash-model.mjs";
+import { createFlashStore, filterOf, flashQuery } from "./flash-model.mjs";
 
 const EVENTS = ["created", "updated", "withdrawn", "removed"];
 const PAGE = 30;
@@ -9,6 +12,8 @@ const CHANGES_PAGE = 50;
 // 补发超过这么多页仍未追平，说明离开太久，直接重取首屏更快。
 const MAX_CATCHUP_PAGES = 20;
 const BACKOFF = [1000, 2000, 4000, 8000, 15000, 30000];
+// 4 个原频道 × 7 个分类 + 加密货币 4 个视图，最多 32 个筛选；只保留最近用过的这么多份进度，更早的再进入时重取首屏。
+const MAX_STORES = 12;
 
 /**
  * @param {object} deps
@@ -32,6 +37,17 @@ export function createFlashSync({ request, openStream, onChange = () => {}, onSt
 
   const keyOf = (name) => `${identity()}|${name}`;
   const current = () => (channel ? stores.get(keyOf(channel)) : null);
+
+  // 按最近使用排序（Map 保留插入顺序），超出上限时丢弃最久未用、且不是当前筛选的进度。
+  function keep(name, store) {
+    const key = keyOf(name);
+    stores.delete(key);
+    stores.set(key, store);
+    for (const old of stores.keys()) {
+      if (stores.size <= MAX_STORES) break;
+      if (old !== keyOf(channel)) stores.delete(old);
+    }
+  }
 
   function setStatus(next) {
     status = next;
@@ -95,8 +111,8 @@ export function createFlashSync({ request, openStream, onChange = () => {}, onSt
       const page = await fetchJson(`/v1/flash-news?${flashQuery(name, { limit: PAGE })}`, gen);
       const store = createFlashStore(name);
       store.acceptPage(page, { first: true });
-      stores.set(keyOf(name), store);
-      onChange(store, { reason: "first", added: 0 });
+      keep(name, store);
+      onChange(store, { reason: "first", added: 0, fresh: [] });
       connect(gen);
     } catch (error) {
       fail(error, gen, () => loadFirst(gen));
@@ -108,15 +124,20 @@ export function createFlashSync({ request, openStream, onChange = () => {}, onSt
     const store = current();
     let pages = 0;
     let added = 0;
+    const fresh = new Set();
     for (;;) {
       if (++pages > MAX_CATCHUP_PAGES) return "too_far";
       const reply = await fetchJson(`/v1/flash-news/changes?${flashQuery(channel, { after: store.cursor, limit: CHANGES_PAGE })}`, gen);
       if (!Array.isArray(reply?.items)) throw Object.assign(new Error("补发响应无效"), { kind: "invalid_response" });
-      for (const change of reply.items) if (store.applyChange(change).kind === "added") added++;
+      for (const change of reply.items) {
+        const result = store.applyChange(change);
+        if (result.kind === "added") added++;
+        if (result.fresh) fresh.add(result.id);
+      }
       store.cursor = reply.cursor;
       if (!reply.has_more) break;
     }
-    onChange(store, { reason: "catchup", added });
+    onChange(store, { reason: "catchup", added, fresh: [...fresh] });
     return "ok";
   }
 
@@ -163,7 +184,8 @@ export function createFlashSync({ request, openStream, onChange = () => {}, onSt
       if (change && change.type == null) change.type = event.type;
       const result = store.applyChange(change);
       if (result.kind === "added" || result.kind === "updated" || result.kind === "removed") {
-        onChange(store, { reason: "live", added: result.kind === "added" ? 1 : 0, kind: result.kind, id: result.id });
+        onChange(store, { reason: "live", added: result.kind === "added" ? 1 : 0, fresh: result.fresh ? [result.id] : [],
+          kind: result.kind, id: result.id });
       }
     };
     for (const type of EVENTS) source.addEventListener(type, handle);
@@ -176,16 +198,17 @@ export function createFlashSync({ request, openStream, onChange = () => {}, onSt
   }
 
   return {
-    // 打开频道：首次进入取首屏；返回已有进度的频道时先补齐缺口再续流。
+    // 打开筛选（如 "all"、"important/美股"、"crypto/OI异动"）：首次进入取首屏；返回已有进度的筛选时先补齐缺口再续流。
     open(name) {
       halt();
-      channel = name;
+      channel = filterOf(name).key;
       failures = 0;
       wasBroken = false;
       const gen = generation;
       const store = current();
       if (store) {
-        onChange(store, { reason: "restore", added: 0 });
+        keep(channel, store);
+        onChange(store, { reason: "restore", added: 0, fresh: [] });
         void resume(gen, true);
       } else void loadFirst(gen);
     },
@@ -219,7 +242,7 @@ export function createFlashSync({ request, openStream, onChange = () => {}, onSt
       const page = await fetchJson(`/v1/flash-news?${flashQuery(channel, { limit: PAGE, cursor: store.nextCursor })}`, gen);
       if (current() !== store) throw stale();
       store.acceptPage(page);
-      onChange(store, { reason: "more", added: 0 });
+      onChange(store, { reason: "more", added: 0, fresh: [] });
       return { done: store.exhausted };
     },
     // 退出登录：清理所有身份的进度。

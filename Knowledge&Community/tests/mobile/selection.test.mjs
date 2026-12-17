@@ -51,3 +51,42 @@ test("range offsets survive clipped heading, rich text, emoji, tables and overla
   assert.equal(result.bold,"👩🏽‍💻");
   assert.equal(result.inks,0);
 });
+
+test("同事笔记和私人划线分开标记，重叠时优先显示自己的颜色，能按公开 ID 定位", async t=>{
+  const browser=await chromium.launch();
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  const module=await readFile(new URL("../../web/mobile/selection.mjs",import.meta.url),"utf8");
+  await page.setContent('<article><p data-pid="p1">甲📊乙丙丁</p></article>');
+  const result=await page.evaluate(async code=>{
+    const url=URL.createObjectURL(new Blob([code],{type:"text/javascript"}));
+    const {paint,jump}=await import(url);
+    URL.revokeObjectURL(url);
+    const root=document.querySelector("article");
+    const blocks=new Map([["p1",root.textContent]]);
+    const mark=(id,start,end,props)=>({id,status:"resolved",ranges:[{paragraph_id:"p1",start,end}],...props});
+    const pub="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    const own=mark("own",2,5,{color:"green"});
+    const other=mark("other",3,5,{color:"pink"});
+    paint(root,blocks,[mark(pub,1,4,{public:true}),mark("mine",0,5,{public:true,mine:true}),own,other,
+      mark("unresolved",0,1,{public:true,status:"restricted"})]);
+    const spans=[...root.querySelectorAll(".k-ink")].map(s=>[s.textContent,s.dataset.marks || "",s.dataset.public || "",
+      s.dataset.color,s.dataset.overlap || ""]);
+    const label=root.querySelector('[data-marks="own other"][data-public]').ariaLabel;
+    const signal=new AbortController();
+    const found=jump(root,pub,signal.signal);
+    const flashes=root.querySelectorAll(".k-flash").length;
+    signal.abort();
+    paint(root,blocks,[own,other]);
+    return {pub,spans,label,found,flashes,publicLeft:root.querySelectorAll("[data-public]").length,text:root.textContent};
+  },module);
+  assert.deepEqual(result.spans,[
+    ["📊","",result.pub,"public",""],["乙","own",result.pub,"green","public"],
+    ["丙","own other",result.pub,"green","public"],["丁","own other","","green","pink"],
+  ]);
+  assert.match(result.label,/2 条私人划线，1 条同事笔记/);
+  assert.equal(result.found,true);
+  assert.equal(result.flashes,3);
+  assert.equal(result.publicLeft,0);
+  assert.equal(result.text,"甲📊乙丙丁");
+});

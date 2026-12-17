@@ -21,11 +21,11 @@ def open_plaza(page):
     page.locator(".c-timeline").wait_for()
 
 
-def fill_preview(page, label):
+def fill_preview(page, label, initial=""):
     panel = page.locator(".c-panel")
     box = panel.locator("textarea")
     box.wait_for()
-    assert box.input_value() == ""
+    assert box.input_value() == initial
     box.fill(label)
     tap(panel, "预览发布")
     panel.get_by_text("发布预览", exact=True).wait_for()
@@ -61,14 +61,15 @@ def exercise(browser):
         pane = phone.locator(".k-panel")
         pane.locator("textarea").fill(private)
         with phone.expect_response(lambda r: r.url.endswith("/highlights") and r.status == 201):
-            tap(pane, "保存划线与笔记")
+            tap(pane, "保存笔记")
+        tap(pane, "仅自己可见")
         state = a.request("/v1/knowledge/articles/" + CID + "/state?version=1")
         h = next(n["highlight_id"] for n in state["notes"] if n["body"] == private)
         phone.locator('[data-marks~="' + h + '"]').first.wait_for()
         phone.locator(".k-bar").last.click()
         pane.locator('[data-highlight="' + h + '"]').get_by_text("编辑").click()
-        tap(pane, "分享到观点广场")
-        sheet = fill_preview(phone, published)
+        tap(pane, "分享到企业广场")
+        sheet = fill_preview(phone, published, initial=private)
         assert private not in sheet.inner_text() and sheet.locator("blockquote").count() == 1
         shot(phone, "phone-preview")
         tap(sheet, "返回修改")
@@ -124,9 +125,12 @@ def exercise(browser):
         assert published not in desk.locator("#plaza").inner_text()
         print("PASS two browsers, independent thread, replies, quote and withdrawn source")
         visit(phone, CID)
-        tap(select(phone, x, x, -13, -2), "写见解")
-        fill_preview(phone, "选句后发表 " + prefix)
-        tap(sheet, "确认发布")
+        tap(select(phone, x, x, -13, -2), "写笔记")
+        pane.locator("textarea").fill("选句后发表 " + prefix)
+        tap(pane, "保存笔记")
+        tap(pane, "公开给同事")
+        pane.wait_for(state="hidden")
+        tap(phone, "文章评论与转发")
         sheet.get_by_text("选句后发表 " + prefix, exact=True).wait_for()
         tap(sheet, "写评论")
         sheet.locator("textarea").fill("直接评论 " + prefix)
@@ -148,7 +152,7 @@ def exercise(browser):
         phone.locator("#plaza").get_by_text("直接评论 " + prefix, exact=True).wait_for()
         tap(phone, "我的发布")
         phone.locator("#plaza").get_by_text("转发与讨论 " + prefix, exact=True).wait_for()
-        print("PASS selection comment, direct comment, forward, related posts and personal tabs")
+        print("PASS public note, direct comment, forward, related posts and personal tabs")
         admin = start(browser, PORT, "demo.admin", 390, errors)
         admin.set_default_timeout(45000)
         pages.append(admin)

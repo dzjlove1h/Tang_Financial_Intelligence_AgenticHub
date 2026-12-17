@@ -44,6 +44,11 @@ class Scope:
 def capture(db, actor: Actor, content: UUID, version: int, *, write: bool = False) -> Scope:
     """Authorize only the fixed summary purpose. A DeepSeek-only grant never authorizes GLM."""
     m = load_manifest(db, actor, content, version, write=write, video=True)
+    return authorized_scope(db, m)
+
+
+def authorized_scope(db, m: Manifest) -> Scope:
+    """Check summary and per-media export rights on an already authorized manifest."""
     db.execute(
         """SELECT kind,export_allowed,deepseek_summary_allowed FROM data.retention_policies
         WHERE source_id=%s AND storage_allowed""",
@@ -204,7 +209,7 @@ def store(db, scope: Scope, mid: str, ref: ImageRef, result: manual_image.Vision
 def collect(db, scope: Scope, visual: list[tuple[VideoRef, list[dict]]] | None = None) -> Material:
     """Join live image checkpoints and pre-existing video results in the version's original order."""
     m = scope.manifest
-    files = hits(db, scope, rows=True)
+    files = hits(db, scope, rows=True) if scope.allow_transcript else {}
     supplements = {}
     for ref, events in visual or []:
         if not scope.allow_native or m.videos.get(ref.sha256) != str(ref.object_id):

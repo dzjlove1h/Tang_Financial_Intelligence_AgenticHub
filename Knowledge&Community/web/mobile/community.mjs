@@ -7,7 +7,7 @@ const BASE = "/v1/community/";
 const messages = {401:"请重新登录",403:"当前没有操作权限，或来源许可已变更",404:"内容已撤回或当前不可见",
   409:"内容或许可已变化，请刷新后再试",412:"另一端已修改记录，请重新打开",413:"图片或文字过长",
   422:"请核对文章版本、选区和文字长度",428:"请先确认将公开的内容"};
-const kinds = {original:"原创观点",quote_article:"转发文章",quote_highlight:"分享划线",quote_post:"引用观点",selection_comment:"选句见解",selection:"选句见解"};
+const kinds = {original:"原创观点",quote_article:"转发文章",quote_highlight:"分享划线",quote_post:"引用观点",selection_comment:"笔记",selection:"笔记",note:"笔记"};
 const row = (...items) => el("div","c-actions",...items);
 const hint = value => el("p","c-hint",value);
 const text = value => el("p","c-text",value);
@@ -116,14 +116,15 @@ export function createCommunity(member) {
       if(post) box.append(act("查看原观点",()=>detail(card.post_id)));
       else if(card.can_read && card.content_id) box.append(row(
         act("查看发布时原文",()=>openArticle(card.content_id,card.version)),
-        act("读最新版",()=>openArticle(card.content_id))));
+        act("读最新版",()=>openArticle(card.content_id)),
+        globalThis.follows && act("关注作者",()=>globalThis.follows.fromContent(card.content_id))));
       else box.append(hint("仅可查看获准引文"));
     }
     return box;
   }
   function byline(item,context) {
     return el("div","c-by",el("i","c-initial",Array.from(item.author)[0]),
-      el("b",null,item.author),context && el("small",null,context),el("time",null,date(item.created_at)));
+      el("b",null,item.author),context && el("small",null,context),el("time",null,date(item.created_at)+(item.edited_at?" · 已编辑":"")));
   }
   const badge=item=>item.group_id ? el("span","g-badge","仅群组 · "+groups.label(item.group_id)) : null;
   function actions(item,type,back) {
@@ -133,6 +134,7 @@ export function createCommunity(member) {
       const url=type+"/"+item.id+(task==="delete" ? "" : "/"+task);
       const confirm=act(label,async()=>{
         await api(url,null,["delete","citation"].includes(task)?"DELETE":"POST");
+        if(item.kind==="note") globalThis.privateReader?.sync?.();
         if(type==="posts" && task!=="citation") close();
         else await back();
         if(active()) await refreshFeed();
@@ -182,9 +184,10 @@ export function createCommunity(member) {
       entry.dataset.comment=item.id;
       if(item.status!=="published") entry.append(hint("此评论已移除"));
       else {
-        entry.append(byline(item,item.content_version ? "第 "+item.content_version+" 版" : "帖内讨论"));
+        entry.append(byline(item,kinds[item.kind] || (item.content_version ? "第 "+item.content_version+" 版" : "帖内讨论")));
         if(item.group_id) entry.append(badge(item));
         if(item.parent_id) entry.append(el("small","c-address","回复 "+(names.get(item.parent_id)||"上级评论")));
+        if(item.kind==="note" && item.quote) entry.append(el("blockquote","c-parent",item.quote));
         entry.append(text(item.body));
         const card=citation(item.citation);
         if(card) entry.append(card);
@@ -245,6 +248,15 @@ export function createCommunity(member) {
       refreshPage=()=>detail(id,pages,true);
     },refresh);
   }
+  // 阅读页、划线详情和转发编辑器共用同一次查询，离开该文档后不保留。
+  const policyCache=new WeakMap();
+  function permissions(doc) {
+    if(!policyCache.has(doc)) policyCache.set(doc,api("articles/"+doc.id+"/permissions").catch(error=>{
+      policyCache.delete(doc);
+      throw error;
+    }));
+    return policyCache.get(doc);
+  }
   function policy(doc,source,back) {
     const check=el("input");
     check.type="checkbox";
@@ -257,6 +269,8 @@ export function createCommunity(member) {
       if(!basis.value.trim() || !cap.value || !cap.checkValidity()) throw new Error("请填写有效的字数及授权依据");
       await api("/v1/sources/"+source.source_id+"/quote-permission",
         {allow_article:check.checked,max_excerpt:Number(cap.value),basis:basis.value.trim()},"PUT");
+      policyCache.delete(doc);
+      globalThis.privateReader?.sync?.();
       await back();
       if(active()) void refreshFeed();
     },"primary");
@@ -268,7 +282,7 @@ export function createCommunity(member) {
   function article(doc,pages=1,refresh=false) {
     const back=()=>article(doc,pages);
     const path="articles/"+doc.id;
-    return load("文章评论",()=>Promise.all([api(path+"/permissions"),list(path+"/comments",pages),api(path+"/reactions")]),([access,data,flags])=>{
+    return load("文章评论",()=>Promise.all([permissions(doc),list(path+"/comments",pages),api(path+"/reactions")]),([access,data,flags])=>{
       const enabled=access.items.some(s=>s.allow_article);
       const section=el("div","c-options",hint("第 "+doc.version+" 版 · 可选择有阅读权的同事或指定群组"),
         activity.feedback({id:doc.id,...flags},"articles",back),
@@ -293,31 +307,31 @@ export function createCommunity(member) {
   }
   async function compose(base,back,context,saved={}) {
     const kind=base.kind;
-    const isSelection=kind==="selection_comment";
     const needsArticle=!!base.content_id;
-    const audience=isSelection ? "可阅读本文的同事" : "本企业全体成员";
-    const title=kind==="quote_highlight"?"分享到观点广场":kinds[kind];
+    const title=kind==="quote_highlight"?"分享到企业广场":kinds[kind];
     const stamp=show(title,hint("核对可见范围…"));
-    let destination;
-    try {
-      const initial=Object.hasOwn(saved,"body") ? saved.group_id :
-        (active() && !form.hidden && groups.filter.value!=="org" ? groups.filter.value : "");
-      await groups.refresh();
-      if(page!==stamp) return;
-      destination=groups.picker(initial,kind==="quote_post" && context.group_id,isSelection);
-    } catch(error) {
-      if(page===stamp) show(title,hint(error.message),act("返回",back));
-      return;
-    }
-    const options=needsArticle ? (await api("articles/"+base.content_id+"/permissions").catch(error=>{
+    const options=needsArticle ? (await permissions(context).catch(error=>{
       if(stamp===page) show(title,hint(error.message),act("返回",back));
       return null;
     }))?.items : [];
     if(!options || stamp!==page) return;
     const enabled=options.filter(s=>kind==="quote_article" ? s.allow_article : s.max_excerpt>0);
     if(needsArticle && !enabled.length) {
-      show(title,hint("该来源尚未开放"+(kind==="quote_article"?"整篇转发":"文字摘录")+"。请联系管理员开通引用许可。"),
-        hint("没有发布任何内容。你仍可在文章下写普通评论。"),act("返回文章评论",back));
+      const message=kind==="quote_article"
+        ? "该来源尚未开放整篇转发，不能转发到企业广场。可以在文章下写评论。"
+        : "该来源尚未开放文字摘录，选文不能发到企业广场。你的笔记不受影响。";
+      show(title,hint(message),act("知道了",close,"primary"));
+      return;
+    }
+    let destination;
+    try {
+      const initial=Object.hasOwn(saved,"body") ? saved.group_id :
+        (active() && !form.hidden && groups.filter.value!=="org" ? groups.filter.value : "");
+      await groups.refresh();
+      if(page!==stamp) return;
+      destination=groups.picker(initial,kind==="quote_post" && context.group_id,false);
+    } catch(error) {
+      if(page===stamp) show(title,hint(error.message),act("返回",back));
       return;
     }
     const picker=el("select","k-input");
@@ -327,12 +341,12 @@ export function createCommunity(member) {
     if(saved.source_id) picker.value=saved.source_id;
     const input=el("textarea","k-input");
     input.rows=5;input.maxLength=5000;input.value=saved.body || "";
-    input.placeholder=isSelection?"写下你对这段话的见解":"写下要公开的观点";
+    input.placeholder="写下要公开的观点";
     const file=el("input","c-file");
     file.type="file";file.accept="image/jpeg,image/png,image/webp";
-    const selected=base.segments?.map(s=>s.selected_text).join("\n");
     const preview=act("预览发布",async()=>{
       if(!input.value.trim()) return input.focus();
+      if(Array.from(input.value).length>5000) throw new Error("观点最多 5000 字，请缩短后再预览。");
       const current=page;
       const body={...base,body:input.value,...destination.fields()};
       if(needsArticle) body.source_id=picker.value;
@@ -343,41 +357,36 @@ export function createCommunity(member) {
       if(page!==current) return;
       const shown=await api("publication-previews",body);
       if(page!==current) return;
-      const target=isSelection ? "articles/"+base.content_id+"/comments" : "posts";
       const op=key();
       const confirm=act("确认发布",async()=>{
         const view=page;
-        const result=await api(target,{...body,operation_id:op,preview_token:shown.preview_token});
+        const result=await api("posts",{...body,operation_id:op,preview_token:shown.preview_token});
         if(page!==view) return;
-        if(isSelection) await back();
-        else {
-          if(active()) {query="";inputSearch.value="";groups.filter.value=body.group_id||"";tab="posts";depth=1;void refreshFeed();}
-          await detail(result.id);
-        }
+        if(active()) {query="";inputSearch.value="";groups.filter.value=body.group_id||"";tab="posts";depth=1;void refreshFeed();}
+        await detail(result.id);
       },"primary");
       const img=body.image && el("img","c-image");
       if(img) {img.src="data:image/"+(body.image.startsWith("iV")?"png":body.image.startsWith("Ukl")?"webp":"jpeg")+";base64,"+body.image;img.alt="待公开附图";}
-      const range=shown.group_id ? "仅群组 · "+shown.group_name+(isSelection?" · 需原文阅读权":"") : audience;
+      const range=shown.group_id ? "仅群组 · "+shown.group_name : "本企业全体成员";
       show("发布预览",el("p","c-audience","可见范围 · "+range),text(shown.body),img,citation(shown.citation,true),
         hint("确认后将以你的昵称发布。预览 5 分钟内有效。"),
         row(act("返回修改",()=>compose(base,back,context,body)),confirm));
     },"primary");
     show(title,destination.node,
-      kind==="quote_highlight" && hint("仅分享确认过的选文。私人笔记、颜色和上下文保持私密。"),
+      kind==="quote_highlight" && hint("选文和下方正文会一起发布到企业广场。请在预览前核对正文。"),
       needsArticle && el("div","c-context",el("strong",null,context?.title || "文章"),hint("引用第 "+base.version+" 版")),
-      selected && el("blockquote","c-parent",selected),
       kind==="quote_post" && el("blockquote","c-parent",context.author+" · "+context.body),
       needsArticle && picker,input,
       kind==="original" && el("label","c-file-label",saved.image?"已选择附图，可重新选择":"附一张图片（可选，最多 1.2 MB）",file),
       row(act("取消",back),preview));
     if(!needsArticle) input.focus();
   }
-  function selection(doc,segments) {
-    return compose({kind:"selection_comment",content_id:doc.id,version:doc.version,segments},()=>article(doc),doc);
+  function reply(doc,item) {
+    return commentEditor("comments/"+item.id+"/replies",()=>article(doc),{...item,content_id:doc.id});
   }
-  function share(doc,highlight) {
+  function share(doc,highlight,body="") {
     return compose({kind:"quote_highlight",content_id:doc.id,version:doc.version,
-      highlight_id:highlight.id,highlight_revision:highlight.revision},()=>article(doc),doc);
+      highlight_id:highlight.id,highlight_revision:highlight.revision},()=>article(doc),doc,{body});
   }
 
   const groups=createGroups({api,admin,show,load,act,
@@ -460,11 +469,13 @@ export function createCommunity(member) {
     if(document.hidden) return;
     groups.watch();
     activity.sync();
+    document.dispatchEvent(new Event("member-sync"));
     if(active() && !dialog.open) void refreshFeed();
     if(refreshPage && !dialog.querySelector("details[open]")) void refreshPage();
   }
   window.addEventListener("focus",sync);
   document.addEventListener("visibilitychange",sync);
   window.setInterval(sync,30000);
-  return {plaza,article,selection,share,myEntry:activity.myEntry,libraryEntry:activity.libraryEntry,track:activity.track};
+  return {plaza,article,permissions,reply,share,myEntry:activity.myEntry,libraryEntry:activity.libraryEntry,
+    track:activity.track,account:activity.account};
 }

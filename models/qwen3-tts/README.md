@@ -2,6 +2,8 @@
 
 使用 Qwen3-TTS 0.6B CustomVoice 将文本生成 WAV 文件。服务仅监听本机 `127.0.0.1:8008`，模型加载一次，任务按顺序执行。推理后端为 `faster-qwen3-tts`，使用 `.venv-stream` 独立环境，模型权重仍为本地原有文件。
 
+[实时摘要朗读](API接口手册.md#实时朗读)使用 `POST /tts/live`，在同一 GPU 工作线程中流式返回 PCM，不保存文本或音频。已有的普通任务及 WAV 下载接口保持不变。
+
 ## 首次安装
 
 本地环境需要 Windows、NVIDIA CUDA 显卡和 `uv`。在仓库根目录的 PowerShell 中执行：

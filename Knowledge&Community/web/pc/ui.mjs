@@ -72,6 +72,9 @@ export function errorText(error) {
   if (error.status === 0) return error.kind === "timeout" ? "中台响应超时" : "连不上数据中台";
   if (error.status === 401) return "中台要求登录：请配置成员令牌或打开本机开发模式";
   if (error.status === 403) return error.code === "same_origin_required" ? "只能从运营台页面发起操作" : "没有权限：这项操作需要管理员";
+  // 运营台服务（serve-pc.mjs）白名单之外的路径：它自己回 404 not_found，不带中台的请求 ID。
+  // 多半是服务启动后代码更新过、进程还是旧版本，和账号权限无关；中台的 404 都带请求 ID。
+  if (error.status === 404 && error.code === "not_found" && !error.requestId) return "运营台服务还是旧版本，没放行这个接口：重启 scripts/serve-pc.mjs 后再试";
   if (error.status === 404) return "找不到，或你没有权限查看";
   if (error.code === "collector_runtime_missing") return "找不到中台的 Python 环境（Data_Platform/.venv）";
   if (error.status === 409) return "状态已变化，刷新后再试";

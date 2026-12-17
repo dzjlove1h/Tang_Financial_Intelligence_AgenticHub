@@ -211,10 +211,13 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .prose strong { font-weight: 650; color: var(--ink); }
 .prose mark { background: color-mix(in srgb, var(--warn) 22%, transparent); color: inherit; border-radius: 2px; padding: 0 1px; }
 .prose a { color: var(--accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; overflow-wrap: anywhere; }
-.prose h2, .prose h3, .prose h4 { margin: 1.6em 0 .7em; font-family: var(--title-face); color: var(--ink); line-height: 1.5; overflow-wrap: anywhere; }
+.prose a.source-link { white-space: nowrap; vertical-align: baseline; }
+.prose p > a.trailing-url { display: flex; width: fit-content; }
+.prose :is(h2, h3, h4, h5, h6) { margin: 1.6em 0 .7em; font-family: var(--title-face); color: var(--ink); line-height: 1.5; overflow-wrap: anywhere; }
 .prose h2 { font-size: 1.14em; font-weight: 700; }
 .prose h3 { font-size: 1.06em; font-weight: 700; }
 .prose h4 { font-size: 1em; font-weight: 650; }
+.prose h5, .prose h6 { font-size: .96em; font-weight: 600; }
 .prose > :first-child { margin-top: 0; }
 .prose blockquote { margin: 0 0 1.1em; padding: 2px 0 2px 14px; border-left: 3px solid var(--line-strong); color: var(--muted); }
 .prose blockquote p { margin-bottom: .5em; }
@@ -235,6 +238,17 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .fig-btn { display: block; width: 100%; margin: 0 auto; border-radius: 6px; overflow: hidden; background: var(--sunk); cursor: zoom-in; }
 .fig.loaded .fig-btn { background: none; }
 .fig img { display: block; width: 100%; height: auto; }
+.fig.source-background img { max-height: 5em; object-fit: contain; }
+.fig[data-texture] { height: .45em; margin: 0 0 .8em; overflow: hidden; pointer-events: none; }
+.fig[data-texture] .fig-btn { height: 100%; border-radius: 0; }
+.fig[data-texture] img { height: 100%; max-height: none; object-fit: cover; object-position: top left; }
+.texture-panel { position: relative; isolation: isolate; padding: 12px 14px; margin-bottom: 1.05em; border-radius: 6px; }
+.texture-panel > .fig[data-texture]:first-child { position: absolute; inset: 0; height: 100%; margin: 0; z-index: -1; border-radius: inherit; opacity: .68; }
+.texture-panel > :last-child { margin-bottom: 0; }
+[data-theme="dark"] .fig[data-texture] { opacity: .12; }
+[data-theme="dark"] .texture-panel > .fig[data-texture]:first-child { opacity: .08; }
+.video-preview { margin: 4px 0 1.1em; }
+.video-preview img { display: block; width: 100%; height: auto; border-radius: 8px; }
 .fig.head { margin: 0 0 18px; }
 .fig.head .fig-btn { border-radius: 10px; }
 .vid { margin: 4px 0 1.1em; }

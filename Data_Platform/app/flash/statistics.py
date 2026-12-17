@@ -36,7 +36,8 @@ SUMMARY = """WITH samples AS (
    max(visible_delivery) max_dom_delivery_ms,
    count(*) FILTER(WHERE visible_ingest>%s) dom_delay_alerts,
    count(*) FILTER(WHERE ingest>%s) delay_alerts,avg(delivery) avg_delivery_ms,
-   avg(official) avg_official_ms FROM samples"""
+   count(official) FILTER(WHERE version=1 AND NOT compensated) live_official_samples,
+   avg(official) FILTER(WHERE version=1 AND NOT compensated) avg_official_ms FROM samples"""
 
 
 def statistics(

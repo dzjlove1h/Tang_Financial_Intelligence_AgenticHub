@@ -1,11 +1,12 @@
-// 实时快讯管理页：财联社电报（cls）、金十数据（jin10）。入口 #/sources?platform=cls|jin10。
+// 实时快讯管理页：财联社电报（cls）、金十数据（jin10）、方程式新闻（eqn）。入口 #/sources?platform=cls|jin10|eqn。
 // 只做采集管理：开关、启停、参数、同步与补采、运行状态、任务记录和异常。快讯阅读在客户端底栏，这里不读正文。
 // 快讯由中台常驻进程采集，不进文章任务队列，也不调用 /pc/workers；关闭本页不影响采集。
-// 契约见 Data_Platform/docs/008-财经快讯API.md「管理和监控」。
+// 三路共用这一页和同一组接口，各自的配置与状态独立；方程式新闻轮询公开 REST 接口，另有三路频道健康，不展示页面观察（DOM）指标。
+// 契约见 Data_Platform/docs/008-财经快讯API.md「管理和监控」与 015-方程式新闻加密货币专栏设计.md。
 import { api, invalidate } from "./api.mjs";
 import {
-  PLATFORMS, FLASH_OPTIONS, FAILURE_STATUS, platformOf, flashStatus, flashActions, flashOptionErrors, flashOptionsDiff,
-  flashStatsOf, flashRunOf, flashReason, flashStage, failureRetryable, backfillError, hourly, ms, percent, when, duration, uuid, time,
+  PLATFORMS, FAILURE_STATUS, platformOf, flashStatus, flashActions, flashOptionsFor, flashOptionErrors, flashOptionsDiff, flashModeText, eqnChannels,
+  flashStatsOf, flashRunOf, flashReason, flashStage, failureRetryable, backfillError, hourly, ms, percent, officialLatency, liveAdded, when, whenSec, duration, uuid, time,
 } from "./model.mjs";
 import { esc, icon, pfIcon, toast, confirmAction, errorText, errorBlock, loading } from "./ui.mjs";
 
@@ -29,16 +30,44 @@ function failText(error) {
 }
 const transient = (error) => error && (error.status === 0 || error.status === 502 || error.status >= 500);
 
+// 方程式新闻三路频道：每路一张卡片，健康、degraded 的原因、检查与入库时间、失败、重试与补缺口。时间精确到秒。
+function channelsBlock(s) {
+  const channels = eqnChannels(s);
+  if (!channels.length) return '<div class="callout off eqn-channels"><b>读不到三路频道状态</b>中台设置里没有 checkpoint.channels。</div>';
+  const at = (iso) => (iso ? esc(whenSec(iso)) : "—");
+  const reply = (c) => (c.httpStatus === 304 ? "<small>304 无变化</small>" : c.httpStatus ? `<small>HTTP ${c.httpStatus}</small>` : "");
+  const gap = (c) => (c.recovering ? "正在补缺口" : c.gap ? `缺口自编号 ${esc(c.gap.from ?? "—")} 起${c.gap.reason ? `<small>${esc(flashReason(c.gap.reason))}</small>` : ""}` : "无");
+  const n = (v) => v.toLocaleString("zh-CN");
+  return `<div class="eqn-channels" role="list" aria-label="三路频道健康">${channels.map((c) => `
+    <section class="eqn-channel" role="listitem" data-channel="${c.key}" aria-label="${esc(c.label)}频道">
+      <header><b>${esc(c.label)}</b><span class="tag ${TONE[c.tone]}">${esc(c.text)}</span>${c.native ? `<small>上游「${esc(c.native)}」</small>` : ""}</header>
+      ${c.why.length ? `<p class="why">${esc(c.why.join("、"))}</p>` : ""}
+      <dl class="facts">
+        <dt>最近检查</dt><dd>${at(c.lastCheck)}${reply(c)}</dd>
+        <dt>最近成功</dt><dd>${at(c.lastSuccess)}</dd>
+        <dt>最新发布</dt><dd>${at(c.publishedAt)}${c.latestId ? `<small>编号 ${esc(c.latestId)}</small>` : ""}</dd>
+        <dt>最近入库</dt><dd>${at(c.lastStored)}</dd>
+        <dt>检查</dt><dd>${n(c.checks)} 次<small>304 无变化 ${n(c.notModified)} 次</small></dd>
+        <dt>连续失败</dt><dd>${n(c.failures)}</dd>
+        <dt>最近错误</dt><dd>${c.lastError ? `${esc(flashReason(c.lastError))}<code>${esc(c.lastError)}</code>` : "无"}</dd>
+        <dt>下次重试</dt><dd>${at(c.nextRetry)}</dd>
+        <dt>补缺口</dt><dd>${gap(c)}</dd>
+      </dl></section>`).join("")}</div>`;
+}
+
 export function flashPage(view, p) {
   const mine = ++mount;
   clearTimeout(pollTimer);
   const st = stateOf(p.id);
+  // 方程式新闻轮询公开 REST 接口：没有页面可开，文案与指标按接口轮询说明。
+  const rest = p.rest === true;
   view.className = "view split";
   view.innerHTML = `
     <section class="pane flash-page" aria-label="${esc(p.name)}采集管理">
       <div class="head"><div>
         <h1 class="with-pf">${pfIcon(p.id, { size: "lg" })}${esc(p.name)}</h1>
-        <p class="sub">实时快讯，中台常驻进程独立采集，不进文章任务队列；关闭运营台不影响采集。阅读请用客户端底部「财经电报」。</p></div>
+        <p class="sub">${rest ? `${esc(p.desc)}，中台常驻进程轮询三路公开接口独立采集，不进文章任务队列；关闭运营台不影响采集。阅读请用客户端「财经电报 › 加密货币」。`
+          : "实时快讯，中台常驻进程独立采集，不进文章任务队列；关闭运营台不影响采集。阅读请用客户端底部「财经电报」。"}</p></div>
         <div class="tools">
           <select class="select" id="pf" aria-label="平台">${PLATFORMS.map((x) => `<option value="${x.id}" ${x.id === p.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select>
           <button class="btn small ghost" data-refresh>${icon("retry")}刷新</button></div></div>
@@ -89,15 +118,19 @@ export function flashPage(view, p) {
       </div>
       <dl class="facts flash-facts">
         ${fact("期望", esc({ running: "运行", paused: "暂停", stopped: "停止" }[s.desired] ?? s.desired ?? "—"))}
-        ${fact("实际", esc({ running: "运行中", paused: "已暂停", stopped: "已停止", connecting: "连接中", retrying: "重连中", blocked: "已阻断" }[s.state] ?? s.state ?? "—"))}
-        ${fact("健康", esc({ running: "正常", heartbeat_timeout: "心跳超时", stopped: "停止", paused: "暂停", blocked: "阻断", retrying: "重试中", connecting: "连接中" }[s.health] ?? s.health ?? "—"))}
-        ${fact("最近心跳", at(s.heartbeat_at))}${fact("最近接收", at(s.received_at))}${fact("连接时间", at(s.connected_at))}
+        ${fact("实际", esc({ running: "运行中", paused: "已暂停", stopped: "已停止", connecting: "连接中", retrying: rest ? "重试中" : "重连中", blocked: "已阻断" }[s.state] ?? s.state ?? "—"))}
+        ${fact("健康", esc({ running: "正常", heartbeat_timeout: "心跳超时", stopped: "停止", paused: "暂停", blocked: "阻断", retrying: "重试中", connecting: "连接中",
+          degraded: "部分频道异常", rate_limited: "上游限流" }[s.health] ?? s.health ?? "—"))}
+        ${fact("最近心跳", at(s.heartbeat_at))}${fact("最近接收", at(s.received_at))}${fact(rest ? "开始轮询" : "连接时间", at(s.connected_at))}
         ${fact("进程启动", at(s.worker_started_at))}${fact("已运行", s.uptime_seconds == null ? "—" : duration(s.uptime_seconds * 1000))}
         ${fact("下次重试", at(s.next_retry_at))}${fact("连续失败", s.failures ?? "—")}
         ${fact("最近错误", s.last_error ? `${esc(flashReason(s.last_error))}<code>${esc(s.last_error)}</code>` : "无")}
-        ${fact("断点", s.checkpoint?.published_at ? `${when(s.checkpoint.published_at)}` : "—")}${fact("代数", s.generation ?? "—")}
+        ${rest ? `${fact("基线起点", at(s.checkpoint?.since))}${fact("限流至", s.checkpoint?.limited_until ? at(s.checkpoint.limited_until) : "未限流")}`
+          : fact("断点", s.checkpoint?.published_at ? `${when(s.checkpoint.published_at)}` : "—")}${fact("代数", s.generation ?? "—")}
       </dl>
-      <p class="hint">没有新快讯不代表掉线，以心跳为准。期望运行但超过 3 个心跳没有回报才显示心跳超时。</p>`;
+      ${rest ? channelsBlock(s) : ""}
+      <p class="hint">${rest ? "没有新异动不代表掉线：三路频道各按轮询间隔检查，304 或空结果也是一次正常检查。健康以每路的最近检查、最近成功与连续失败为准，不按最新一条的发布时间判断；期望运行但超过 3 个心跳没有回报才显示心跳超时。"
+        : "没有新快讯不代表掉线，以心跳为准。期望运行但超过 3 个心跳没有回报才显示心跳超时。"}</p>`;
     box.querySelector("[data-enable]")?.addEventListener("click", () => toggle("enabled"));
     box.querySelector("[data-collector]")?.addEventListener("click", () => toggle("collector"));
     box.querySelectorAll("[data-cmd]").forEach((b) => (b.onclick = () => command(b.dataset.cmd, b)));
@@ -110,7 +143,8 @@ export function flashPage(view, p) {
     const what = which === "enabled" ? "平台开关" : "采集器开关";
     const ok = await confirmAction({
       title: `${on ? "打开" : "关闭"}${p.name}${what}`, confirm: on ? "打开" : "关闭", danger: !on,
-      body: `<p>只影响${esc(p.name)}，其他五个平台不受影响。</p>${on ? "<p>两个开关都打开且期望为运行时才会采集；之前暂停或停止过的，需要再点恢复或启动。</p>" : "<p>关闭后采集进程关闭页面待命，已入库的快讯保留。</p>"}`,
+      body: `<p>只影响${esc(p.name)}，其他平台不受影响。</p>${on ? "<p>两个开关都打开且期望为运行时才会采集；之前暂停或停止过的，需要再点恢复或启动。</p>"
+        : rest ? "<p>关闭后停止轮询，采集进程待命，已入库的异动保留。</p>" : "<p>关闭后采集进程关闭页面待命，已入库的快讯保留。</p>"}`,
     });
     if (!ok) return;
     try {
@@ -128,13 +162,19 @@ export function flashPage(view, p) {
     if (busy) return;
     const label = button.textContent;
     const danger = action === "stop";
-    const body = {
+    const body = (rest ? {
+      start: "<p>请求采集进程开始轮询价格异动、OI 异动、重大行情三路公开接口。</p>",
+      pause: "<p>暂停后停止轮询，进程待命，已入库的异动保留；之后用恢复继续。</p>",
+      resume: "<p>恢复轮询，进程会从三路频道各自的断点核对。</p>",
+      restart: "<p>清除退避并递增代数，采集进程会重新开始轮询。期间可能短暂中断，各频道断点之后的异动会核对补入。</p>",
+      stop: "<p>停止后不再采集，需要手动启动。已入库的异动保留。</p><p class=\"hint\">只是想临时停一下，用暂停更合适。</p>",
+    } : {
       start: "<p>请求采集进程连接页面并开始常驻采集。</p>",
       pause: "<p>暂停后采集进程关闭页面待命，已入库的快讯保留；之后用恢复继续。</p>",
       resume: "<p>恢复常驻采集，进程会重新连接页面并从断点核对。</p>",
       restart: "<p>清除退避并递增代数，采集进程会重新打开页面。期间可能短暂中断，断点之后的快讯会核对补入。</p>",
       stop: "<p>停止后不再采集，需要手动启动。已入库的快讯保留。</p><p class=\"hint\">只是想临时停一下，用暂停更合适。</p>",
-    }[action];
+    })[action];
     if (!(await confirmAction({ title: `${label}${p.name}`, body: `${body}<p class="hint">只作用于${esc(p.name)}，其他平台不受影响。</p>`, confirm: label, danger }))) return;
     busy = true;
     const buttons = block("status").querySelectorAll("[data-cmd]");
@@ -192,6 +232,29 @@ export function flashPage(view, p) {
     const n = (v) => (v == null ? "—" : v.toLocaleString("zh-CN"));
     const bars = st.range === "7d" ? null : hourly(s, { hours: 24 });
     const peak = bars ? Math.max(1, ...bars.map((b) => b.added)) : 1;
+    const chart = bars ? `<div class="flash-hours" role="img" aria-label="过去 24 小时每小时新增">${bars.map((b) => `<i style="--h:${Math.round((b.added / peak) * 100)}" class="${b.added ? "" : "zero"}" title="${esc(when(new Date(b.at).toISOString()))} 起 1 小时新增 ${b.added} 条"></i>`).join("")}</div>
+        <div class="flash-hours-axis"><span>24 小时前</span><span>现在</span></div>` : "";
+    // 方程式新闻：没有重点标记和页面观察指标；新增拆成实时与补采，实时延迟只看实时样本。
+    if (rest) {
+      const latency = officialLatency(s);
+      return `<div class="flash-tiles">
+          ${tile("新增", n(s.added), `实时 ${n(liveAdded(s))} · 补采 ${n(s.compensated)}`)}
+          ${tile("实时延迟", latency.text, latency.skew ? `上游时间比本机快，实时样本 ${n(latency.samples)} 个` : latency.samples ? `官方发布至入库，实时样本 ${n(latency.samples)} 个` : "补采与启动基线不计入")}
+          ${tile("更正", n(s.updates), `撤回 ${n(s.withdrawn)}，两者不相加`)}
+          ${tile("入库耗时 P95", ms(s.p95_ms), `P50 ${ms(s.p50_ms)} · 最大 ${ms(s.max_ms)}`)}
+          ${tile("重复", n(s.duplicates), `拒收 ${n(s.rejected)}`)}
+          ${tile("失败", n(s.failures), `未结 ${n(s.unresolved)}`)}
+        </div>
+        <dl class="facts flash-facts">
+          <dt>补采</dt><dd>${n(s.compensated)} 条（含启动基线），不提醒、不计入实时延迟</dd><dt>实时样本</dt><dd>${n(s.live_official_samples)} 个</dd>
+          <dt>重试</dt><dd>安排 ${n(s.retries)} 次</dd>
+          <dt>耗时样本</dt><dd>${n(s.measured)} 个，P99 ${ms(s.p99_ms)}</dd>
+          <dt>超限</dt><dd>${n(s.delay_alerts)} 次超过 ${ms(s.delay_alert_ms)}（接收至提交）</dd>
+          <dt>重点</dt><dd>上游不提供</dd>
+        </dl>
+        ${chart}
+        <p class="hint">实时延迟是上游官方发布到入库，只统计实时入库的样本；入库耗时是采集进程接收到事务提交。304 与空结果是正常检查，不计入任何条数。方程式新闻是接口轮询，没有页面观察指标。</p>`;
+    }
     return `<div class="flash-tiles">
         ${tile("新增", n(s.added), st.range === "today" ? "北京时间今天" : `今天 ${n(s.today)}`)}
         ${tile("重点", n(s.important), `占新增 ${percent(s.important_ratio)}`)}
@@ -222,10 +285,10 @@ export function flashPage(view, p) {
     const end = Math.floor(Date.now() / 60000) * 60000;
     const start = end - Math.min(recovery, 1800) * 1000;
     const disabled = sync.enabled ? "" : `disabled title="${esc(sync.why)}"`;
-    box.innerHTML = `<div class="section-head"><h2>同步与补采</h2><span class="note">只能核对页面当前可见的窗口，找不回的缺口会保留为异常</span></div>
+    box.innerHTML = `<div class="section-head"><h2>同步与补采</h2><span class="note">${rest ? "按三路接口分页核对，找不回的缺口会保留为异常" : "只能核对页面当前可见的窗口，找不回的缺口会保留为异常"}</span></div>
       <div class="flash-recover">
-        <div><b>同步当前列表</b><p class="hint">重新核对页面上现在能看到的快讯，补入漏掉的。</p>
-          <button class="btn small" data-sync ${disabled}>${icon("retry")}同步当前列表</button></div>
+        <div><b>${rest ? "同步三路频道" : "同步当前列表"}</b><p class="hint">${rest ? "立即重新请求价格异动、OI 异动、重大行情三路接口的最新一页，补入漏掉的。" : "重新核对页面上现在能看到的快讯，补入漏掉的。"}</p>
+          <button class="btn small" data-sync ${disabled}>${icon("retry")}${rest ? "同步三路频道" : "同步当前列表"}</button></div>
         <form data-backfill novalidate><b>区间补采</b><p class="hint">按本机时间填写，单次跨度不超过 ${esc(duration(recovery * 1000))}。</p>
           <div class="flash-range"><label>开始<input type="datetime-local" class="select" name="start" value="${local(start)}" ${disabled}></label>
             <label>结束<input type="datetime-local" class="select" name="end" value="${local(end)}" ${disabled}></label>
@@ -250,10 +313,11 @@ export function flashPage(view, p) {
   async function recover(params, { reuse = null } = {}) {
     if (busy) return;
     const body = reuse ?? { ...params, operation_id: uuid() };
-    const label = body.action === "sync" ? "同步当前列表" : "区间补采";
+    const label = body.action === "sync" ? (rest ? "同步三路频道" : "同步当前列表") : "区间补采";
     if (!reuse) {
       const range = body.action === "backfill" ? `<p>区间 ${esc(when(body.start_time))} 至 ${esc(when(body.end_time))}。</p>` : "";
-      if (!(await confirmAction({ title: `${p.name}${label}`, confirm: label, body: `${range}<p>只核对当前可见窗口，结果在下方和任务记录里跟踪。</p>` }))) return;
+      if (!(await confirmAction({ title: `${p.name}${label}`, confirm: label,
+        body: `${range}<p>${rest ? "按三路接口分页核对" : "只核对当前可见窗口"}，结果在下方和任务记录里跟踪。</p><p class="hint">只作用于${esc(p.name)}，其他平台不受影响。</p>` }))) return;
     }
     busy = true;
     st.last = { body, label, status: "sending" };
@@ -314,14 +378,14 @@ export function flashPage(view, p) {
       }
       if (!alive()) return;
       const rows = st.runs.items;
-      box.innerHTML = `<div class="section-head"><h2>采集任务记录</h2><span class="note">常驻连接、手动同步和区间补采，按创建时间倒序</span></div>
+      box.innerHTML = `<div class="section-head"><h2>采集任务记录</h2><span class="note">${rest ? "常驻轮询" : "常驻连接"}、手动同步和区间补采，按创建时间倒序</span></div>
         ${rows.length ? `<div class="table-wrap"><table class="grid compact flash-runs"><thead><tr><th>触发</th><th>状态</th><th>创建</th><th>区间</th><th class="num">新增</th><th class="num">更新</th><th class="num">重复</th><th class="num">拒收</th><th class="num">补偿</th><th class="num">耗时</th></tr></thead>
           <tbody>${rows.map((r) => `<tr><td class="main">${esc(r.triggerText)}<small>${esc(r.id.slice(0, 8))}${r.attempts > 1 ? ` · 第 ${r.attempts} 次` : ""}</small></td>
             <td><span class="state ${RUN_TONE[r.status] ?? "off"}">${esc(RUN_STATUS[r.status] ?? r.status)}</span></td><td>${when(r.created_at)}</td>
             <td>${r.start_time ? `${esc(when(r.start_time))} 至 ${esc(when(r.end_time))}` : '<span class="sample">—</span>'}</td>
             <td class="num">${r.inserted}</td><td class="num">${r.updated}</td><td class="num">${r.duplicates}</td><td class="num">${r.rejected}</td><td class="num">${r.compensated}</td>
             <td class="num">${r.status === "running" ? `已 ${duration(r.elapsed)}` : duration(r.elapsed)}</td></tr>`).join("")}</tbody></table></div>
-          ${st.runs.cursor ? '<div class="more"><button class="btn small" data-more-runs>加载更多</button></div>' : ""}` : '<div class="empty"><b>还没有任务记录</b>启动后常驻连接会出现在这里</div>'}`;
+          ${st.runs.cursor ? '<div class="more"><button class="btn small" data-more-runs>加载更多</button></div>' : ""}` : `<div class="empty"><b>还没有任务记录</b>启动后${rest ? "常驻轮询" : "常驻连接"}会出现在这里</div>`}`;
       box.querySelector("[data-more-runs]")?.addEventListener("click", (e) => { e.target.disabled = true; loadRuns({ more: true }); });
     } catch (error) {
       if (!alive()) return;
@@ -391,9 +455,11 @@ export function flashPage(view, p) {
     if (s?.error) { box.innerHTML = errorBlock(s.error); bindReload(box); return; }
     const o = s.options ?? {};
     const ro = s.manageable ? "" : "disabled";
-    box.innerHTML = `<div class="insp-head"><h3>采集参数</h3><p class="sub">${pfIcon(p.id, { size: "xs" })} ${esc(p.name)} · 模式 ${esc(o.mode === "public_dom" ? "公开页面观察" : o.mode ?? "—")}</p></div>
+    // 只列这个平台适用的参数：方程式新闻有轮询间隔，没有页面类参数；两路页面快讯反之。
+    const OPTIONS = flashOptionsFor(p.id);
+    box.innerHTML = `<div class="insp-head"><h3>采集参数</h3><p class="sub">${pfIcon(p.id, { size: "xs" })} ${esc(p.name)} · 模式 ${esc(flashModeText(o.mode))}</p></div>
       <form class="flash-config" data-config novalidate>
-        ${FLASH_OPTIONS.map((x) => `<label class="flash-opt"><span>${esc(x.label)}<small>${x.min}–${x.max} ${esc(x.unit)}${x.hint ? `。${esc(x.hint)}` : ""}</small></span>
+        ${OPTIONS.map((x) => `<label class="flash-opt"><span>${esc(x.label)}<small>${x.min}–${x.max} ${esc(x.unit)}${x.hint ? `。${esc(x.hint)}` : ""}</small></span>
           <span class="flash-input"><input type="number" class="select" name="${x.key}" min="${x.min}" max="${x.max}" step="1" value="${o[x.key] ?? x.def}" ${ro}><em>${esc(x.unit)}</em></span>
           <i class="field-error" data-err="${x.key}"></i></label>`).join("")}
         <div class="flash-save"><button class="btn primary" data-save disabled>保存参数</button><button type="button" class="btn ghost" data-reset disabled>撤销改动</button></div>
@@ -401,12 +467,12 @@ export function flashPage(view, p) {
       </form>
       ${s.restart_required?.length ? `<div class="callout off"><b>以下环境配置需重建采集进程</b>${s.restart_required.map((k) => `<code>${esc(k)}</code>`).join(" ")}<small>由中台部署管理，运营台不修改。</small></div>` : ""}`;
     const form = box.querySelector("[data-config]");
-    const draft = () => Object.fromEntries(FLASH_OPTIONS.map((x) => [x.key, form.elements[x.key].value === "" ? NaN : Number(form.elements[x.key].value)]));
+    const draft = () => Object.fromEntries(OPTIONS.map((x) => [x.key, form.elements[x.key].value === "" ? NaN : Number(form.elements[x.key].value)]));
     const check = () => {
       const d = draft();
-      const errors = flashOptionErrors(d);
-      FLASH_OPTIONS.forEach((x) => { form.querySelector(`[data-err="${x.key}"]`).textContent = errors[x.key] ?? ""; form.elements[x.key].setAttribute("aria-invalid", errors[x.key] ? "true" : "false"); });
-      const changed = flashOptionsDiff(o, d);
+      const errors = flashOptionErrors(d, p.id);
+      OPTIONS.forEach((x) => { form.querySelector(`[data-err="${x.key}"]`).textContent = errors[x.key] ?? ""; form.elements[x.key].setAttribute("aria-invalid", errors[x.key] ? "true" : "false"); });
+      const changed = flashOptionsDiff(o, d, p.id);
       const n = Object.keys(changed).length;
       form.querySelector("[data-save]").disabled = !s.manageable || !n || Object.keys(errors).length > 0;
       form.querySelector("[data-reset]").disabled = !n;
@@ -419,10 +485,10 @@ export function flashPage(view, p) {
       e.preventDefault();
       const { changed, errors } = check();
       if (Object.keys(errors).length || !Object.keys(changed).length) return;
-      const lines = Object.entries(changed).map(([k, v]) => { const x = FLASH_OPTIONS.find((y) => y.key === k); return `<li>${esc(x.label)}：${esc(o[k])} → <b>${esc(v)}</b> ${esc(x.unit)}</li>`; }).join("");
+      const lines = Object.entries(changed).map(([k, v]) => { const x = OPTIONS.find((y) => y.key === k); return `<li>${esc(x.label)}：${esc(o[k])} → <b>${esc(v)}</b> ${esc(x.unit)}</li>`; }).join("");
       const shrink = changed.retention_days != null && changed.retention_days < (o.retention_days ?? 0);
       if (!(await confirmAction({ title: `保存${p.name}采集参数`, confirm: "保存", danger: shrink,
-        body: `<ul class="dlg-list">${lines}</ul>${shrink ? '<p class="hint"><b>缩短了业务记录保留天数</b>，下一次清理会永久删除更早的快讯，请先备份。</p>' : ""}<p class="hint">已有连接的连接参数会重建连接，其他参数在下一次相应动作生效。</p>` }))) return;
+        body: `<ul class="dlg-list">${lines}</ul>${shrink ? '<p class="hint"><b>缩短了业务记录保留天数</b>，下一次清理会永久删除更早的快讯，请先备份。</p>' : ""}<p class="hint">${rest ? "采集进程读到新参数后生效，轮询间隔从下一轮检查开始。" : "已有连接的连接参数会重建连接，其他参数在下一次相应动作生效。"}</p>` }))) return;
       const save = form.querySelector("[data-save]");
       save.disabled = true; save.textContent = "保存中…";
       try {

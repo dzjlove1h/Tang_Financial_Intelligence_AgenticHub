@@ -7,7 +7,8 @@ from pathlib import Path
 from queue import Empty, Full, Queue
 from threading import Event, Thread
 
-from .adapters import Reader, SourceError
+from .adapters import ADAPTERS, Reader, SourceError
+from .jin10 import CategoryReader
 from .models import Options, utc
 
 
@@ -29,6 +30,14 @@ class Capture:
         self.stop = Event()
         self.error: Exception | None = None
         self.thread = Thread(target=self._run, name="flash-capture", daemon=True)
+        self.categories = None
+
+    def _deliver(self, batch):
+        path = self.spool(batch)
+        try:
+            self.inbox.put_nowait((batch, path))
+        except Full as exc:
+            raise SourceError("queue_overflow") from exc
 
     def open(self) -> None:
         """Open a browser in its owning thread and pass through source access errors."""
@@ -39,6 +48,13 @@ class Capture:
         current = None
         try:
             self.reader.open()
+            if (
+                isinstance(self.reader, Reader)
+                and self.reader.platform == "jin10"
+                and self.reader.target == ADAPTERS["jin10"].target
+                and self.settings().jin10_categories
+            ):
+                self.categories = CategoryReader(self.settings(), self._deliver)
             self.ready.set_result(None)
             while not self.stop.is_set():
                 wait_ms = self.settings().poll_ms if self.requests.empty() else 0
@@ -46,12 +62,10 @@ class Capture:
                 received = utc().isoformat()
                 for batch in batches:
                     batch["received_at"] = received
-                    path = self.spool(batch)
+                    self._deliver(batch)
                     self.reader.ack(batch["seq"])
-                    try:
-                        self.inbox.put_nowait((batch, path))
-                    except Full as exc:
-                        raise SourceError("queue_overflow") from exc
+                    if self.categories:
+                        self.categories.offer(batch["entries"])
                 try:
                     current = self.requests.get_nowait()
                 except Empty:
@@ -66,6 +80,8 @@ class Capture:
             if current is not None and not current.done():
                 current.set_exception(exc)
         finally:
+            if self.categories:
+                self.categories.close()
             with suppress(Exception):
                 self.reader.close()
 

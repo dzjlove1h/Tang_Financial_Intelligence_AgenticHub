@@ -29,6 +29,7 @@ test("local CSS updates in place and script changes resume the open article", as
   await mkdir(join(root, "scripts"));
   await mkdir(join(root, "design-preview", "mobile-plaza", "marks"), { recursive: true });
   const files = ["scripts/serve-mobile.mjs", "scripts/mobile-live-reload.mjs", "scripts/mobile-bridges.mjs", "scripts/analysis-routes.mjs",
+    "scripts/live-summary-bridge.mjs",
     "design-preview/mobile-plaza/mobile.css", "design-preview/mobile-plaza/identity.js",
     "design-preview/mobile-plaza/marks/tang-sail.svg"];
   await Promise.all([

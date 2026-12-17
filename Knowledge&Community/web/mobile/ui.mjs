@@ -1,5 +1,5 @@
 // 跨模块共用：图标、平台标识、署名行、内容条目、加载/空/错误反馈、底部抽屉、轻提示。
-import { coverLabel, mediaFacts } from "./reader-model.mjs";
+import { coverLabel, mediaFacts, stripPostUrls } from "./reader-model.mjs";
 export const platforms = new Map([
   ["wechat", "公众号"], ["x", "X"], ["xiaohongshu", "小红书"], ["douyin", "抖音"],
 ]);
@@ -99,24 +99,36 @@ const yy = new Intl.DateTimeFormat("zh-CN", { timeZone: tz, year: "numeric" });
 const coarse = (item, date) => (item.precision === "year" ? yy.format(date) : item.precision === "month" ? ym.format(date) : null);
 
 export const dayKey = (date) => dayKeyFmt.format(date);
-export function dayLabel(date) {
-  const today = dayKey(new Date());
-  const yesterday = dayKey(new Date(Date.now() - 864e5));
+export function dayLabel(date, now = Date.now()) {
+  const today = dayKey(now);
+  const yesterday = dayKey(now - 864e5);
   const key = dayKey(date);
   const name = key === today ? "今天" : key === yesterday ? "昨天" : md.format(date);
   return { name, sub: key === today || key === yesterday ? `${md.format(date)} ${wk.format(date)}` : wk.format(date) };
 }
 
-// 列表里的相对时间：越近越精确，扫读时不用心算。
-export function shortTime(item) {
+// 按实际经过的时间计算，跨午夜也不提前算成一天。next 是下一次文案变化的时刻。
+export function publicationAge(publishedAt, now = Date.now()) {
+  const start = Date.parse(publishedAt);
+  if (!Number.isFinite(start)) return { label: "", next: Infinity };
+  const elapsed = now - start;
+  if (elapsed < 0) return { label: "", next: start };
+  const [unit, name] = elapsed < 3_600_000 ? [60_000, "分钟"]
+    : elapsed < 86_400_000 ? [3_600_000, "小时"] : [86_400_000, "天"];
+  const count = Math.floor(elapsed / unit);
+  return { label: count ? `${count} ${name}前` : "刚刚", next: start + (count + 1) * unit };
+}
+
+// 紧凑的播放队列保留最近一小时的相对时间，信息流署名行始终显示绝对时间。
+export function shortTime(item, { relative = true } = {}) {
   const date = new Date(item.displayTime);
   if (Number.isNaN(date.getTime())) return "";
   if (coarse(item, date)) return coarse(item, date);
   if (item.dateOnly) return md.format(date);
-  const minutes = Math.floor((Date.now() - date) / 6e4);
-  if (minutes < 1) return "刚刚";
-  if (minutes < 60) return `${minutes} 分钟前`;
-  if (dayKey(date) === dayKey(new Date())) return hm.format(date);
+  if (relative) {
+    const now = Date.now();
+    if (date <= now && now - date < 3_600_000) return publicationAge(item.displayTime, now).label;
+  }
   return hm.format(date);
 }
 export function fullTime(item) {
@@ -139,26 +151,32 @@ export function byline(item, { time = shortTime(item), showPlatform = true } = {
 }
 
 export function displayTitle(item) {
-  return item.title?.trim() || (item.preview || "").slice(0, 60) || `${platforms.get(item.platform) || ""}内容`;
+  return stripPostUrls(item.title || "") || stripPostUrls(item.preview || "").slice(0, 60) || `${platforms.get(item.platform) || ""}内容`;
 }
 
-// 内容条目：署名 → 标题 → 一段正文预览 → 阅读时长与媒体（AI 摘要不预存，列表里不出现）。
+// 内容条目：署名 → 标题 → 一段正文预览 → 距发布时长与媒体。
 // 有封面时右侧放缩略图：先读 thumbnail_url，失败再试一次原图，仍失败就回到无图排版。
 export function contentItem(item, onOpen, { compact = false } = {}) {
   const row = button("item", null, () => onOpen(item, row));
   row.dataset.id = item.id;
   const title = el("h3", null, displayTitle(item));
-  row.append(byline(item));
+  row.append(byline(item, { time: shortTime(item, { relative: compact }) }));
   if (compact) { row.append(title); return row; }
   const main = el("div", "item-main");
   const words = el("div", "item-text", title);
-  const body = item.preview?.trim();
-  if (body && item.title?.trim()) words.append(el("p", null, body));
+  const body = stripPostUrls(item.preview || "");
+  if (body && item.title?.trim() && body !== title.textContent) words.append(el("p", null, body));
   main.append(words);
   const facts = mediaFacts(item);
   const status = item.contentStatus === "missing" ? "暂无正文" : item.contentStatus === "unavailable" ? "媒体处理中" : null;
-  if (facts.length || status) {
+  if (item.publishedAt || facts.length || status) {
     const meta = el("div", "item-meta");
+    if (item.publishedAt) {
+      const age = el("time", "item-age");
+      age.dateTime = item.publishedAt;
+      age.setAttribute("aria-live", "off");
+      meta.append(age);
+    }
     for (const fact of facts) meta.append(el("span", null, fact));
     if (status) meta.append(el("span", "flag", status));
     words.append(meta);

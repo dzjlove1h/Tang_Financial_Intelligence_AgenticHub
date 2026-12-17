@@ -3,11 +3,9 @@
   const panel = $("follow-panel"), message = $("follow-message"), results = $("matches");
   const form = $("discover"), input = $("locator");
   const service = (path, method, body) => api(path, method, body, "/v2/");
-  const hints = {wechat:"公众号全名、gh_ 原始 ID 或微信文章链接",xiaohongshu:"关键词、昵称、小红书号、主页或笔记链接",
+  const hints = {wechat:"公众号全名、gh_ 原始 ID、主页或微信文章链接",xiaohongshu:"关键词、昵称、小红书号、主页或笔记链接",
     x:"用户名、@账号、主页或推文链接",douyin:"博主名称、个人主页或作品分享链接"};
   const tips = {
-    weixinmp_profile_cache_stale:"本机微信资料已过期，未取得最新文章。",
-    weixinmp_profile_not_rendered:"本机没有可核实的公众号主页。",worker_lease_expired:"工作进程超时。",
     x_unexpected_redirect:"原站重定向，未确认作者。",x_http_429:"原站限制访问，已停止本次采集。",
     redirect:"原站发生跳转，已停止读取。",x_access_denied:"X 拒绝了访问。",x_profile_not_found:"原站查无该账号。",
     x_fetch_failed:"无法连接 X，请检查网络和证书。",x_profile_protected:"账号内容受保护。",
@@ -15,6 +13,31 @@
     x_account_id_changed:"当前用户名对应的作者 ID 已变更，请重新确认作者。",
     x_timeline_unavailable:"未能读取作者的原创列表。",x_author_mismatch:"推文作者与账号不一致。",
     wechat_reader_not_configured:"本机微信索引未授权，可粘贴官方文章链接。",
+    wechat_desktop_pending:"正在等待微信桌面读取。请保持微信搜一搜页面打开。",
+    wechat_choice_expired:"本次请求已过期，请检查本机微信桌面进程后重新搜索。",
+    wechat_desktop_busy:"微信正在处理其他采集或查询。请等它完成后重新搜索。",
+    wechat_desktop_disabled:"当前成员未开启微信桌面查询。",
+    weixinmp_account_ambiguous:"存在无法区分的同名公众号，请改用具体文章链接。",
+    weixinmp_profile_identity_mismatch:"微信主页与所选账号不符，已停止。",
+    weixinmp_profile_already_open:"该公众号主页已打开。请自行刷新后使用普通搜索。",
+    weixinmp_profile_not_rendered:"未能核实公众号主页，请检查微信。",
+    weixinmp_profile_not_refreshed:"未检测到新资料，不能确认最新文章。请在微信中检查该主页。",
+    weixinmp_latest_unconfirmed:"无法确认最新头条，已停止。",
+    weixinmp_article_card_missing:"公众号主页没有可核对的文章。",
+    weixinmp_search_stale:"微信搜索页已变化，请重新搜索并保持页面打开。",
+    weixinmp_verification_required:"微信要求验证，请本人在微信完成验证。",
+    weixinmp_search_limited:"微信搜索受限，已停止。请稍后重试。",
+    weixinmp_refresh_failed:"微信桌面读取失败，请检查登录状态和搜一搜页面。",
+    weixinmp_login_required:"请先在电脑微信登录，再重新搜索。",
+    weixinmp_control_unavailable:"微信控件暂不可见。请保持窗口可见，重新搜索。",
+    weixinmp_request_failed:"微信原文请求失败，请检查网络。",
+    weixinmp_http_error:"微信原文暂不可访问，已停止。请在微信中确认是否可读。",
+    weixinmp_redirect:"微信原文发生跳转，已停止。请在微信中检查访问条件。",
+    weixinmp_profile_cache_stale:"微信主页资料已过期，请先刷新公众号主页。",
+    weixinmp_profile_cache_unavailable:"微信主页资料暂不可读，请检查本机微信。",
+    weixinmp_article_identity_mismatch:"原文身份与公众号主页不一致，已停止。",
+    weixinmp_title_mismatch:"原文标题已变化，请重新核对最新文章。",
+    worker_lease_expired:"采集进程超时，任务已由队列接管。",
     wechat_lookup_pending:"等待本机微信只读索引，请稍候。",wechat_not_found:"本机索引中没有匹配此全名或原始 ID 的公众号。",
     wechat_ambiguous:"存在多个同名公众号，请粘贴具体文章链接。",wechat_cache_unavailable:"本机微信索引暂不可读。",
     wechat_cache_stale:"微信资料已过期。可先关注，再打开该公众号主页刷新文章列表。",
@@ -85,7 +108,14 @@
     b.onclick = run(b,fn);
     return b;
   }
-  let selectedNetwork = 0, searchKind = "auto";
+  let selectedNetwork = 0, searchKind = "auto", desktopId;
+  const desktopButton = button("在微信搜一搜",async()=>{
+    if (platform!=="wechat" || !input.reportValidity() || !input.value.trim()) return;
+    reset();
+    searchKind = "wechat_client";
+    desktopId = crypto.randomUUID();
+    await list();
+  });
   const peopleButton = button("按昵称查找",async()=>{
     if (platform!=="x" || !input.reportValidity() || !input.value.trim()) return;
     reset();
@@ -93,23 +123,32 @@
     await list();
   });
   peopleButton.hidden = true;
-  form.querySelector(".query-line").append(peopleButton);
+  form.querySelector(".query-line").append(peopleButton,desktopButton);
   async function selectNetwork(p) {
     const selected = ++selectedNetwork;
     searchKind = "auto";
     peopleButton.hidden = true;
+    desktopButton.hidden = true;
     platform = p;
     reset();
     for (const b of $("networks").children) b.setAttribute("aria-pressed",b.value===p);
     input.value = "";
     input.placeholder = hints[p];
-    $("entry-help").textContent = p==="wechat"?"输入公众号全名或 gh_ 开头的原始 ID 查询本机资料，也可粘贴文章链接。仅后台读取。":
+    $("entry-help").textContent = p==="wechat"?"输入公众号全名或 gh_ 开头的原始 ID 查询本机资料，也可粘贴主页或文章链接。仅后台读取。":
       p==="xiaohongshu"?"本机已授权并登录后，可查找小红书用户。选中后会核对主页，请确认小红书号及简介。":"昵称仅搜索本地。查找新博主请" +
       (p==="x" ? "输入准确用户名或原站链接。" : "粘贴官方链接。") +
       (p==="douyin" ? "粘贴作品链接只获取该作品，粘贴主页链接可手动查找最新一条。" : "");
-    if (p==="x" || p==="douyin") {
+    if (p==="x" || p==="douyin" || p==="wechat") {
       const access = await service("account-capabilities?platform="+p).catch(()=>null);
       if (selected!==selectedNetwork || !access) return;
+      if (p==="wechat") {
+        if (access.wechat_desktop) {
+          desktopButton.hidden=false;
+          input.placeholder="关键词、公众号全名、gh_ ID、主页或文章链接";
+          $("entry-help").textContent="普通搜索只读本机资料或公开链接。用关键词或全名点击“在微信搜一搜”会短暂占用微信。请保留搜索页，选择账号后将打开主页刷新文章，不会操作真实关注。";
+        }
+        return;
+      }
       if (p==="x" && access.external_keyword_search) {
         peopleButton.hidden = false;
         input.placeholder = "博主昵称、关键词、@账号、主页或推文链接";
@@ -129,7 +168,15 @@
     btn.value = p;
     $("networks").append(btn);
   }
-  selectNetwork(platform);
+  if ($("workspace").hidden) {
+    const ready = new MutationObserver(()=>{
+      if (!$("workspace").hidden) {
+        ready.disconnect();
+        selectNetwork(platform);
+      }
+    });
+    ready.observe($("workspace"),{attributes:true,attributeFilter:["hidden"]});
+  } else selectNetwork(platform);
   input.oninput = reset;
   const tabs = document.querySelectorAll("#subscriptions [data-view]");
   for (const tab of tabs) {
@@ -152,13 +199,15 @@
     message.textContent = view==="search" ? "正在核对本地来源与原站身份…" : "正在读取关注…";
     const data = view==="search"
       ? await service("accounts/search","POST",{platform,query:input.value.trim(),cursor,limit:10,
+        ...(platform==="wechat" && searchKind==="wechat_client"?
+          {match:searchKind,operation_id:desktopId,mode:"external",limit:20,poll_only:polls>0}:{}),
         ...(platform==="x" && searchKind==="nickname"?{match:"nickname"}:{})})
       : await service("follows?state="+view+"&limit=10"+(cursor?"&cursor="+cursor:""));
     if (rev!==revision) return;
     const state = data.external_status;
-    const waiting = ["wechat_lookup_pending","browser_lookup_pending"].includes(state);
+    const waiting = ["wechat_lookup_pending","browser_lookup_pending","wechat_desktop_pending"].includes(state);
     if (waiting) {
-      if (polls>=(state==="browser_lookup_pending"?32:16)) {
+      if (polls>=(state==="wechat_lookup_pending"?16:36)) {
         message.textContent="本机查询未及时响应，请检查后台读取进程。";
       } else {
         message.textContent=reason(state);
@@ -181,20 +230,26 @@
     }
   }
   async function checkedProfile(item,rev) {
-    if (item.evidence_kind !== "user_search") return item;
+    const desktop = item.evidence_kind==="wechat_search";
+    if (!desktop && item.evidence_kind !== "user_search") return item;
     message.textContent="正在核对所选账号的主页与作者 ID…";
     for (let i=0; i<32 && rev===revision; i++) {
-      const result=await service("accounts/resolve","POST",{platform:item.platform,input:item.home_url,
+      const result=await service("accounts/resolve","POST",desktop?
+        {platform:"wechat",input:item.display_name,wechat_choice_id:item.wechat_choice_id,poll_only:i>0}:
+        {platform:item.platform,input:item.home_url,
         ...(item.platform==="x"?{candidate_id:item.candidate_id}:{})});
       if (rev!==revision) return null;
-      if (result.external_status==="browser_lookup_pending") {
+      if (["browser_lookup_pending","wechat_desktop_pending"].includes(result.external_status)) {
         await new Promise(resolve=>setTimeout(resolve,2500));
         continue;
       }
       if (result.external_status!=="ok") throw new Error(result.external_status);
       const profile=result.items[0];
-      if (result.items.length!==1 || profile.evidence_kind!=="profile" ||
-          profile.external_account_id!==item.external_account_id) throw new Error("author_mismatch");
+      if (result.items.length!==1 || (desktop?
+          profile.reader!=="wechat_desktop" || !profile.external_account_id ||
+          profile.display_name!==item.display_name || profile.issuer!==item.issuer :
+          profile.evidence_kind!=="profile" || profile.external_account_id!==item.external_account_id))
+        throw new Error("author_mismatch");
       message.textContent="已核对主页。请确认博主身份和采集设置。";
       return profile;
     }
@@ -219,15 +274,16 @@
       home.href = p.home_url; home.target = "_blank"; home.rel = "noopener noreferrer";
       identity.append("　",home);
     }
-    info.append(identity,meta(p.evidence_kind==="wechat_profile_cache"?(p.matched_by==="article"?"微信本机头条链接匹配":"微信本机资料"):p.evidence_kind==="user_search"?"原站用户搜索":verified?"原站核验":"本地来源",p.scope==="organization"?"企业公共":"个人",
+    if (p.wechat_choice_id) info.append(identity,meta("微信搜一搜",p.issuer,"选择后核对身份和关注状态",stamp(p.observed_at)));
+    else info.append(identity,meta(p.evidence_kind==="wechat_profile_cache"?(p.matched_by==="article"?"微信本机头条链接匹配":p.matched_by==="home"?"微信本机主页匹配":"微信本机资料"):p.evidence_kind==="user_search"?"原站用户搜索":verified?"原站核验":"本地来源",p.scope==="organization"?"企业公共":"个人",
       p.handle,p.external_account_id?"ID "+p.external_account_id:"身份待核实",p.subscribed?"已关注":"未关注"));
     if (p.bio) info.append(meta(p.bio));
     if (verified) info.append(meta(p.verification===true ? "已认证":"",
       p.followers_count!=null ? p.followers_count.toLocaleString("zh-CN")+" 位粉丝":"",
       p.latest_published_at?"最近发布 "+stamp(p.latest_published_at):"", "资料时间 "+stamp(p.observed_at),
       reason(p.reason_code) || "可申请采集"));
-    else info.append(meta(states[p.business_status],jobs[p.job_status],reason(p.reason_code,p.platform)));
-    const select = verified && !p.subscribed;
+    else if (!p.wechat_choice_id) info.append(meta(states[p.business_status],jobs[p.job_status],reason(p.reason_code,p.platform)));
+    const select = (verified || p.wechat_choice_id) && !p.subscribed;
     r.append(info,button(select?"选择账号":p.subscribed?"管理关注":"查看来源",async()=>{
       const rev = ++revision;
       clearTimeout(timer);
@@ -256,6 +312,10 @@
   function confirm(p) {
     panel.hidden = false;
     panel.replaceChildren(element("h3","关注 "+p.display_name),meta("个人关注",p.external_account_id));
+    if (p.reader==="wechat_desktop") {
+      panel.append(meta(p.issuer,"最近发布 "+stamp(p.latest_published_at),"主页刷新 "+stamp(p.profile_observed_at)));
+      if (p.bio) panel.append(meta(p.bio));
+    }
     if (p.platform==="xiaohongshu" || p.platform==="x") {
       panel.append(meta(p.handle?(p.platform==="x"?"@":"小红书号 ")+p.handle:"",p.verification===true?"已认证":"",
         p.followers_count!=null ? p.followers_count.toLocaleString("zh-CN")+" 位粉丝":"",
@@ -321,6 +381,7 @@
         s.platform==="douyin"?"仅手动":"",s.purpose==="specified"?"指定作品":"",s.reason_code==="cancelled"?"已停止":status,
         s.purpose==="specified" && s.failure_stage==="discovery"?"核对指定作品":failureStages[s.failure_stage],
         reason(s.reason_code,s.platform),
+        s.next_retry_at?"最早重试 "+stamp(s.next_retry_at):"",
         s.next_run_at?"下次采集 "+stamp(s.next_run_at):""),actions);
     if (s.platform==="douyin" && s.job_status==="failed" && s.reason_code!=="cancelled")
       panel.append(meta("本次已停止，不会自动重试。请确认链接和访问条件后再手动获取。"));
@@ -333,6 +394,12 @@
     };
     if (personal && s.subscribed && s.business_status!=="archived") {
       if (!paused && s.platform_enabled && s.external_account_id && !active) {
+        if (s.platform==="wechat" && s.job_status==="failed" && s.job_collector_type==="weixinmp_v2"
+            && !s.storage_pending && !["cancelled","wechat_refresh_timeout"].includes(s.reason_code)) {
+          panel.append(meta("请先解决上述问题，再重试原任务。重试只读取后台资料。"));
+          actions.append(button("重试原任务",()=>mutate(
+            api(old+"collection-jobs/"+s.job_id+"/retry","POST"),"已提交后台重试。")));
+        }
         const days=element("input");
         if (s.storage_pending) {
           const label=element("label","正文、媒体"+(s.platform==="x"?"":"及原始数据")+"留存天数");

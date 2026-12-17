@@ -7,8 +7,8 @@ import {
 
 const NOW = Date.parse("2026-12-14T06:30:00Z"); // 北京时间 14:30
 
-test("统一登记六个平台，单独识别两个快讯来源", () => {
-  assert.deepEqual(PLATFORMS.filter((p) => !p.planned).map((p) => p.id), ["wechat", "xiaohongshu", "douyin", "x", "cls", "jin10"]);
+test("统一登记七个平台，单独识别三个快讯来源", () => {
+  assert.deepEqual(PLATFORMS.filter((p) => !p.planned).map((p) => p.id), ["wechat", "xiaohongshu", "douyin", "x", "cls", "jin10", "eqn"]);
   assert.ok(PLATFORMS.filter((p) => p.flash).every((p) => p.mark && p.tone));
   assert.equal(nameSp("X"), "X ");
   assert.equal(nameSp("公众号"), "公众号");

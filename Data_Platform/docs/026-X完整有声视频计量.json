@@ -1,0 +1,99 @@
+{
+  "source": {
+    "platform": "x",
+    "content_prefix": "ba0699a5",
+    "version": 1,
+    "sha256_prefix": "bb6e088aea43",
+    "mp4_bytes": 21708128,
+    "inline_decoded_sha256_equal": true,
+    "duration_ms": 139738,
+    "audio_codec": "aac",
+    "sample_rate_hz": 44100,
+    "channels": 2,
+    "audio_language": "und",
+    "subtitle_tracks": 0,
+    "video_frames": 4191
+  },
+  "manual_request": {
+    "at": "2026-12-14T23:46:28+08:00",
+    "model": "glm-5.3-flash",
+    "calls": 1,
+    "other_model_calls": 0,
+    "retries": 0,
+    "http": 200,
+    "finish": "stop",
+    "max_tokens": 4096,
+    "prompt_sha256_prefix": "bcd93ec77a46",
+    "base64_ms": 80,
+    "post_bytes": 28946367,
+    "elapsed_ms": 74753,
+    "input": 168591,
+    "cached": 0,
+    "output": 2597,
+    "reasoning_in_output": 2274,
+    "total": 171188,
+    "cny_per_million": {
+      "input": 0.8,
+      "cached": 0.23,
+      "output": 2.8
+    },
+    "estimate_cny": 0.142145
+  },
+  "paraformer": {
+    "model": "paraformer-zh-onnx-v2.0.4-energy20ms-context1-v1",
+    "probe_ms": 34,
+    "windows": [
+      {"span": [0, 30000], "context": [0, 31000], "elapsed_ms": 6050, "decoded_ms": 30000, "status": "unrecognized", "han": 0, "latin": 0},
+      {"span": [30000, 60000], "context": [29000, 61000], "elapsed_ms": 4545, "decoded_ms": 30000, "status": "unrecognized", "han": 0, "latin": 0},
+      {"span": [60000, 90000], "context": [59000, 91000], "elapsed_ms": 5191, "decoded_ms": 30000, "status": "unrecognized", "han": 0, "latin": 0},
+      {"span": [90000, 120000], "context": [89000, 121000], "elapsed_ms": 4583, "decoded_ms": 30000, "status": "unrecognized", "han": 0, "latin": 0},
+      {"span": [120000, 139738], "context": [119000, 139738], "elapsed_ms": 4343, "decoded_ms": 19737, "status": "unrecognized", "han": 0, "latin": 0}
+    ],
+    "matches": [false, false, false, false, false, false],
+    "asr_ms": 24713,
+    "total_ms": 24747,
+    "control": {
+      "decoded_ms": 9445,
+      "chinese_chars": 36,
+      "nonblank": true
+    }
+  },
+  "audio": {
+    "windows_ms": [
+      [6000, 8500],
+      [32000, 34200],
+      [67500, 69800],
+      [83000, 86300],
+      [92800, 94800],
+      [127000, 130000]
+    ],
+    "glm_access": "unavailable",
+    "glm_nonempty": 0,
+    "glm_matches": [false, false, false, false, false, false],
+    "glm_tail_reported": false,
+    "tail_quiet_start_ms": 138482,
+    "wer": null
+  },
+  "vision": {
+    "scene_count": 9,
+    "matched_scene_count": 9,
+    "reference_ms": [12833, 25000, 50933, 76000, 91067, 109700, 114700, 119700],
+    "glm_ms": [13000, 25000, 51000, 75000, 91000, 110000, 115000, 120000],
+    "black_start_ms": 119700,
+    "glm_end_ms": 139000,
+    "sampled_frames": 140,
+    "dialogue_caption_reference": 0,
+    "glm_caption_count": 0,
+    "caption_accuracy": null,
+    "label_times_ms": [28000, 69000, 79000, 79000, 98000],
+    "label_exact": [false, true, true, true, true]
+  },
+  "audit": {
+    "groups": 14,
+    "counts_and_fingerprints_unchanged": 14,
+    "auto_enqueue": ["D", "D"],
+    "hourly_quota_delta": 1,
+    "summary_before": ["unprocessed", false],
+    "summary_after": ["unprocessed", false]
+  }
+}

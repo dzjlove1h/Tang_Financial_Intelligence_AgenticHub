@@ -13,7 +13,7 @@ from .article_detail import router as article_detail_router
 from .collection_batches import router as batches_router
 from .collectors import router as collectors_router
 from .contents import router as contents_router
-from .db import database
+from .db import database, database_lifespan
 from .deepseek import router as deepseek_router
 from .enrichment import router as enrichment_router
 from .events import router as events_router
@@ -39,7 +39,7 @@ from .speech import router as speech_router
 from .storage import router as storage_router
 from .wechat_verification import router as wechat_verification_router
 
-app = FastAPI(title="Tang Data Platform", version="0.1")
+app = FastAPI(title="Tang Data Platform", version="0.1", lifespan=database_lifespan)
 install_session_controls(app)
 install_error_contract(app)
 install_local_access(app)

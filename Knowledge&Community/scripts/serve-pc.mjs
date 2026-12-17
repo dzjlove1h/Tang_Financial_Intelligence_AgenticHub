@@ -27,12 +27,12 @@ const types = {
 };
 
 const U = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-const PLATFORM = "(?:x|wechat|douyin|xiaohongshu|cls|jin10)";
+const PLATFORM = "(?:x|wechat|douyin|xiaohongshu|cls|jin10|eqn)";
 const re = (source) => new RegExp(`^${source}$`, "i");
 // 每条规则：方法、路径、允许的查询参数。查询参数逐个检查，未列出的一律拒绝。
 const ROUTES = [
-  // 实时快讯只开放管理与监控：命令仅限两路快讯；不转发快讯列表、增量和 SSE（阅读在客户端底栏）。
-  ["POST", re("/v1/collectors/(?:cls|jin10)/commands"), []],
+  // 实时快讯只开放管理与监控：命令仅限三路快讯（财联社、金十数据、方程式新闻）；不转发快讯列表、增量和 SSE（阅读在客户端底栏）。
+  ["POST", re("/v1/collectors/(?:cls|jin10|eqn)/commands"), []],
   ["GET", re("/v1/flash-news/stats"), ["platform", "start_time", "end_time"]],
   ["GET", re("/v1/monitoring"), []],
   ["GET", re("/v1/sources"), ["include_latest"]],
@@ -46,8 +46,12 @@ const ROUTES = [
   ["POST", re(`/v1/sources/${U}/collection-jobs/${U}/retry`), []],
   // 只开放关注与取消关注；暂停、归档、删除申请不在运营台范围内。
   ["POST", re(`/v1/sources/${U}/actions/(subscribe|unsubscribe)`), []],
-  ["GET", re("/v1/collection-jobs"), ["platform", "collector_type", "source_id", "status", "created_from", "created_to", "cursor", "limit"]],
-  ["GET", re("/v1/collection-failures"), ["platform", "collector_type", "source_id", "unresolved_only", "limit", "offset"]],
+  // 全关注采集批次：每次只发起一个文章平台（不含三路快讯）；进度只按批次 ID 查，不接受其他路径。
+  ["POST", re("/v1/collectors/(?:x|wechat|douyin|xiaohongshu)/batches"), []],
+  ["GET", re("/v1/collection-batches"), ["platform", "limit"]],
+  ["GET", re(`/v1/collection-batches/${U}`), []],
+  ["GET", re("/v1/collection-jobs"), ["batch_id", "platform", "collector_type", "source_id", "status", "created_from", "created_to", "cursor", "limit"]],
+  ["GET", re("/v1/collection-failures"), ["batch_id", "platform", "collector_type", "source_id", "unresolved_only", "limit", "offset"]],
   ["GET", re("/v1/contents"), ["query", "platform", "cursor", "limit"]],
   ["GET", re(`/v1/contents/${U}(?:/versions/[1-9]\\d{0,8})?`), []],
   ["GET", re(`/v2/contents/${U}(?:/versions/[1-9]\\d{0,8})?`), []],

@@ -1,10 +1,15 @@
-// 财经电报：四个频道（全部 / 财联社 / 金十数据 / 重点）的只读快讯时间线。
-// 每条只展示发布时间、正文、原文链接、重点标签和来源五个字段；正文一律按纯文本渲染。
+// 财经电报：五个一级频道（全部 / 财联社 / 金十数据 / 加密货币 / 重点）的只读快讯时间线，二级单选随一级频道切换。
+// 原四个频道 × 七个分类选项（不限分类 + 中台六类）可组合，切换来源保留分类；加密货币由方程式新闻独占，
+// 二级换成「全部异动 + 价格异动、OI 异动、重大行情」，与普通分类分开记忆。筛选交给中台，每个组合独立保存进度。
+// 每条只展示发布时间、正文、原文链接、重点标签和来源五个字段；方程式新闻另用同步层的分类标出异动类型。正文一律按纯文本渲染。
 // 用户在看历史时，新快讯照常写入列表但保持当前阅读位置，用「有 N 条新快讯」提示，点了再回到最新。
 import { client } from "./data.mjs";
-import { FLASH_CHANNELS, FLASH_PLATFORMS, readingFields } from "./flash-model.mjs";
+import { FLASH_CHANNELS, FLASH_PLATFORMS, channelOf, createFilterMemory, eqnKinds, filterKey, readingFields } from "./flash-model.mjs";
 import { createFlashSync } from "./flash-sync.mjs";
 import { button, dayKey, dayLabel, el, errorText, icon, skeleton, stateBlock } from "./ui.mjs";
+
+const ANY_CATEGORY = "不限分类";
+const ANY_KIND = "全部异动";
 
 const clock = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
 const fullClock = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
@@ -15,10 +20,15 @@ function flashError(error) {
   return errorText(error);
 }
 
-export function createFlash({ tabs, root, request = (path, options) => client.request(path, { endpoint: path.split("?")[0], retry: false, ...options }),
+export function createFlash({ tabs, cats, root, request = (path, options) => client.request(path, { endpoint: path.split("?")[0], retry: false, ...options }),
   openStream = (url) => new EventSource(url) }) {
   let active = false;
-  let channel = "all";
+  // 一级频道与两套二级选项按账号记忆：原四个频道共用一个分类，加密货币单独记异动类型。
+  const account = () => (globalThis.tangMember ? `${globalThis.tangMember.org_id}:${globalThis.tangMember.user_id}` : "local");
+  const memory = createFilterMemory();
+  let { channel, category } = memory.current(account());
+  const filter = () => filterKey(channel, category);
+  const inCrypto = () => channelOf(channel).group === "crypto";
   let unseen = new Set();
   let loadingMore = null;
   let moreError = null;
@@ -39,35 +49,102 @@ export function createFlash({ tabs, root, request = (path, options) => client.re
   const sync = createFlashSync({
     request,
     openStream,
-    identity: () => (globalThis.tangMember ? `${globalThis.tangMember.org_id}:${globalThis.tangMember.user_id}` : "local"),
+    identity: account,
     onChange: (store, detail) => paint(store, detail),
     // 状态行高度变化也会推动正文，同样保持阅读位置。
     onStatus: (next) => { status = next; keepPosition(paintStatus); },
   });
 
-  // ── 频道 ──
+  // 只在轨道内横向滚动，不牵动页面纵向位置。
+  const smooth = () => (matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
+  function center(track, node, behavior = smooth()) {
+    if (!node) return;
+    const left = node.offsetLeft - (track.clientWidth - node.offsetWidth) / 2;
+    track.scrollTo({ left: Math.max(0, left), behavior });
+  }
+  // 两端还有未露出的选项时显示渐隐，提示可以横向滑动。
+  function paintEdges(track) {
+    const max = track.scrollWidth - track.clientWidth;
+    track.classList.toggle("more-start", track.scrollLeft > 2);
+    track.classList.toggle("more-end", max - track.scrollLeft > 2);
+  }
+  function slider(track) {
+    track.addEventListener("scroll", () => paintEdges(track), { passive: true });
+    new ResizeObserver(() => paintEdges(track)).observe(track);
+  }
+
+  // ── 一级频道：五个入口；窄屏放不下时可横滑，选中或键盘聚焦的入口滚到可见处 ──
+  // 外层是吸顶的栏（底色、分隔线），内层轨道负责横向滚动和两端渐隐，渐隐不会让栏底色变透明。
+  const tabTrack = el("div", "flash-tab-track");
+  tabs.replaceChildren(tabTrack);
   for (const { key, label } of FLASH_CHANNELS) {
     const tab = button("channel", label, () => {
       if (channel === key) return jumpToLatest();
-      channel = key;
-      paintTabs();
-      unseen = new Set();
-      moreError = null;
-      loadingMore = null;
-      line.className = "flash-status";
-      line.replaceChildren();
-      clearList();
-      window.scrollTo(0, 0);
-      if (active) sync.open(channel);
-      tab.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
+      ({ channel, category } = memory.channel(account(), key));
+      switchFilter();
+      center(tabTrack, tab);
     }, { "aria-pressed": "false" });
     tab.dataset.value = key;
-    tabs.append(tab);
+    tab.addEventListener("focus", () => { if (tab.matches(":focus-visible")) center(tabTrack, tab); });
+    tabTrack.append(tab);
   }
+  slider(tabTrack);
   function paintTabs() {
-    for (const tab of tabs.children) tab.setAttribute("aria-pressed", String(tab.dataset.value === channel));
+    for (const tab of tabTrack.children) tab.setAttribute("aria-pressed", String(tab.dataset.value === channel));
+  }
+
+  // ── 二级选项：单选，横向滑动。原四个频道是「不限分类」+ 六类，加密货币换成「全部异动」+ 三种异动 ──
+  const track = el("div", "flash-cat-track");
+  cats.replaceChildren(track);
+  slider(track);
+  let built = null;
+  function renderCats() {
+    const { group, options } = channelOf(channel);
+    if (built === group) return paintCats();
+    built = group;
+    cats.setAttribute("aria-label", group === "crypto" ? "按异动类型筛选" : "按分类筛选");
+    track.replaceChildren(...options.map(({ value, label }) => {
+      const chip = button("flash-cat", label, () => {
+        if (category === value) return jumpToLatest();
+        ({ channel, category } = memory.category(account(), value));
+        switchFilter();
+        center(track, chip);
+      }, { "aria-pressed": "false" });
+      chip.dataset.value = value ?? "";
+      return chip;
+    }));
+    paintCats();
+    // 换组后直接露出记住的选项，不做滑动动画。
+    track.scrollLeft = 0;
+    center(track, track.querySelector('[aria-pressed="true"]'), "auto");
+    paintEdges(track);
+  }
+  function paintCats() {
+    for (const chip of track.children) chip.setAttribute("aria-pressed", String(chip.dataset.value === (category ?? "")));
   }
   paintTabs();
+  renderCats();
+
+  // 切换任一筛选：旧订阅与请求由同步层关闭，列表换成新组合的进度。
+  // 筛选栏已吸顶时停在吸顶位置，栏位不跳动，方便连续点选；未吸顶时不滚动。
+  function switchFilter() {
+    paintTabs();
+    renderCats();
+    unseen = new Set();
+    moreError = null;
+    loadingMore = null;
+    line.className = "flash-status";
+    line.replaceChildren();
+    clearList();
+    window.scrollTo(0, Math.min(window.scrollY, stuckAt()));
+    if (active) sync.open(filter());
+  }
+  // 频道栏本身吸顶时量不出原位，用它上方随页面滚走的品牌行推算开始吸顶的滚动距离。
+  const stuckAt = () => {
+    const above = tabs.previousElementSibling;
+    if (!above) return 0;
+    return Math.max(0, above.getBoundingClientRect().bottom + window.scrollY - (parseFloat(getComputedStyle(tabs).top) || 0));
+  };
 
   function clearList() {
     rows.clear();
@@ -76,17 +153,26 @@ export function createFlash({ tabs, root, request = (path, options) => client.re
     paintPill();
   }
 
-  // ── 单条快讯：五个字段 ──
+  // ── 单条快讯：五个字段；方程式新闻在时间后标出异动类型 ──
   function renderRow(news) {
     const { publishedAt, body, link, important, platform } = readingFields(news);
-    const row = el("article", important ? "flash-item key" : "flash-item");
+    // 异动类型取自同步层的分类（categories，兼容 category），只用来画标签，不进入阅读字段。
+    const kinds = eqnKinds(news);
+    const row = el("article", ["flash-item", important ? "key" : "", kinds.some((kind) => kind.tone === "major") ? "major" : ""].filter(Boolean).join(" "));
     row.dataset.id = news.id;
+    row.dataset.p = platform;
     const date = new Date(publishedAt);
     const stamp = el("time", null, clock.format(date));
     stamp.dateTime = publishedAt;
     stamp.title = fullClock.format(date);
-    const meta = el("div", "flash-meta", stamp, el("span", "flash-src", FLASH_PLATFORMS.get(platform)));
-    meta.lastChild.dataset.p = platform;
+    const source = el("span", "flash-src", FLASH_PLATFORMS.get(platform));
+    source.dataset.p = platform;
+    const tags = kinds.map(({ label, tone }) => {
+      const tag = el("span", "flash-kind", label);
+      tag.dataset.kind = tone;
+      return tag;
+    });
+    const meta = el("div", "flash-meta", stamp, ...tags, source);
     if (important === true) meta.append(el("span", "flash-key", "重点"));
     if (link) {
       const original = el("a", "source-link", "原文", icon("external"));
@@ -114,7 +200,8 @@ export function createFlash({ tabs, root, request = (path, options) => client.re
   }
 
   // ── 阅读位置：不在最新处时，记录视口内首条的位置，变更后补偿滚动，内容不跳 ──
-  const barBottom = () => tabs.getBoundingClientRect().bottom;
+  // 两级筛选栏一起吸顶，以分类栏底边为阅读区上沿。
+  const barBottom = () => cats.getBoundingClientRect().bottom;
   const atLatest = () => window.scrollY <= 4 || list.getBoundingClientRect().top >= barBottom() - 4;
   function anchors() {
     const edge = barBottom();
@@ -173,13 +260,13 @@ export function createFlash({ tabs, root, request = (path, options) => client.re
       paintTail(null);
       return;
     }
+    // 同步层已按代数丢弃旧筛选的结果，这里再核对一次，任何情况下都不把别的组合画进当前列表。
+    if (store.key !== filter()) return;
     if (detail.reason === "first" || detail.reason === "reset") list.replaceChildren();
     const browsing = active && !atLatest() && ["live", "catchup"].includes(detail.reason);
-    const before = new Set(rows.keys());
     keepPosition(() => reconcile(store));
-    if (browsing && detail.added) {
-      for (const id of rows.keys()) if (!before.has(id)) unseen.add(id);
-    }
+    // 只有本列表第一次出现、且已渲染出来的快讯才计入提示；修订、补充分类、移出后再归入都不重复提醒。
+    if (browsing) for (const id of detail.fresh || []) if (rows.has(id)) unseen.add(id);
     for (const id of unseen) if (!store.has(id)) unseen.delete(id);
     paintPill();
     paintTail(store);
@@ -189,7 +276,7 @@ export function createFlash({ tabs, root, request = (path, options) => client.re
 
   function paintPill() {
     pill.hidden = unseen.size === 0;
-    pill.replaceChildren(icon("chevronDown"), `有 ${unseen.size > 99 ? "99+" : unseen.size} 条新快讯`);
+    pill.replaceChildren(icon("chevronDown"), `有 ${unseen.size > 99 ? "99+" : unseen.size} 条${inCrypto() ? "新异动" : "新快讯"}`);
     pill.firstChild.style.transform = "rotate(180deg)";
   }
 
@@ -202,18 +289,39 @@ export function createFlash({ tabs, root, request = (path, options) => client.re
   function paintTail(store) {
     if (!store) { tail.replaceChildren(); return; }
     if (!store.size && store.exhausted) {
-      const label = FLASH_CHANNELS.find((item) => item.key === channel)?.label;
-      list.replaceChildren(stateBlock({
-        title: channel === "important" ? "暂时没有重点快讯" : "暂时没有快讯",
-        text: channel === "all" ? "有新快讯时会自动出现在这里" : `${label}的新快讯会自动出现在这里`,
-        action: channel === "all" ? null : "查看全部", onAction: () => tabs.firstElementChild.click(),
-      }));
+      list.replaceChildren(emptyState());
       tail.replaceChildren();
       return;
     }
     if (loadingMore) tail.replaceChildren(el("span", "spinner"));
     else if (moreError) tail.replaceChildren(button("btn small ghost", `${flashError(moreError)} · 点此重试`, () => { moreError = null; void more(); }));
     else tail.replaceChildren(store.exhausted ? "已经到底了" : "");
+  }
+
+  // 空状态说明当前组合，并给出放宽一级的出口：有分类先「不限分类」或「全部异动」，否则回到「全部」。
+  // 只有中台确实返回空列表才显示；方程式新闻长时间没有新异动时保留原列表，不走这里。
+  function emptyState() {
+    const current = channelOf(channel);
+    if (current.group === "crypto") {
+      const kind = current.options.find((option) => option.value === category);
+      return stateBlock(category
+        ? { title: "暂无此类异动", text: `方程式新闻的${kind.label}会自动出现在这里`, action: ANY_KIND, onAction: () => track.firstElementChild.click() }
+        : { title: "暂无行情异动", text: "方程式新闻的价格异动、OI 异动和重大行情会自动出现在这里", action: "查看全部", onAction: () => tabTrack.firstElementChild.click() });
+    }
+    const label = current.label;
+    const kind = channel === "important" ? "重点快讯" : "快讯";
+    if (category) {
+      return stateBlock({
+        title: `暂时没有${category}${kind}`,
+        text: `${channel === "all" ? "" : `${label} · `}${category}的新快讯会自动出现在这里`,
+        action: ANY_CATEGORY, onAction: () => track.firstElementChild.click(),
+      });
+    }
+    return stateBlock({
+      title: `暂时没有${kind}`,
+      text: channel === "all" ? "有新快讯时会自动出现在这里" : `${label}的新快讯会自动出现在这里`,
+      action: channel === "all" ? null : "查看全部", onAction: () => tabTrack.firstElementChild.click(),
+    });
   }
 
   function paintStatus() {
@@ -292,7 +400,14 @@ export function createFlash({ tabs, root, request = (path, options) => client.re
       if (active) return;
       active = true;
       document.documentElement.classList.add("flash-active");
-      if (sync.channel === channel) sync.resume(); else sync.open(channel);
+      if (sync.channel === filter()) sync.resume(); else sync.open(filter());
+      // 页面刚显示时轨道才有宽度：露出选中的一级频道和二级选项，并刷新两端渐隐。
+      requestAnimationFrame(() => {
+        center(tabTrack, tabTrack.querySelector('[aria-pressed="true"]'), "auto");
+        center(track, track.querySelector('[aria-pressed="true"]'), "auto");
+        paintEdges(tabTrack);
+        paintEdges(track);
+      });
     },
     leave() {
       if (!active) return;
@@ -302,6 +417,7 @@ export function createFlash({ tabs, root, request = (path, options) => client.re
     },
     jumpToLatest,
     get channel() { return channel; },
+    get category() { return category; },
     get unseen() { return unseen.size; },
   };
 }

@@ -1,11 +1,14 @@
 // 信息广场：频道 + 按天分组的信息流，滚动到底自动加载下一页。
 import { listContents } from "./data.mjs";
-import { button, contentItem, dayKey, dayLabel, el, errorText, icon, platforms, skeleton, sourceLink, stateBlock } from "./ui.mjs";
+import { button, contentItem, dayKey, dayLabel, el, errorText, icon, platforms, publicationAge, skeleton, sourceLink, stateBlock } from "./ui.mjs";
 
 export function createFeed({ channels, root, onOpen }) {
   const tabs = [["", "全部"], ...platforms];
   const items = [];
   const rows = new Map();
+  const feedPage = root.closest(".page");
+  let clockDay = dayKey(Date.now());
+  let clockTimer;
   let platform = "";
   let cursor = null;
   let request = null;
@@ -34,7 +37,36 @@ export function createFeed({ channels, root, onOpen }) {
   }
   paintTabs();
 
+  // 整个列表只保留一个计时器，到下一条时间变化或北京时间零点才更新，不重新请求列表。
+  function syncClock() {
+    clearTimeout(clockTimer);
+    if (!items.length || document.hidden || feedPage?.hidden) return;
+    const now = Date.now();
+    const today = dayKey(now);
+    if (today !== clockDay) {
+      clockDay = today;
+      for (const heading of list.querySelectorAll(".day[data-day]")) {
+        const label = dayLabel(new Date(heading.dataset.day), now);
+        heading.replaceChildren(label.name, el("small", null, label.sub));
+      }
+    }
+    let next = Date.parse(`${today}T00:00:00+08:00`) + 86_400_000;
+    for (const stamp of list.querySelectorAll(".item-age")) {
+      const age = publicationAge(stamp.dateTime, now);
+      if (stamp.textContent !== age.label) stamp.textContent = age.label;
+      stamp.hidden = !age.label;
+      const meta = stamp.parentElement;
+      meta.hidden = !age.label && meta.childElementCount === 1;
+      next = Math.min(next, age.next);
+    }
+    clockTimer = setTimeout(syncClock, next - now);
+  }
+  document.addEventListener("visibilitychange", syncClock);
+  window.addEventListener("pageshow", syncClock);
+  if (feedPage) new MutationObserver(syncClock).observe(feedPage, { attributeFilter: ["hidden"] });
+
   function reset() {
+    clearTimeout(clockTimer);
     request?.controller.abort();
     request = null;
     items.length = 0;
@@ -52,7 +84,9 @@ export function createFeed({ channels, root, onOpen }) {
       if (key !== lastDay) {
         lastDay = key;
         const label = key === "unknown" ? { name: "日期未知", sub: "" } : dayLabel(date);
-        list.append(el("h2", "day", label.name, el("small", null, label.sub)));
+        const heading = el("h2", "day", label.name, el("small", null, label.sub));
+        if (key !== "unknown") heading.dataset.day = key;
+        list.append(heading);
       }
       const row = contentItem(item, onOpen);
       if (item.analysisPreview && document.querySelector('meta[name="reader-fusion"]')) {
@@ -65,6 +99,7 @@ export function createFeed({ channels, root, onOpen }) {
       const original = sourceLink(item, "source-link", "原文", icon("external"));
       list.append(el("div", original ? "feed-row has-source" : "feed-row", row, original));
     }
+    syncClock();
   }
 
   function paintTail() {
@@ -122,7 +157,7 @@ export function createFeed({ channels, root, onOpen }) {
     void load("refresh");
   }
 
-  const nearEnd = () => !root.closest(".page")?.hidden && sentinel.getBoundingClientRect().top < innerHeight + 600;
+  const nearEnd = () => !feedPage?.hidden && sentinel.getBoundingClientRect().top < innerHeight + 600;
 
   new IntersectionObserver((entries) => {
     if (entries.some((entry) => entry.isIntersecting) && cursor && !failed) void load("more");

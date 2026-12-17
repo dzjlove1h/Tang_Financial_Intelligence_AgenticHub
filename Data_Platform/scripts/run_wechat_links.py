@@ -13,7 +13,7 @@ from uuid import UUID
 from scripts.collect_weixinmp import _latest
 from scripts.collector_transport import CollectorStore, report_attempt
 from scripts.wechat_reading_export import reading_export
-from scripts.wechat_runtime import compose_command, v1_python
+from scripts.wechat_runtime import ROOT, compose_command, v1_python
 from scripts.weixinmp_adapter import can_retain_text
 
 PRINT_LOCK = threading.Lock()
@@ -63,6 +63,23 @@ def _event(event: str, **data) -> None:
 
 def _ms(t: int) -> int:
     return (time.perf_counter_ns() - t) // 1_000_000
+
+
+def _cached_card(link: dict) -> dict | None:
+    try:
+        result = subprocess.run(
+            ["uv", "run", "--offline", "--python", "3.12", "scripts/wechat_card.py"],
+            cwd=ROOT,
+            input=json.dumps(link).encode(),
+            capture_output=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            timeout=10,
+            check=True,
+        )
+        card = json.loads(result.stdout)
+        return card if isinstance(card, dict) else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
 
 
 class Store(CollectorStore):
@@ -151,6 +168,8 @@ class Attempt:
         try:
             with self.timed(self.phase if self.phase != "done" else "ingestion", "check_ms"):
                 state = self.store.call("precheck", job=self.job)
+                if state.get("needs_card") and (card := _cached_card(state["link"])):
+                    state = self.store.call("precheck", job=self.job, card=card)
             phase = state["phase"]
             if phase == "detail":
                 self._detail(state, cache)
