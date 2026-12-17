@@ -1,0 +1,38 @@
+#!/bin/bash
+set -euo pipefail
+export LC_ALL=C
+
+messages() {
+    if [[ $1 != --updates ]]; then
+        cat -- "$1"
+        return
+    fi
+
+    # Both hook formats put the new object ID second and the destination third.
+    local source tip ref rest
+    local -a tips=()
+    while read -r source tip ref rest; do
+        case "$ref" in HEAD|refs/heads/*|refs/tags/*) ;; *) continue ;; esac
+        [[ $tip != ref:* && ! $tip =~ ^0+$ ]] || continue
+        [[ $tip =~ ^[0-9a-f]+$ ]] || return 1
+        tips+=("$tip")
+    done
+    (( ${#tips[@]} )) || return 0
+
+    # Check the full ancestry even for a new branch or a push from an old clone.
+    git --no-replace-objects log --no-color --no-notes --no-patch --no-show-signature \
+        --format='commit %H%nAuthor: %an <%ae>%nCommitter: %cn <%ce>%n%B' "${tips[@]}" --
+}
+
+messages "$@" | awk '
+    /^commit [a-f0-9]+$/ { id = substr($2, 1, 12) }
+    {
+        line = tolower($0)
+        if (line ~ /noreply@anthropic[.]com|claude(\[bot\])?@users[.]noreply[.]github[.]com/ ||
+            line ~ /^[[:space:]]*(co[- ]?authored[- ]?by|author|committer|signed-off-by|reviewed-by|assisted-by|generated-by)[[:space:]]*:[[:space:]]*@?claude([[:space:]-]+(opus|sonnet|haiku|code|[0-9])|[[:space:]]*<|\[bot\]|[[:space:]]*$)/ ||
+            line ~ /generated (with|by) .*claude|claude[.]ai\/(code|session)(\/|[[:space:])]|$)|^[[:space:]]*claude[- ]session(-url)?:/) {
+            if (!blocked++) print "Blocked prohibited AI attribution. Remove it before committing or pushing.", id > "/dev/stderr"
+        }
+    }
+    END { exit (blocked > 0) }
+'

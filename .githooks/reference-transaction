@@ -1,0 +1,4 @@
+#!/bin/sh
+# Check before refs move, including merges and commits made with --no-verify.
+[ "$1" = prepared ] || exit 0
+exec "$(dirname "$0")/check-attribution" --updates
